@@ -2,11 +2,13 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -65,6 +67,20 @@ if (existsSync(".git")) {
   mkdirSync(folder, { recursive: true });
   for (const hook of HOOKS) {
     replace(join(folder, hook), readFileSync(join("tools/git-hooks", hook), "utf8"), 0o755);
+  }
+  // Existing installations may have a personal commit-msg. Publish only the dispatcher once.
+  const subject = join("tools/git-hooks", "commit-msg");
+  if (existsSync(subject)) {
+    const target = join(folder, "commit-msg");
+    const next = `${target}.${process.pid}`;
+    writeFileSync(next, readFileSync(subject), { mode: 0o755, flag: "wx" });
+    try {
+      linkSync(next, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    } finally {
+      unlinkSync(next);
+    }
   }
   replace(join(folder, "config"), `[core]\n\thooksPath = ${JSON.stringify(folder)}\n`, 0o644);
   const included = spawnSync("git", ["config", "--local", "--get-all", "include.path"], {

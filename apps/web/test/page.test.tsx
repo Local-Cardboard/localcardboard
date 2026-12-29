@@ -339,9 +339,10 @@ it.each([
   vi.stubGlobal("fetch", request);
   expect(await render({ q: "Fire" })).not.toContain("192.0.2.1");
   const [url, init] = request.mock.calls[0]!;
-  expect(new Headers(init.headers).get("CF-Connecting-IP") ?? undefined).toBe(sent);
-  expect(init.redirect).toBe(sent ? "error" : "follow");
-  expect(String(url)).not.toContain("192.0.2.1");
+  const outgoing = new Request(url, init);
+  expect(outgoing.headers.get("CF-Connecting-IP") ?? undefined).toBe(sent);
+  expect(outgoing.redirect).toBe(sent ? "error" : "follow");
+  expect(outgoing.url).not.toContain("192.0.2.1");
 });
 
 it("skips the default Lightning Bolt search on a shared card link and loads the card on the server", async () => {

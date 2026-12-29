@@ -137,11 +137,15 @@ describe("the live services", () => {
     expect(runners.length).toBeGreaterThanOrEqual(3);
     for (const [name, { last }] of runners) expect(last("PrivateTmp"), name).toBe("yes");
 
-    const guide = repoFile("docs/agents/server.md").replaceAll(/\\\n\s*/g, " ");
-    const commands = guide
+    const scripts = readdirSync(folder)
+      .filter((name) => name.endsWith(".sh"))
+      .map((name) => readFileSync(join(folder, name), "utf8"))
+      .join("\n")
+      .replaceAll(/\\\n\s*/g, " ");
+    const commands = scripts
       .split("\n")
-      .filter((line) => /^systemd-run .*User=lcb\b.* tsx /.test(line));
-    expect(commands.length).toBeGreaterThanOrEqual(2);
+      .filter((line) => /^\s*systemd-run .*User=lcb\b.* tsx /.test(line));
+    expect(commands.length).toBeGreaterThanOrEqual(3);
     for (const command of commands) expect(command).toContain(" -p PrivateTmp=yes ");
   });
 

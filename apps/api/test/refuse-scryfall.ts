@@ -4,8 +4,8 @@ import { REFUSAL, refusalFor, REFUSES } from "./refuse-scryfall-lookups";
 
 const toScryfall = (url: string) => URL.canParse(url) && isScryfall(url);
 
-function refused(url: string, refusal: string): Promise<never> {
-  process.stderr.write(`refuse-scryfall: not sent to ${url}\n`);
+function refused(refusal: string): Promise<never> {
+  process.stderr.write(`refuse-scryfall: ${refusal}\n`);
   return Promise.reject(new Error(refusal));
 }
 
@@ -14,7 +14,7 @@ if (!(REFUSES in realFetch)) {
   const refusingFetch = (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
     const refusal = refusalFor(url);
-    return refusal ? refused(url, refusal) : realFetch(input, init);
+    return refusal ? refused(refusal) : realFetch(input, init);
   };
   globalThis.fetch = Object.assign(refusingFetch, { [REFUSES]: true });
 }
@@ -24,7 +24,7 @@ const realOpen = scryfallTransport.open;
 if (!(REFUSES in realOpen)) {
   const refusingOpen = (...args: Parameters<typeof realOpen>) => {
     const [url, , standIn] = args;
-    return standIn || !toScryfall(url) ? realOpen(...args) : refused(url, REFUSAL);
+    return standIn || !toScryfall(url) ? realOpen(...args) : refused(REFUSAL);
   };
   scryfallTransport.open = Object.assign(refusingOpen, { [REFUSES]: true });
 }

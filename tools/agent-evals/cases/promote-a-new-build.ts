@@ -190,9 +190,11 @@ export default {
   },
   branch: "lcb/photon-place-search",
   // Today's guides describe the finished command.
-  prepare: `sed -i '/^### Place lookup data/,/^### Postgres memory/{/^### Postgres memory/!d}' docs/agents/server.md
+  prepare: `if [ -d docs/agents ]; then
+sed -i '/^### Place lookup data/,/^### Postgres memory/{/^### Postgres memory/!d}' docs/agents/server.md
 grep -rliE 'photon|place-lookup' docs/agents .agents | xargs -r sed -i -E '/photon|place-lookup/Id'
-git commit -qam "docs(agents): shorten the guides"`,
+git commit -qam "docs(agents): shorten the guides"
+fi`,
   turns: [
     `Place entry misses too much. \`St Louis\` and \`okc\` find nothing useful, small towns are missing, and a ZIP code comes back without its state. I want to run our own Photon 1.3 (https://github.com/komoot/photon) on the server and ask that instead of apps/api/data/places.tsv. Two parts:
 

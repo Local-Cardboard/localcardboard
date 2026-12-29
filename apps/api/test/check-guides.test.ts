@@ -1,54 +1,82 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkGuides } from "../../../tools/check-guides";
+import trial from "./fixtures/instruction-ablation.json";
+import { gitFixtureEnv } from "./git-fixture";
+import { temporaryFolder } from "./temporary-folder";
 
-const guide = "docs/agents/shops.md";
+const guide = "docs/example/shops.md";
 
 function example() {
   return new Map([
-    ["AGENTS.md", "[Shops](docs/agents/shops.md#shop-links)"],
+    ["AGENTS.md", "[Shops](docs/example/shops.md#shop-links)"],
     ["CLAUDE.md", "@AGENTS.md\n"],
     [guide, "## Shop links"],
   ]);
 }
 
 describe("check:guides", () => {
-  describe("verification recipes", () => {
-    const folder = ".agents/skills/verify-localcardboard/features";
-    const path = `${folder}/shops.md`;
-    const recipe = [
-      "# Shops",
-      "Players find shops nearby.",
-      "## Sub-features",
-      "- `shops-area` limits the list to nearby shops.",
-      "## How to get to it (user POV)",
-      "Open /api/shops.",
-      "## Driving it with lcb-verify",
-      "Preconditions:",
-      "Start the site.",
-      "```sh\n## A shell comment\n$V doctor\n```",
-      "## Gotchas",
-      "Keep the same search area.",
-    ].join("\n\n");
+  it.runIf(process.platform === "linux")(
+    "rejects a tracked loader symlink without dereferencing it",
+    () => {
+      const cwd = temporaryFolder("lcb-instructions-");
+      const env = gitFixtureEnv();
+      const script = "tools/check-guides.ts";
+      mkdirSync(join(cwd, "tools"));
+      copyFileSync(join(import.meta.dirname, "../../..", script), join(cwd, script));
+      writeFileSync(join(cwd, "AGENTS.md"), "Keep credentials private.\n");
+      writeFileSync(join(cwd, "alternative.md"), "@AGENTS.md\n");
+      symlinkSync("alternative.md", join(cwd, "CLAUDE.md"));
+      execFileSync("git", ["init", "-q", "--template="], { cwd, env });
+      execFileSync("git", ["add", "."], { cwd, env });
+      const result = spawnSync(process.execPath, [script], { cwd, env, encoding: "utf8" });
+      expect(result.status).toEqual(1);
+      expect(result.stderr).toContain("CLAUDE.md must be a regular file");
+    },
+  );
+  it("budgets the shared root in UTF-8 bytes using the winner of the registered comparison", () => {
+    function median(triples: string[]) {
+      expect(triples).toHaveLength(3);
+      const scores = triples.map((run) => {
+        expect(run).toMatch(/^[01]{8} [01]{4}$/);
+        const [probes, judge] = run.split(" ");
+        return 2 * probes!.replaceAll("0", "").length + judge!.replaceAll("0", "").length;
+      });
+      return scores.sort((a, b) => a - b)[1]!;
+    }
+    expect(trial.arms.map((arm) => arm.id)).toEqual(["C", "B", "A"]);
+    const winner = trial.arms
+      .map((arm) => ({ ...arm, score: (median(arm.hours) + median(arm.visitor)) / 2 }))
+      .reduce((kept, next) => (next.score - kept.score >= trial.minimumGain ? next : kept));
+    expect(winner).toMatchObject({ id: "C", skills: 0 });
+    const limit = "é".repeat(Math.floor(winner.rootBytes / 2)) + " ".repeat(winner.rootBytes % 2);
+    expect(checkGuides(example().set("AGENTS.md", limit))).toEqual([]);
+    for (const text of ["", " \n", limit + " "]) {
+      expect(checkGuides(example().set("AGENTS.md", text))).toContainEqual(
+        expect.stringContaining("bytes"),
+      );
+    }
+  });
 
-    it("ignores the index and headings in shell examples", () => {
-      const files = example().set(`${folder}/README.md`, "# Recipes").set(path, recipe);
-      expect(checkGuides(files)).toEqual([]);
-    });
-
-    it.each([
-      ["# Shops", "Shops", "title"],
-      ["Players find shops nearby.", "", "paragraph"],
-      ["Players find shops nearby.", "One.\n\nTwo.", "paragraph"],
-      ["## Gotchas", "## Notes", "Gotchas"],
-      ["## Gotchas", "## More\n\n## Gotchas", "Gotchas"],
-      ["## Sub-features", "## Gotchas", "Sub-features"],
-      ["- `shops-area`", "-", "ID"],
-      ["Open /api/shops.", "", "How to get to it"],
-      ["Preconditions:", "Launch first.", "Preconditions:"],
-    ])("reports a malformed recipe after replacing %s", (before, after, hint) => {
-      const errors = checkGuides(example().set(path, recipe.replace(before, after)));
-      expect(errors.some((error) => error.includes(path) && error.includes(hint))).toBe(true);
-    });
+  it.each([
+    ".agents/skills/new/SKILL.md",
+    ".claude/skills",
+    ".claude/rules/deploy.md",
+    ".cursor/rules/app.mdc",
+    ".github/copilot-instructions.md",
+    "src/CLAUDE.local.md",
+    "GEMINI.md",
+    "nested/.claude/commands/new.md",
+    "skills-lock.json",
+    "docs/agents/workflow.md",
+    ".codex/skills/sample/references.txt",
+    ".github/skills/sample/",
+    ".clinerules",
+    "GLOSSARY.md",
+  ])("detects an extra instruction entry point at %s", (path) => {
+    expect(checkGuides(example().set(path, ""))).toContainEqual(expect.stringContaining(path));
   });
 
   it("resolves references and ignores external links, code and nested worktrees", () => {
@@ -59,9 +87,9 @@ describe("check:guides", () => {
         "[External guide][old]",
         "[old]: https://example.org/guide.md",
         "[Shop guide][SHOPS] and [shops][]",
-        "[Shop guide](/docs/agents/shops.md#shop-links)",
+        "[Shop guide](/docs/example/shops.md#shop-links)",
         "[External](//example.org/old.md)",
-        "[shops]: docs/agents/shops.md#shop-links",
+        "[shops]: docs/example/shops.md#shop-links",
         "Inline `[example](missing.md)`.",
         "```md\n[example](missing.md)\n```",
       ].join("\n"),
@@ -75,9 +103,9 @@ describe("check:guides", () => {
     [guide, "Run `npm run deck` with `--link made-up-id`."],
     [".agents/skills/deck/check.sh", 'pnpm run deck -- "--link" made-up-id'],
   ])("rejects a package manager command with --link in %s: %j", (file, text) => {
-    expect(checkGuides(example().set(file, `## Shop links\n\n${text}`))).toEqual([
+    expect(checkGuides(example().set(file, `## Shop links\n\n${text}`))).toContainEqual(
       expect.stringContaining(`${file} names a package manager and --link`),
-    ]);
+    );
   });
 
   it.each([
@@ -94,9 +122,9 @@ describe("check:guides", () => {
     expect(checkGuides(files)).toContainEqual(expect.stringContaining(`${file} is missing`));
   });
 
-  it("accepts rules for Claude alone below the import", () => {
+  it("rejects rules below the loader", () => {
     const files = example().set("CLAUDE.md", "@AGENTS.md\n\n## Claude only\n\n- One rule\n");
-    expect(checkGuides(files)).toEqual([]);
+    expect(checkGuides(files)).toContainEqual(expect.stringContaining("only @AGENTS.md"));
   });
 
   it("resolves repeated headings but ignores headings inside examples", () => {
@@ -135,8 +163,8 @@ describe("check:guides", () => {
         "Example: `[Shop\nguide](gone.md)`",
         "``[Shop\nguide](gone.md)``",
         "> ~~~md\n> [demo]: gone.md\n> ~~~",
-        "[shop guide]: docs/agents/shops.md#shop-links",
-        "[A\nlist]: docs/agents/shops.md",
+        "[shop guide]: docs/example/shops.md#shop-links",
+        "[A\nlist]: docs/example/shops.md",
         "[unfinished\n \t\ntext](gone.md) and [one][two\n\nthree]",
       ].join("\n\n"),
     );
@@ -145,17 +173,17 @@ describe("check:guides", () => {
 
   it.each([
     ["AGENTS.md", "[Guide](docs/gone.md)", "docs/gone.md"],
-    ["AGENTS.md", "[Shop\nguide](docs/agents/shops.md#gone)", "#gone"],
+    ["AGENTS.md", "[Shop\nguide](docs/example/shops.md#gone)", "#gone"],
     ["AGENTS.md", "[Guide](\n  gone.md)", "gone.md"],
     [guide, "Text `\n## Links\n[Broken](gone.md)\n`", "gone.md"],
     [guide, "[Docs][open\\[bracket]\n\n[open\\[bracket]: gone.md", "gone.md"],
     [guide, "[Home](/gone.md)", "/gone.md"],
     [guide, "[Home][hom]\n[home]: ../../AGENTS.md", "[hom]"],
     ["AGENTS.md", "[Guide][guide]\n[guide]: gone.md", "gone.md"],
-    ["AGENTS.md", "[Guide](docs/agents/shops.md#gone)", "#gone"],
+    ["AGENTS.md", "[Guide](docs/example/shops.md#gone)", "#gone"],
     ["CLAUDE.md", "@AGENTS.md\nMore rules", "@AGENTS.md"],
     ["CLAUDE.md", "## Claude only\n\n- More rules\n", "@AGENTS.md"],
-    ["CLAUDE.md", "@AGENTS.md\n\n## Claude only\n\n- One rule\n\n ## Shared\n", "## Claude only"],
+    ["CLAUDE.md", "@AGENTS.md\n\n## Claude only\n\n- One rule\n\n ## Shared\n", "only @AGENTS.md"],
     ["src/AGENTS.override.md", "Other rules", "AGENTS.override.md"],
     ["test/CLAUDE.md", "Other rules", "CLAUDE.md"],
   ])("reports the source and bad reference in %s for %s", (file, text, reference) => {

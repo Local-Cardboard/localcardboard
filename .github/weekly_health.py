@@ -13,7 +13,7 @@ AUDITS = ("Audit dependencies", "Rust advisories (warning)")
 WEB_STEPS = ("Web lint", "Web typecheck", "Web test", "Web build")
 CI_JOBS = {
     "Checks": (
-        "Show live main CI", "Lint", "Typecheck", "Build", "Guide references (warning)",
+        "Show live main CI", "Lint", "Typecheck", "Build", "Instructions and references", "Search model code facts",
         "Secret scan (warning)", "Dev updater ShellCheck (warning)",
         *WEB_STEPS, *AUDITS,
     ),
@@ -42,8 +42,8 @@ CHECKS = {
 }
 EVIDENCE = (
     ("Agent guidance", "AGENTS.md"),
-    ("Agent guidance", "docs/agents/testing.md"),
-    ("Architecture", "docs/architecture.md"),
+    ("Instruction checks", "tools/check-guides.ts"),
+    ("Source credits", "docs/architecture.md"),
     ("API docs", "docs/api/README.md"),
     ("Contract source", "apps/api/src/lib/contract.ts"),
     ("Published contract", "docs/api/contract.ts"),

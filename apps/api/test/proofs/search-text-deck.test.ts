@@ -11,7 +11,7 @@ import { CHARACTERS, Checked, eachText, full, LONG, printingsIn } from "./search
 //   6 kinds a companion's repeats depend on, or 7.
 // - A printing written as deck sites write it reads back as itself, and no part cut from a
 //   line's end leaves an empty name (readCardLine), for names of up to 3 characters, or 6.
-// The Z3 claims in .agents/skills/verify-invariants/smt/search-text.py carry the last one to
+// The Z3 claims in tools/proofs/verify-invariants/smt/search-text.py carry the last one to
 // lines of any length.
 
 function readDeck(text: string) {

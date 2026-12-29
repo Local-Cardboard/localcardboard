@@ -645,7 +645,7 @@ describe("saving a rulings file", () => {
     expect(cases).toHaveLength(512);
   });
 
-  // The brake compares how many rulings there are, not which (docs/agents/database.md).
+  // The brake compares how many rulings there are, not which.
   it("goes on when a file rewords every ruling", async () => {
     const { load } = fakeRulingsHost(database.db);
     await load(1, otherRulings());

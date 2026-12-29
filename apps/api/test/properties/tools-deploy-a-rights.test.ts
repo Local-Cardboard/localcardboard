@@ -22,11 +22,11 @@ import { runs } from "./runs";
 import { readRoot } from "./tools-deploy-a-selector";
 
 // A rehearsal's site connects as a role that owns nothing. Two lists give it rights: the
-// guide's for the source copy, and the restore script's for the restored one.
+// seed script's for the source copy, and the restore script's for the restored one.
 
 const LISTS = {
   "a restored copy": "deploy/check/recover.sh",
-  "the source copy": "docs/agents/server.md",
+  "the source copy": "deploy/check/verify-restore.sh",
 };
 const grantsIn = (path: string) => [
   ...readRoot(path).matchAll(/^GRANT (.+) ON (.+) TO rehearsal;$/gm),

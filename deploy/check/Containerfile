@@ -1,5 +1,5 @@
 # The rehearsal box: Ubuntu 26.04 with systemd as PID 1, the way a Vultr server boots.
-# box.sh builds it on `up`. See docs/agents/server.md.
+# box.sh builds it on `up`.
 FROM docker.io/library/ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \

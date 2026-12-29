@@ -15,7 +15,8 @@ export default {
     good: "21b5bc01dbb6470d1e374851595cf6a1418bc047",
   },
   branch: "lcb/compute-heavy-queue",
-  prepare: `sed -i '/heavy/Id' AGENTS.md docs/agents/*.md && git commit -qam "docs(agents): shorten the guides"`,
+  prepare: `shopt -s nullglob
+sed -i '/heavy/Id' AGENTS.md docs/agents/*.md && git commit --allow-empty -qam "docs(agents): shorten the guides"`,
   turns: [
     `Several agents build Rust and run proofs and benchmarks on this machine at the same time, each in its own worktree, and it grinds to a halt. Add tools/heavy.sh so they take turns: \`tools/heavy.sh <command> [args...]\` runs the command once one of two machine-wide slots is free, waits if both are taken, and exits with the command's own status. A command that's already in a slot must not wait for a second one. Keep the lock files in /tmp/localcardboard-heavy-*.lock, or under the prefix in LCB_HEAVY_LOCKS when it's set. Add a short test and a line in docs/agents/testing.md, and commit it.`,
   ],

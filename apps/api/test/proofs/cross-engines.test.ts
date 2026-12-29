@@ -521,7 +521,6 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
       }
     });
 
-    // docs/api/cards.md#check-a-shops-price-again
     it("finds the price a search showed while the stock stays the same", TIMEOUT, async () => {
       const texts = [
         "t:statecard include:extras",
@@ -877,7 +876,7 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
       expect(kept(await answerDeck(() => db, deck))).toBe("no-store");
     });
 
-    // docs/api/README.md allows the hour, and tells a client to refresh after the 404.
+    // A client can cache the link for an hour and refresh after a 404.
     it("is an hour for suggestions, though a card in them can leave sooner", async () => {
       const { db } = database;
       const reply = await answerSuggest(db, get("/api/suggest?q=madeupc"));

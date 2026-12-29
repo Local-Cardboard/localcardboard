@@ -66,8 +66,7 @@ describe("with a card database", () => {
 
   // Cards of one to three printings, each printing in stock or not, with pages of one to three
   // and every cursor: none, each printing and one the card doesn't have. A normal run stops at two.
-  // Stock that changes between two pages can skip a printing. Clients then start again
-  // (docs/api/cards.md).
+  // Stock that changes between two pages can skip a printing. Clients then start again.
   it("always answers a request without a cursor, and lists every printing once from there", async () => {
     let asked = 0;
     for (let count = 1; count <= (full ? 3 : 2); count++) {
@@ -472,7 +471,7 @@ describe("a check before a release", () => {
   it("skips the same documentation in CI and in the dev updater", () => {
     const skills = ".agents/skills/";
     const pieces = [
-      ..."README AGENTS CLAUDE GLOSSARY .md docs/ agents/ research/ architecture deploy/dev/ SKILL.md".split(
+      ..."README SECURITY AGENTS CLAUDE GLOSSARY .md docs/ agents/ research/ architecture deploy/dev/ SKILL.md".split(
         " ",
       ),
       ...["agents/openai.yaml", "openai", ".yaml", skills, "verify-localcardboard/", "features/"],
@@ -492,7 +491,13 @@ describe("a check before a release", () => {
     }
     for (let code = 1; code < (full ? 0x300 : 0x100); code++) {
       const letter = String.fromCodePoint(code);
-      for (const path of ["docs/agents/_.md", `${skills}_/SKILL.md`, "_README.md", "README.md_"])
+      for (const path of [
+        "docs/research/_.md",
+        "docs/agents/_.md",
+        `${skills}_/SKILL.md`,
+        "_README.md",
+        "README.md_",
+      ])
         paths.add(path.replace("_", letter));
     }
     const list = [...paths].filter((path) => !path.includes("\0"));

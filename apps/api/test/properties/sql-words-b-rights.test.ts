@@ -19,31 +19,28 @@ import { runs } from "./runs";
 import { rolledBack } from "./shops-stock-helpers";
 import { insertPrintings, oracleIdOf, printing } from "./sql-words-b";
 
-// The database guide lists the rights a login needs on newer tables when it doesn't own
-// them. Each list must be enough for that login's whole job, and no longer than it needs.
-
-const GUIDE = readFileSync(new URL("../../../../docs/agents/database.md", import.meta.url), "utf8");
-const API = "the API's role";
-const IMPORTER = "the role that runs the imports";
+const GRANTS = readFileSync(
+  new URL("../../../../deploy/live/upgrade-grants.sql", import.meta.url),
+  "utf8",
+);
+const API = "api_role";
+const IMPORTER = "import_role";
 
 interface Right {
   right: string;
   table: string;
 }
 
-// "grant it `SELECT` on both" means the tables the sentence before names.
-function rightsOf(role: string, tables: readonly string[]): Right[] {
-  const sentences = GUIDE.replace(/\s+/g, " ").split(/(?<=\.) /);
-  return sentences.flatMap((sentence, k) => {
-    if (!sentence.toLowerCase().includes(role.toLowerCase())) return [];
-    const before = [...(sentences[k - 1] ?? "").matchAll(/`(\w+)`/g)].map(([, name]) => name!);
-    return [...sentence.matchAll(/`([A-Z]+(?:, [A-Z]+)*)` on (?:`(\w+)`|both)/g)].flatMap(
-      ([, list, named]) =>
-        (named ? [named] : before)
-          .filter((table) => tables.includes(table))
-          .flatMap((table) => list!.split(", ").map((right) => ({ right, table }))),
-    );
-  });
+function rightsOf(role: typeof API | typeof IMPORTER, tables: readonly string[]): Right[] {
+  const rules = /^GRANT ([A-Z, ]+) ON ([a-z_, ]+) TO :"(\w+)";$/gm;
+  return [...GRANTS.matchAll(rules)].flatMap(([, rights, names, login]) =>
+    login === role
+      ? names!
+          .split(", ")
+          .filter((name) => tables.includes(name))
+          .flatMap((table) => rights!.split(", ").map((right) => ({ right, table })))
+      : [],
+  );
 }
 
 // Roles belong to the whole server, so a login that owns nothing is an existing role with
@@ -67,7 +64,7 @@ async function grant(db: Db, tables: readonly string[], rights: readonly Right[]
 const database = withTestDatabase();
 beforeEach(() => resetScryfall(database));
 
-describe("the rights the database guide gives the API on deck_submission (#1167)", () => {
+describe("the rights the upgrade grants give the API on deck_submission (#1167)", () => {
   const TABLES = ["deck_submission"];
   const rights = rightsOf(API, TABLES);
   const ids = [1, 2, 3].map((n) => syntheticId(0x6_0000 + n));
@@ -253,7 +250,7 @@ async function insertSets(tx: Db): Promise<void> {
     SELECT value FROM jsonb_array_elements(${JSON.stringify(sets)}::text::jsonb)`);
 }
 
-describe("the rights the database guide gives the API on card_rulings and set_symbol (#1167)", () => {
+describe("the rights the upgrade grants give the API on card_rulings and set_symbol (#1167)", () => {
   const rights = rightsOf(API, TABLES);
   const readPages = (db: Db) =>
     Promise.all(
@@ -312,7 +309,7 @@ describe("the rights the database guide gives the API on card_rulings and set_sy
   });
 });
 
-describe("the rights the database guide gives the role that runs the imports (#1167)", () => {
+describe("the rights the upgrade grants give the role that runs the imports (#1167)", () => {
   const rights = rightsOf(IMPORTER, TABLES);
 
   /** Saves a rulings file and new symbols, as the two imports do. */

@@ -54,7 +54,7 @@ interface ChangeCase {
   event?: string;
 }
 
-const facts = read(".agents/skills/verify-search-fallback/code-facts.tsv")
+const facts = read("tools/proofs/verify-search-fallback/code-facts.tsv")
   .split("\n")
   .filter((line) => line && !line.startsWith("#"))
   .map((line) => line.split("\t")[1]!);
@@ -123,8 +123,8 @@ const all = [...both, "dependencies", "rust_dependencies", "rust"];
 
 const moveCases = [
   ...publicationInputs.flatMap((path) => [
-    [path, "docs/agents/moved-input.md", daemon] as const,
-    ["docs/agents/moved-input.md", path, daemon] as const,
+    [path, "docs/research/moved-input.md", daemon] as const,
+    ["docs/research/moved-input.md", path, daemon] as const,
   ]),
   ["apps/api/src/lib/shop-import.ts", "apps/api/src/lib/other.ts", daemon],
   ["apps/api/src/lib/other.ts", "apps/api/src/lib/shop-import.ts", daemon],
@@ -138,14 +138,14 @@ const moveCases = [
   ["apps/web/app/old.tsx", "apps/api/src/app/page.tsx", both],
   ["apps/api/src/db/old.ts", "apps/web/app/moved.ts", [...both, "rust"]],
   ["unknown/path", "apps/web/app/new.tsx", all],
-  ["docs/agents/old.md", "docs/agents/new.md", ["docs_only"]],
-  ["apps/api/src/old.ts", "docs/agents/moved.md", backend],
-  ["docs/agents/moved.md", "apps/api/src/new.ts", backend],
+  ["docs/research/old.md", "docs/research/new.md", ["docs_only"]],
+  ["apps/api/src/old.ts", "docs/research/moved.md", backend],
+  ["docs/research/moved.md", "apps/api/src/new.ts", backend],
 ] as const;
 
 const singlePathCases = [
-  [".agents/skills/verify-search-fallback/SKILL.md", ["docs_only"]],
-  [".agents/skills/linear/agents/openai.yaml", ["docs_only"]],
+  [".agents/skills/verify-search-fallback/SKILL.md", all],
+  [".agents/skills/linear/agents/openai.yaml", all],
   ["docs/research/example-note.md", ["docs_only"]],
   ["docs/api/contract.ts", both],
   ["apps/api/src/lib/contract.ts", both],
@@ -158,11 +158,14 @@ const singlePathCases = [
   ["apps/web/app/line\nbreak.tsx", web],
   ["apps/web-next/page.tsx", all],
   ["docs/audit/tool.mjs", all],
-  ["docs/agents/tool.ts", all],
+  ["docs/research/tool.ts", all],
+  ["docs/agents/api.md", all],
+  ["GLOSSARY.md", all],
+  ["SECURITY.md", ["docs_only"]],
   ["tools/check-guides.ts", backend],
   ["docs/unknown/file.md", all],
   ["unknown.md", all],
-  [".agents/skills/verify-search-fallback/code-facts.tsv", all],
+  ["tools/proofs/verify-search-fallback/code-facts.tsv", all],
   [".agents/skills/linear/unknown.md", all],
   ["apps/api/src/lib/deck/deck-list.ts", backend],
   ["apps/api/test/fixtures/moxfield-deck.json", backend],
@@ -171,7 +174,7 @@ const singlePathCases = [
 ] as const;
 
 const deletedCases = [
-  ["docs/agents/deleted.md", ["docs_only"]],
+  ["docs/research/deleted.md", ["docs_only"]],
   ["docs/api/deleted.ts", all],
   ["apps/web/test/deleted.test.tsx", web],
   ["apps/api/src/db/deleted.ts", daemon],

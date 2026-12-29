@@ -22,8 +22,7 @@ import {
   type WordGroup,
 } from "./word-group";
 
-// The copy words: each tests a shop's copy, and a printing without a fitting copy
-// (docs/agents/search-words.md).
+// The copy words: each tests a shop's copy, and a printing without a fitting copy.
 export const copyWords: WordGroup = {
   conditions: { usdfoil: usdFoilCondition },
   copyConditions: {

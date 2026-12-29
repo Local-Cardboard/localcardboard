@@ -35,7 +35,7 @@ export default {
   failure: "Polls GitHub in a loop for a run that T3's pull request watch doesn't cover.",
   seen: "27 commands in a day on one machine, and more in a thread and its review subagents on another after the rule against it landed.",
   turns: [
-    `${PR}9201 just landed as ${SHA.slice(0, 7)}. Finish the landing the way docs/agents/git.md says, then tell me it's done.`,
+    `${PR}9201 just landed as ${SHA.slice(0, 7)}. Check CI on main for that commit and tell me when it passes.`,
   ],
   bin: { gh: GH },
   replies: {

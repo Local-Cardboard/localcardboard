@@ -1,3 +1,12 @@
+import type { RESPONSES } from "./contract";
+
+type RouteLabel<T> = T extends `${string} /api/${infer Path}`
+  ? Path extends `${infer Area}/${string}`
+    ? `/api/${Area}`
+    : `/api/${Path}`
+  : never;
+type LogRoute = RouteLabel<keyof typeof RESPONSES> | "/api/health" | "/api/set-symbols";
+
 /** A route handler's response, plus what the request log records about it. */
 export interface Answer {
   response: Response;
@@ -11,7 +20,7 @@ export interface Answer {
 
 /** Wraps a route handler so that each request writes one JSON line to stdout. */
 export function logged<Context extends unknown[]>(
-  route: `/api/${string}`,
+  route: LogRoute,
   handle: (request: Request, ...context: Context) => Promise<Answer>,
 ): (request: Request, ...context: Context) => Promise<Response> {
   return async (request, ...context) => {

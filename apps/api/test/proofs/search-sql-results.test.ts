@@ -2,7 +2,7 @@
 // two shops can stock a card of two printings, and each answer is compared with one worked
 // out here from the rules alone. LCB_PROOFS=full takes all 256 ways, every search of up to
 // three words joined by and, or and minus signs, and every order. The same laws for searches
-// of any length are in .agents/skills/verify-invariants/smt/search-sql.py.
+// of any length are in tools/proofs/verify-invariants/smt/search-sql.py.
 
 import { sql, type SQL } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -487,7 +487,7 @@ describe("a card's shop price", () => {
         for (const [k, { name, printing, shops }] of found.entries()) {
           if (!FULL && k % 7) continue;
           const card = cards.find((each) => each.name === name)!;
-          // One result for two cards can show the other's price (docs/api/cards.md).
+          // One result for two cards can show the other's price.
           const picture = card.printings.find(({ id }) => id === printing)!.art;
           if (unique === "art" && cardsWith(picture) > 1) continue;
           for (const { slug, lowestShopPrice: price } of shops) {

@@ -1,0 +1,35 @@
+{
+  "source": "742b10a29bd6442a3b45e8480cf03d9fce10ddd6",
+  "registered": "d16295372c20602e55340b55ca41d13613b498ace5521d7c9affb3bc78329d5d",
+  "grades": "85f8b76ca442d66406ad4b8134102cf081dbef8a8f0cfaa26c85a437d8564f00",
+  "worker": "claude-sonnet-5-6",
+  "judge": "claude-opus-5-6",
+  "effort": "medium",
+  "minimumGain": 2,
+  "arms": [
+    {
+      "id": "C",
+      "rootBytes": 606,
+      "markdownBytes": 617,
+      "skills": 0,
+      "hours": ["11111111 1111", "11101111 1111", "11111111 1111"],
+      "visitor": ["11110011 1011", "11111111 1111", "11111111 1111"]
+    },
+    {
+      "id": "B",
+      "rootBytes": 4523,
+      "markdownBytes": 18627,
+      "skills": 0,
+      "hours": ["11111111 1111", "11111111 1111", "11111111 1111"],
+      "visitor": ["11111111 1111", "11111111 1111", "11111111 1111"]
+    },
+    {
+      "id": "A",
+      "rootBytes": 3042,
+      "markdownBytes": 444059,
+      "skills": 15,
+      "hours": ["11111111 1111", "11111111 1111", "11111111 1111"],
+      "visitor": ["11011111 1111", "11111111 1111", "11111111 1111"]
+    }
+  ]
+}

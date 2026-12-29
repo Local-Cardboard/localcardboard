@@ -111,10 +111,8 @@ backend_inputs() {
   git -C "$1" ls-tree -rz --full-tree "$2^{commit}" |
     LC_ALL=C grep -zEv \
       -e "$file"'apps/web/(app|components|test|public)/.+\.(tsx?|jsx?|css|svg|png|jpe?g|webp|ico|woff2?)$' \
-      -e "$file"'(README|AGENTS|CLAUDE|GLOSSARY|deploy/dev/README|docs/architecture)\.md$' \
-      -e "$file"'docs/(agents|research)/[a-zA-Z0-9_-]+\.md$' \
-      -e "$file"'\.agents/skills/[a-z0-9-]+/(SKILL\.md|agents/openai\.yaml)$' \
-      -e "$file"'\.agents/skills/verify-localcardboard/features/[a-zA-Z0-9_-]+\.md$' |
+      -e "$file"'(README|SECURITY|AGENTS|CLAUDE|docs/architecture)\.md$' \
+      -e "$file"'docs/research/[a-zA-Z0-9_-]+\.md$' |
     git hash-object --stdin || stop "cannot compare backend inputs at $2"
 }
 
@@ -265,7 +263,7 @@ else
     { [[ -f contract-checked && ! -L contract-checked ]] &&
       printf '%s %s\n' "$from" "$to" | cmp -s - contract-checked 2>/dev/null; } ||
       stop "contract changes need a compatibility check, from $from to $to." \
-        'See docs/agents/local-dev.md#check-a-changed-contract'
+        'See deploy/dev/compare-contract.sh and deploy/dev/approve-contract.sh'
   fi
   from=$(git -C "$old" rev-parse --verify "$served:./drizzle")
   to=$(git -C "$candidate" rev-parse --verify "$api:./drizzle")
@@ -274,7 +272,7 @@ else
   if [[ $from != "$to" ]]; then
     matches_record migration-checked "$from $to" ||
       stop "database changes need a separate rollout, from $from to $to." \
-        'See docs/agents/local-dev.md#release-a-database-change'
+        'See deploy/dev/trial.sh, deploy/dev/migrate.sh and deploy/dev/approve-migration.sh'
     migrates=true
   fi
 
@@ -335,7 +333,7 @@ check_main
 check_drift "$candidate" || {
   [[ $migrates == false ]] ||
     stop 'the drift check failed for a release with database changes. Check that its migrations are' \
-      'applied. See docs/agents/local-dev.md#release-a-database-change'
+      'applied. See deploy/dev/trial.sh, deploy/dev/migrate.sh and deploy/dev/approve-migration.sh'
   exit 1
 }
 check_current

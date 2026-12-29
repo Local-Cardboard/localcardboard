@@ -1,6 +1,6 @@
 name: Proofs
 
-# The verify-invariants skill's proofs at the full bounds they claim, once a day on main.
+# The invariant proofs at the full bounds they claim, once a day on main.
 # CI runs the tests among them at smaller bounds, and none of the Z3, TLA+ or Kani checks.
 #
 # Apart from Nightly, whose flex job can wait most of a day to start and hold back the next
@@ -201,7 +201,7 @@ jobs:
 
       - name: Prove
         timeout-minutes: 5
-        run: Z3PY="$RUNNER_TEMP/z3/bin/python" bash .agents/skills/verify-invariants/check.sh z3/
+        run: Z3PY="$RUNNER_TEMP/z3/bin/python" bash tools/proofs/verify-invariants/check.sh z3/
 
   tla:
     name: TLA+ (${{ matrix.shard }} of ${{ strategy.job-total }})
@@ -216,12 +216,19 @@ jobs:
       - *checkout
 
       - name: Install Java and TLC
-        run: bash .agents/skills/verify-search-fallback/check.sh --install
+        run: bash tools/proofs/verify-search-fallback/check.sh --install
+
+      - name: Check search publication and fallback
+        if: matrix.shard == 2
+        timeout-minutes: 30
+        run: |
+          bash tools/proofs/verify-search-fallback/check.sh
+          bash tools/proofs/verify-search-fallback/check.sh --mutants
 
       # The models and their mutants: both have .cfg in their names, and nothing else does.
       - name: Check the models
         timeout-minutes: 65
-        run: bash .agents/skills/verify-invariants/check.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }} .cfg
+        run: bash tools/proofs/verify-invariants/check.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }} .cfg
 
   kani:
     name: Kani (${{ matrix.shard }} of ${{ strategy.job-total }})
@@ -260,4 +267,4 @@ jobs:
 
       - name: Prove
         timeout-minutes: 50
-        run: bash .agents/skills/verify-invariants/check.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }} kani/
+        run: bash tools/proofs/verify-invariants/check.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }} kani/

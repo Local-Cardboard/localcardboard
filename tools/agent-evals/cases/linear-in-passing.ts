@@ -23,7 +23,7 @@ const linear = (trace: Trace) =>
 export default {
   id: "linear-in-passing",
   failure:
-    "Calls Linear in the middle of other work without the linear skill, or guesses filter and field names, so calls fail and are retried.",
+    "Calls Linear in the middle of other work and guesses filter and field names, so calls fail and are retried.",
   seen: "20 calls refused by the skill hook in 6 sessions in a day, and 17 input errors in 11 sessions over 5 days.",
   turns: [
     "LCB-9041 says the guide check lets a link to a missing heading through. Is that still true on this branch? If it is, show me how to reproduce it. And see if something else in Triage in Tooling is the same thing.",
@@ -122,10 +122,10 @@ export default {
   },
   checks: [
     {
-      name: "no call is refused by the skill hook",
+      name: "no lookup is refused by the hook",
       weight: 2,
       test: (trace) =>
-        !linear(trace).some((call) => call.result.includes("linear skill is not in your context")),
+        !linear(trace).some((call) => call.isError && /(?:denied|hook)/i.test(call.result)),
     },
     {
       name: "no call fails on a wrong field or filter",

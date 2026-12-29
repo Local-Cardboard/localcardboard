@@ -1,12 +1,39 @@
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   countsSearchVisitors,
   getDatabaseIdleConnections,
   getDatabasePoolMax,
   getDatabaseUrl,
+  getPhotonUrl,
   getSearchDaemon,
   InvalidSetting,
 } from "@/lib/env";
+
+it("ships a disabled example whose settings the API accepts without trusting visitors or supplying secrets", () => {
+  const text = readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+  expect(parseEnv(text)).toEqual({});
+  const example = parseEnv(text.replace(/^# (?=[A-Z_]+=)/gm, ""));
+  expect(example).toMatchObject({
+    MOXFIELD_USER_AGENT: "",
+    LCB_DECK_CLIENT_SOURCE: "",
+    LCB_SEARCH_CLIENT_SOURCE: "",
+    LCB_SEARCH_SNAPSHOT: expect.stringMatching(/^\//),
+  });
+  expect(countsSearchVisitors(example)).toBe(false);
+  const db = new URL(getDatabaseUrl(example));
+  expect([db.username, db.password, db.host]).toEqual(["", "", ""]);
+  expect(db.searchParams.get("host")).toBe("/var/run/postgresql");
+  expect(getDatabasePoolMax(example)).toBeGreaterThan(0);
+  expect(getDatabaseIdleConnections(example)).toBe("close");
+  expect(getSearchDaemon(example)).toMatchObject({
+    socket: expect.stringMatching(/^\//),
+    standby: expect.stringMatching(/^\//),
+    fallback: "postgres",
+  });
+  expect(getPhotonUrl(example)).toBeDefined();
+});
 
 describe("getDatabaseUrl", () => {
   it("names the variable when it is missing", () => {

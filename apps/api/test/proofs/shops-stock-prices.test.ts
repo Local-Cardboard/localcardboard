@@ -20,7 +20,7 @@ import { loadPrintings, testShops } from "../search-fixtures";
 // (src/db/card-endpoint.ts) and the numeric(10, 2) column stock_line.shop_price.
 // Bounds: each test names its own. LCB_PROOFS=full widens them (about ten seconds). The sums
 // behind them are proved for every price in
-// .agents/skills/verify-invariants/smt/deck.py.
+// tools/proofs/verify-invariants/smt/deck.py.
 
 const database = withTestDatabase();
 const full = process.env.LCB_PROOFS === "full";

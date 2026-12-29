@@ -4,8 +4,7 @@ name: CI
 # completion, including queue time and checks selected by the changed files.
 # Each checking job's execution timeout excludes queue time. It is 5 minutes on PRs
 # and 10 minutes on main, merge queue and nightly runs.
-# The $15 a month limit is on hold while the 4-CPU runner is measured
-# (docs/agents/git.md). A new check warns first and blocks once proven.
+# The $15 a month limit is on hold while the 4-CPU runner is measured.
 # Every job has timeout-minutes, 5 or less for a new one that answers a push.
 #
 # Checks, Search daemon and the shards of Tests run side by side, and CI passes only when all
@@ -260,12 +259,9 @@ jobs:
           web=false
           while IFS= read -r -d '' path; do
             case "$path" in
-              README.md|AGENTS.md|CLAUDE.md|GLOSSARY.md|deploy/dev/README.md|\
-              docs/architecture.md) continue ;;
+              README.md|SECURITY.md|AGENTS.md|CLAUDE.md|docs/architecture.md) continue ;;
             esac
-            [[ "$path" =~ ^docs/(agents|research)/[a-zA-Z0-9_-]+\.md$ ]] && continue
-            [[ "$path" =~ ^\.agents/skills/[a-z0-9-]+/(SKILL\.md|agents/openai\.yaml)$ ]] && continue
-            [[ "$path" =~ ^\.agents/skills/verify-localcardboard/features/[a-zA-Z0-9_-]+\.md$ ]] && continue
+            [[ "$path" =~ ^docs/research/[a-zA-Z0-9_-]+\.md$ ]] && continue
             case "$path" in
               apps/web/*) web=true ;;
               apps/api/src/lib/contract.ts|apps/api/src/tools/contract-types.ts|docs/api/contract.ts|packages/contracts/*|\
@@ -365,13 +361,12 @@ jobs:
         if: steps.changes.outputs.docs_only != 'true'
         run: bun install --frozen-lockfile
 
-      - name: Guide references (warning)
-        continue-on-error: true
-        run: |
-          if ! npm run check:guides; then
-            echo "::warning title=Guide references::Run npm run check:guides and fix the references listed above."
-            exit 1
-          fi
+      - name: Instructions and references
+        run: npm run check:guides
+
+      - name: Search model code facts
+        if: steps.changes.outputs.backend == 'true'
+        run: bash tools/proofs/verify-search-fallback/check.sh --facts
 
       # Keep this advisory until it has run cleanly on both sets of deployment scripts.
       # ShellCheck is pinned by version and checksum, as the runner's older copy reports
@@ -390,8 +385,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/shellcheck.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 "shellcheck-v$VERSION/shellcheck"
           export PATH="$RUNNER_TEMP:$PATH"
           shellcheck --version
-          if ! shellcheck deploy/dev/*.sh deploy/check/*.sh; then
-            echo "::warning title=Deployment scripts::Check the ShellCheck output for deploy/dev and deploy/check."
+          if ! shellcheck deploy/dev/*.sh deploy/check/*.sh deploy/live/*.sh tools/git-hooks/commit-msg; then
+            echo "::warning title=Deployment scripts::Check the ShellCheck output for deployment scripts and commit-msg."
             exit 1
           fi
 

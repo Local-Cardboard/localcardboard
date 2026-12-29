@@ -5,7 +5,7 @@
 # Ways to disturb it, and what a point is:
 #   KILL, TERM         the signal reaches the whole group before the point-th shell command
 #   history            the database loses the release's migration before that command
-#   rollback           the guide's manual rollback runs, whole, before that command
+#   rollback           manual rollback runs, whole, before that command
 #   fault-1, fault-75  the point-th program it starts ends with that status and does nothing
 #   offer              nothing: the release also changes the updater, and each point is one of the
 #                      nine states of its contract and database (the same, changed, recorded)
@@ -79,7 +79,7 @@ case $run in
     ;;
 esac
 old=$(applied)
-block 'Manual rollback' >rollback
+cp "$rollout/rollback.sh" rollback
 
 # Bash reads this first in every script, but only sync.sh and its subshells count commands.
 cat >each-command <<'SH'

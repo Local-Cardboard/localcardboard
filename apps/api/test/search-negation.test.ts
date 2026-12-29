@@ -28,7 +28,7 @@ import {
 } from "./search-fixtures";
 
 // A condition that is null for a printing or copy finds it neither way
-// (docs/agents/search-words.md, "Otherwise never null"), as -is:meldpart (#546),
+// otherwise never null, as -is:meldpart (#546),
 // -oracleid:/-is:related (#568) and back-only flavour names (#664) did.
 
 function uniqueLines(lines: string[]): string[] {

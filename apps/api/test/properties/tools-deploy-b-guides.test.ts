@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 import { checkGuides } from "../../../../tools/check-guides";
 import { runs } from "./runs";
 
-const guide = "docs/agents/shops.md";
+const guide = "docs/example/shops.md";
 const check = (text: string, file = guide) =>
   checkGuides(
     new Map([
-      ["AGENTS.md", ""],
+      ["AGENTS.md", "Shared"],
       ["CLAUDE.md", "@AGENTS.md\n"],
       [guide, ""],
       [file, text],

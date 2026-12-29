@@ -57,8 +57,8 @@ describe("the order of shops the same distance away", () => {
     .filter((text) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(text))
     .sort(byBytes);
 
-  // countedShopOrder leaves the collation to the database. docs/agents/server.md makes it
-  // with C.UTF-8, which no check reads, and en_US.UTF-8 gives another order.
+  // countedShopOrder leaves the collation to the database. The live database uses
+  // C.UTF-8. With en_US.UTF-8 we get a different order.
   it("is the order of bytes in Postgres if the database's collation is", async () => {
     const rows = await database.rows<{ slug: string }>(sql`
       SELECT slug FROM (

@@ -643,7 +643,6 @@ exec "${running.binary}" "$@"
         15_000,
       );
 
-      // The release steps in docs/agents/server.md depend on this.
       it("lets the site's daemon answer until a release has published to a file of its own", async () => {
         await database.db.execute(sql`UPDATE search_publication SET revision = 7`);
         const before = running.checkedGeneration();

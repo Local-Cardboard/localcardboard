@@ -212,7 +212,7 @@ describe("the address of a search", () => {
       miles: "1.7976931348623157e305",
     };
     const search = `/api/search?${new URLSearchParams({ q: most, ...place, page: "9007199254740991" })}`;
-    // docs/api/cards.md sends the search again with the shop and its price.
+    // The example client sends the search again with the shop and its price.
     const offer = { printing: id, shop: "s".repeat(100), price: "99999999.99", pageSize: "48" };
     const check = `/api/cards/${id}?${new URLSearchParams({ q: most, ...place, ...offer, cursor: id })}`;
     expect(maxHeaderSize).toBe(16_384);

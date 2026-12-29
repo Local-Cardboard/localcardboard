@@ -49,7 +49,7 @@ const gateIfAny = () =>
 const gateNow = () => gateIfAny()!;
 
 describe("one process's Moxfield gate", () => {
-  // The agreed most is one request a second (docs/agents/data-sources.md), and a link waits at
+  // The agreed most is one request a second, and a link waits at
   // most 5 seconds for its turn.
   const SECOND = 1_000;
   const LONGEST_WAIT_MS = 5_000;

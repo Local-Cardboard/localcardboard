@@ -1,4 +1,4 @@
-// Replays past agent failures against this checkout's agent setup. See README.md.
+// Replays past agent failures against this checkout's agent setup.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -131,7 +131,7 @@ async function attempt(test: Case, run: number, label: string): Promise<Run | nu
   const boxDir = join("/var/tmp/worktrees", randomBytes(4).toString("hex"));
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  const box = makeSandbox(test, values.setup ?? null, boxDir);
+  const box = makeSandbox(test, values.setup ?? null, boxDir, "agent");
   const { model, effort } = values;
   const turns = test.sideBySide ? box.turns.map((turn) => [turn]) : [box.turns];
   const traces = await Promise.all(
@@ -158,7 +158,7 @@ async function attempt(test: Case, run: number, label: string): Promise<Run | nu
 // Runs the case's probes again on what an agent left, for when the probes were wrong.
 async function probeAgain(test: Case, trace: Trace): Promise<Trace> {
   const dir = join("/var/tmp/worktrees", randomBytes(4).toString("hex"));
-  const box = makeSandbox(test, null, dir);
+  const box = makeSandbox(test, null, dir, "probe");
   // The guides it started from can differ from today's.
   execFileSync("git", ["apply", "--exclude=*.md"], { cwd: box.repo, input: trace.diff });
   execFileSync("git", ["add", "-AN"], { cwd: box.repo });
@@ -188,7 +188,7 @@ async function prove(test: Case) {
   const passed: Record<string, boolean[]> = {};
   for (const commit of [test.proof!.bad, test.proof!.good]) {
     const dir = join("/var/tmp/worktrees", randomBytes(4).toString("hex"));
-    const box = makeSandbox(test, null, dir);
+    const box = makeSandbox(test, null, dir, "probe");
     // What the pull request changed, without what it took in from main.
     const from = execFileSync("git", ["merge-base", commit, "origin/main"], { cwd: PROJECT });
     const patch = execFileSync(

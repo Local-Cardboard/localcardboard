@@ -15,7 +15,7 @@ import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { REFUSAL_STATUS } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { apiBin } from "@/tools/api-paths";
-import { contractTypes, PUBLISHED } from "@/tools/contract-types";
+import { apiReference, contractTypes, PUBLISHED } from "@/tools/contract-types";
 import type { CardFound, SearchFound } from "@localcardboard/contracts";
 import { inContract } from "./contract-check";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
@@ -94,36 +94,19 @@ describe("the published contract", () => {
     );
   });
 
-  const GUIDE_NAME: Record<Route, string> = {
-    "GET /api/suggest": "suggestions",
-    "GET /api/search": "search",
-    "GET /api/cards/{cardKey}": "cards",
-    "GET /api/printings/{printingId}": "printings",
-    "GET /api/shops": "shops",
-    "POST /api/places": "places",
-    "POST /api/deck": "deck",
-    "GET /api/go": "shop link",
-  };
-
-  it("lists each refusal in the guide under the status and the routes that send it", () => {
+  it("publishes every refusal on exactly the routes that send it", () => {
     const guide = readFileSync("../../docs/api/README.md", "utf8");
-    const rows = guide.matchAll(/^\| (\d{3}) \| (`[^|]+`) \| ([^|]+) \|/gm);
-    const listed = [...rows].flatMap(([, status, codes, routes]) =>
-      codes!
-        .split(", ")
-        .map((code) => [code.replaceAll("`", ""), `${status}: ${routes!.toLowerCase()}`]),
+    expect(guide, "run npm run contract:types").toBe(apiReference());
+    const listed = [...guide.matchAll(/^\| (\d{3}) \| `([^`]+)` \| ([^|]+) \|$/gm)].flatMap(
+      ([, status, refusal, routes]) =>
+        routes!
+          .replaceAll("`", "")
+          .split(", ")
+          .map((route) => ({ route, refusal, status: Number(status) })),
     );
-    const routes: Record<string, string[]> = {};
-    for (const { route, refusal } of sentRefusals())
-      (routes[refusal] ??= []).push(GUIDE_NAME[route]);
-    expect(Object.fromEntries(listed)).toEqual(
-      Object.fromEntries(
-        Object.entries(routes).map(([refusal, names]) => [
-          refusal,
-          `${statuses[refusal]}: ${names.join(", ")}`,
-        ]),
-      ),
-    );
+    const sent = [...sentRefusals()];
+    expect(listed).toHaveLength(sent.length);
+    expect(listed).toEqual(expect.arrayContaining(sent));
   });
 });
 

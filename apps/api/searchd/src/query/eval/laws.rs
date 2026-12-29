@@ -1,4 +1,4 @@
-//! `turns` against the plain answer. `.agents/skills/verify-invariants/smt/daemon-query.py`
+//! `turns` against the plain answer. `tools/proofs/verify-invariants/smt/daemon-query.py`
 //! proves its steps for every `i64`, and this ties that proof to the real code.
 
 use super::*;
