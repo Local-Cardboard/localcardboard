@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -531,6 +532,535 @@ describe("a history of an older version", () => {
       [`stock:${slug}:${time}`, "ok"],
       [`stock:${slug}:b`, "alerting"],
     ]);
+  });
+});
+
+// The oldest version gave its records no ID. Each goes by its time, or by the first millisecond after
+// it that no earlier record has. A `legacyBasis` keeps those, for when someone deletes a record.
+describe("records without an ID", () => {
+  const slug = "test-downtown";
+  const file = () => join(directory, slug + ".jsonl");
+  const progressFile = () => join(directory, slug + ".sent.json");
+  const T = "2026-11-01T12:01:00.000Z";
+  const plus = (ms: number, from = T) => new Date(Date.parse(from) + ms).toISOString();
+  const alert = (checkedAt = T, more: object = {}) => ({
+    ...line(slug, "alert", checkedAt),
+    ...more,
+  });
+  const recovery = (checkedAt = T, more: object = {}) => ({
+    ...line(slug, "recovery", checkedAt),
+    ...more,
+  });
+  // An incident of the oldest version that began and ended at one time.
+  const pairs = (count: number) =>
+    Array.from({ length: count }, () => [alert(), recovery()]).flat();
+  type Row = ReturnType<typeof line> & { id?: string; closes?: string };
+  // Without the fields that aren't there.
+  const asSaved = <T>(value: T) => JSON.parse(JSON.stringify(value)) as T;
+  // Worked out apart from the sender: each row's slot is given as milliseconds after T.
+  const basis = (rows: Row[], slots = rows.map((_, n) => n), opening?: number) =>
+    asSaved({
+      version: 1,
+      rows: rows.map(({ event, source, checkedAt, due, issue, id, closes }, n) => ({
+        ...{ event, source, checkedAt, due, issue, id, closes },
+        slot: Date.parse(T) + slots[n]!,
+        name: id ?? plus(slots[n]!),
+      })),
+      opening,
+    });
+  const write = (...rows: (object | string)[]) =>
+    writeFileSync(
+      file(),
+      rows.map((row) => (typeof row === "string" ? row : JSON.stringify(row)) + "\n").join(""),
+    );
+  const save = (progress: object) =>
+    writeFileSync(
+      progressFile(),
+      JSON.stringify({ sentThrough: null, triedAt: null, failures: 0, ...progress }),
+    );
+  const saved = () => JSON.parse(readFileSync(progressFile(), "utf8"));
+  // As the shop owner would see it: + for an alert and - for its ok, by the ID in the alert_uid.
+  const heard = () =>
+    received.map(({ alert_uid, state }) => {
+      const id = alert_uid.slice("stock:".length).replace(slug + ":", "");
+      return (state === "ok" ? "-" : "+") + id;
+    });
+  let minute = 0;
+  beforeEach(() => {
+    minute = 0;
+  });
+  // Runs the sender from the files alone until two runs in a row had nothing to send, and returns
+  // what each said. Six minutes apart, so none waits.
+  const drain = async () => {
+    const said: boolean[] = [];
+    for (let idle = 0; idle < 2;) {
+      const before = requests.length;
+      said.push(await run((minute += 6) * 60));
+      idle = requests.length === before ? idle + 1 : 0;
+      expect(requests.length - before).toBeLessThanOrEqual(1);
+    }
+    return said;
+  };
+  const drainsWell = async () => expect(new Set(await drain())).toEqual(new Set([true]));
+  // It sent what it could, and then failed on each run without another request or save.
+  const stops = async () => {
+    const said = await drain();
+    const good = said.findIndex((ok) => !ok);
+    expect(good).toBeGreaterThanOrEqual(0);
+    expect(said.slice(good)).not.toContain(true);
+    expect(said.length - good).toBe(2);
+    const before = existsSync(progressFile()) && readFileSync(progressFile(), "utf8");
+    expect(await run((minute += 6) * 60)).toBe(false);
+    expect(existsSync(progressFile()) && readFileSync(progressFile(), "utf8")).toBe(before);
+  };
+
+  it.each([
+    ["nothing", "", []],
+    ["blank lines", "  \n\n\t\n", []],
+    ["blank lines between", `\n${JSON.stringify(alert())}\n\n \n`, ["+" + T]],
+    ["no last line end", JSON.stringify(alert(T, { id: "a" })), ["+a"]],
+  ])("reads empty and separator bytes: %s", async (_, text, expected) => {
+    writeFileSync(file(), text);
+    await drainsWell();
+    expect(heard()).toEqual(expected);
+    expect(readFileSync(file(), "utf8")).toBe(text);
+    expect(existsSync(progressFile())).toBe(expected.length > 0);
+  });
+
+  // Records with an ID keep a time too: x has T + 1 here, so the alert of that time gets T + 2.
+  it.each([0, 1, 2, 3, 4])(
+    "counts mixed slot reservations, going on after %i records an older version sent",
+    async (sent) => {
+      write(alert(), recovery(T, { id: "x" }), alert(plus(1)), recovery());
+      const ids = [T, "x", plus(2), plus(3)];
+      save({ sentThrough: sent ? plus(sent - 1) : null });
+      await drainsWell();
+      expect(heard()).toEqual(["+" + T, "-" + T, "+" + plus(2), "-" + plus(2)].slice(sent));
+      if (sent === 4) return;
+      expect(saved()).toMatchObject({ sent: ids, sentThrough: plus(3) });
+      expect(received.at(-1)!.message).toBe(`Open from ${plus(1)} to ${T}.`);
+      expect(saved().legacyBasis.rows.map(({ name }: { name: string }) => name)).toEqual(ids);
+    },
+  );
+
+  it.each([
+    ...[1, -1, 2, 999, 1000, 86_400_000].map((ms) => plus(ms)),
+    // The same moment, and still another ID.
+    ...["2026-11-01T12:01:00Z", "2026-11-01T06:01:00.000-06:00"],
+    ...["gone", "b", "done", "later"],
+  ])("takes an exact target or orphan for a recovery of %s", async (closes) => {
+    const other = { id: "b", source: "stock:test-midtown" };
+    const rows = [
+      ...[alert(T, { id: "done" }), recovery(T, { id: "r-1", closes: "done" })],
+      ...[alert(plus(60_000)), alert(T, other), recovery(T, { id: "r-2", closes })],
+      alert(T, { id: "later" }),
+    ];
+    // Its own time is a minute on, so that no target above is its name.
+    const own = plus(60_000);
+    write(...rows);
+    await drainsWell();
+    const before = ["+done", "-done", "+" + own, "+test-midtown:b", "+later"];
+    expect(heard()).toEqual(before);
+    expect(saved().sent).not.toContain("r-2");
+    write(...rows, recovery(T, { id: "r-3", closes: own }));
+    await drainsWell();
+    expect(heard()).toEqual([...before, "-" + own]);
+  });
+
+  it.each([0, 1])(
+    "takes an exact target or orphan next to an alert without an ID, with %i of it sent",
+    async (sent) => {
+      for (const ms of [1, -1, 2, 999, 1000]) {
+        received = [];
+        save({ sent: [T].slice(0, sent) });
+        write(alert(), recovery(T, { id: "r-1", closes: plus(ms) }));
+        await drainsWell();
+        expect(heard()).toEqual(["+" + T].slice(sent));
+        write(
+          alert(),
+          recovery(T, { id: "r-1", closes: plus(ms) }),
+          recovery(T, { id: "r-2", closes: T }),
+        );
+        await drainsWell();
+        expect(heard()).toEqual(["+" + T, "-" + T].slice(sent));
+      }
+    },
+  );
+
+  // The progress knows a record by its ID alone.
+  it("sends one of conflicting progress identities, whatever else has the ID", async () => {
+    const x = { id: "x" };
+    write(
+      ...[
+        alert(T, x),
+        recovery(T, { ...x, closes: "x" }),
+        alert(T, { ...x, source: "stock:other" }),
+      ],
+      recovery(T, { id: "r-1", closes: "x" }),
+      ...[alert(T, x), alert(T, { id: "y" }), recovery(T, { id: "r-2", closes: "x" })],
+    );
+    await drainsWell();
+    expect(heard()).toEqual(["+x", "-x", "+y"]);
+    expect(saved().sent).toEqual(["x", "r-1", "y"]);
+  });
+
+  // Five records at five times, all that an older version can have sent of them, and all that can
+  // be left of them. Each keeps its own ID, whatever tells the sender so.
+  it.each(["the sender's list", "an older version's time", "a later record", "the progress"])(
+    "goes on through all legacy progress cuts, with %s",
+    async (known) => {
+      const at = [0, 5, 10, 15, 20].map((n) => plus(n * 60_000));
+      const rows = at.map((time, n) => (n % 2 ? recovery(time) : alert(time)));
+      const evidence = basis(
+        rows,
+        [0, 5, 10, 15, 20].map((n) => n * 60_000),
+      );
+      const later = alert(plus(9e6), { id: "n", legacyBasis: undefined as object | undefined });
+      if (known === "a later record") later.legacyBasis = evidence;
+      for (let sent = 0; sent <= 5; sent++) {
+        for (let left = 0; left < 32; left++) {
+          received = [];
+          const sentThrough = sent ? at[sent - 1] : null;
+          save({
+            sentThrough,
+            sent:
+              known.endsWith("time") || known === "a later record" ? undefined : at.slice(0, sent),
+            legacyBasis: known === "the progress" ? evidence : undefined,
+          });
+          write(...rows.filter((_, n) => left & (1 << n)), later);
+          await drainsWell();
+          let opened: string | undefined;
+          const expected = at.flatMap((id, n) => {
+            if (!(left & (1 << n))) return [];
+            if (n % 2 === 0) opened = id;
+            return opened && n >= sent ? [(n % 2 ? "-" : "+") + opened] : [];
+          });
+          expect(heard(), `${sent} sent, ${left.toString(2)} left`).toEqual([...expected, "+n"]);
+        }
+      }
+    },
+    60_000,
+  );
+
+  // Pairs of one time, then an alert that is still open. With the pairs gone, the alert keeps the ID
+  // it had, whichever tool of this version saw the file before that.
+  const bound = [1, 2, 5, 499, 500, 501].flatMap((count) =>
+    [...new Set([0, 1, 2, 2 * count, 2 * count + 1])].flatMap((sent) =>
+      (["progress", "history"] as const).map((keeper) => ({ count, sent, keeper })),
+    ),
+  );
+  it.each(bound)(
+    "keeps an ID through bound pair cuts: $count pairs, $sent sent, known from the $keeper",
+    async ({ count, sent, keeper }) => {
+      const rows = [...pairs(count), alert()];
+      const open = plus(2 * count);
+      const ids = rows.map((_, n) => plus(n));
+      const inHistory = keeper === "history";
+      save({
+        sent: ids.slice(0, sent),
+        legacyBasis: inHistory ? undefined : basis(rows),
+      });
+      write(
+        alert(),
+        alert(T, { id: "b" }),
+        recovery(plus(300_000), {
+          ...{ id: "r", closes: open },
+          legacyBasis: inHistory ? basis(rows, undefined, 2 * count) : undefined,
+        }),
+        recovery(plus(300_000), { id: "rb", closes: "b" }),
+      );
+      await drainsWell();
+      expect(heard()).toEqual(["+" + open, "+b", "-" + open, "-b"].slice(sent > 2 * count ? 1 : 0));
+      // Nothing that was sent is forgotten.
+      expect(saved().sent.slice(0, sent)).toEqual(ids.slice(0, sent));
+      expect(saved().legacyBasis.rows).toHaveLength(rows.length);
+    },
+    30_000,
+  );
+
+  it("tells a bare versus bound target of the same bytes apart", async () => {
+    const rows = [...pairs(1), alert()];
+    const closing = { id: "r", closes: plus(2) };
+    write(alert(), recovery(T, closing));
+    await drainsWell();
+    expect(heard()).toEqual(["+" + T]);
+    rmSync(progressFile());
+    received = [];
+    write(alert(), recovery(T, { ...closing, legacyBasis: basis(rows, undefined, 2) }));
+    await drainsWell();
+    expect(heard()).toEqual(["+" + plus(2), "-" + plus(2)]);
+    // The alert it is bound to is gone, and it takes no other.
+    received = [];
+    rmSync(progressFile());
+    write(
+      alert(T, { id: "b" }),
+      recovery(T, { ...closing, legacyBasis: basis(rows, undefined, 2) }),
+    );
+    await drainsWell();
+    expect(heard()).toEqual(["+b"]);
+  });
+
+  const max = 8_640_000_000_000_000;
+  const last = new Date(max).toISOString();
+  it.each<[string, object | string]>([
+    ["cut JSON", '{"event":"alert","sou'],
+    ["another shape", { hello: 1 }],
+    ["no object", "null"],
+    ["a bad date", alert("2026-13-01")],
+    ["a bad due day", alert(T, { due: "2026-02-30" })],
+    ...["", null, 7, false, [], {}].map((id) => [`the ID ${JSON.stringify(id)}`, alert(T, { id })]),
+    ...["", null, 7, false, [], {}].map((closes) => [
+      `the target ${JSON.stringify(closes)}`,
+      recovery(T, { id: "x", closes }),
+    ]),
+    ["an alert that closes one", alert(T, { id: "x", closes: "a" })],
+  ] as [string, object | string][])("stops at a damaged record boundary: %s", async (_, broken) => {
+    const [a, b] = [alert(T, { id: "a" }), alert(T, { id: "b" })];
+    for (const place of [0, 1, 2]) {
+      received = [];
+      rmSync(progressFile(), { force: true });
+      const rows: (object | string)[] = [a, b];
+      rows.splice(place, 0, broken);
+      write(...rows);
+      await stops();
+      expect(heard()).toEqual(["+a", "+b"].slice(0, place));
+      expect(printed.at(-1)).toContain(
+        `line ${place + 1} of the stock alerts is not a valid record`,
+      );
+      expect(printed.at(-1)).not.toContain("sou");
+      // Someone repairs it.
+      write(a, b);
+      await drainsWell();
+      expect(heard()).toEqual(["+a", "+b"]);
+    }
+  });
+
+  it("stops at a damaged record boundary: a time that leaves no ID", async () => {
+    write(alert(last), recovery(last), alert(T, { id: "x" }));
+    await stops();
+    expect(heard()).toEqual(["+" + last]);
+    expect(printed.at(-1)).toContain("line 2 of the stock alerts has a time that leaves no ID");
+    // One of its own needs none, wherever it stands.
+    rmSync(progressFile());
+    received = [];
+    const before = new Date(max - 1).toISOString();
+    write(
+      alert(before),
+      recovery(before),
+      recovery(before, { id: "x" }),
+      alert(before, { id: "y" }),
+    );
+    await drainsWell();
+    expect(heard()).toEqual(["+" + before, "-" + before, "-" + before, "+y"]);
+    expect(saved()).toMatchObject({ sent: [before, last, "x", "y"], sentThrough: null });
+    write(alert(before), recovery(before), alert(before), alert(before, { id: "y" }));
+    await stops();
+  });
+
+  it("finds an older version's place before a damaged record boundary, or sends nothing", async () => {
+    const at = [0, 1, 2, 3].map((n) => plus(n * 60_000));
+    const rows = at.map((time, n) => (n % 2 ? recovery(time) : alert(time)));
+    write(...rows.slice(0, 3), "{", rows[3]!);
+    save({ sentThrough: at[1] });
+    await stops();
+    expect(heard()).toEqual(["+" + at[2]]);
+    received = [];
+    save({ sentThrough: at[3] });
+    await stops();
+    expect(heard()).toEqual([]);
+    write(...rows, alert(T, { id: "x" }));
+    await drainsWell();
+    expect(heard()).toEqual(["+x"]);
+  });
+
+  const rows = [...pairs(1), alert()];
+  type Basis = Omit<ReturnType<typeof basis>, "rows"> & { rows: Record<string, unknown>[] };
+  const spoil = (change: (given: Basis) => unknown) => {
+    const given: Basis = structuredClone(basis(rows));
+    return change(given) ?? given;
+  };
+  const inRow = (n: number, field: string, value: unknown) =>
+    [
+      `${field} ${JSON.stringify(value) ?? "missing"} in row ${n}`,
+      spoil((given) => void (given.rows[n]![field] = value)),
+    ] as const;
+  const badBases = [
+    ...[null, false, 1, "x", [], {}].map((value) => [JSON.stringify(value), value] as const),
+    ...[0, 2, "1", undefined].map(
+      (version) => [`version ${version}`, spoil((given) => ({ ...given, version }))] as const,
+    ),
+    ...[null, [], {}, "x", [null], [[]]].map(
+      (value) =>
+        [`rows ${JSON.stringify(value)}`, spoil((given) => ({ ...given, rows: value }))] as const,
+    ),
+    ["another field", spoil((given) => ({ ...given, url: "x" }))] as const,
+    ["the last row gone", spoil((given) => void (given.rows[2]!.id = "x"))] as const,
+    ["a row twice", spoil((given) => void given.rows.push(given.rows[2]!))] as const,
+    ["another order", spoil((given) => void given.rows.reverse())] as const,
+    ...["event", "source", "checkedAt", "due", "issue", "slot", "name"].map((field) =>
+      inRow(1, field, undefined),
+    ),
+    ...[null, "", 1, false, [], {}].map((value) => inRow(1, "id", value)),
+    ...[null, "", 1, false, [], {}].map((value) => inRow(1, "closes", value)),
+    ...[null, "1", 0, 0.5].map((value) => inRow(1, "slot", value)),
+    ...[null, "", "x", T].map((value) => inRow(1, "name", value)),
+    ...[null, "x", T.replace(".000", ""), Date.parse(T), plus(5)].map((value) =>
+      inRow(1, "checkedAt", value),
+    ),
+    ...[inRow(1, "event", "other"), inRow(1, "due", "2026-02-30"), inRow(1, "issue", 1)],
+    ...[inRow(1, "raw", "x"), inRow(0, "closes", "x"), inRow(1, "source", null)],
+  ];
+  it.each(badBases)("refuses a bad basis at capture and replay: %s", async (_, legacyBasis) => {
+    // In the progress it holds back the whole shop.
+    write(alert(), alert(T, { id: "b" }));
+    save({ sent: [], legacyBasis });
+    await stops();
+    expect(heard()).toEqual([]);
+    // In the history only what comes after it.
+    rmSync(progressFile());
+    write(alert(T, { id: "a" }), alert(T, { id: "b", legacyBasis }), alert(T, { id: "c" }));
+    await stops();
+    expect(heard()).toEqual(["+a"]);
+    expect(saved()).not.toHaveProperty("legacyBasis");
+  });
+
+  it.each<[string, object]>([
+    ["no place", { closes: plus(2) }],
+    ["a place out of range", { closes: plus(2), opening: 3 }],
+    ["a place below zero", { closes: plus(2), opening: -1 }],
+    ["another alert's place", { closes: plus(2), opening: 0 }],
+    ["another name", { closes: plus(4), opening: 2 }],
+    ["a recovery's place", { closes: plus(1), opening: 1 }],
+    ["no target", { opening: 2 }],
+    ["another shop's alert", { closes: plus(2), opening: 2, source: "stock:other" }],
+    ["an alert", { event: "alert", issue: "missed", opening: 2 }],
+  ])("refuses a bad basis at capture and replay: bound with %s", async (_, given) => {
+    const { opening, ...more } = given as { opening?: number };
+    write(
+      alert(T, { id: "a" }),
+      recovery(T, { id: "r", ...more, legacyBasis: basis(rows, undefined, opening) }),
+    );
+    await stops();
+    expect(heard()).toEqual(["+a"]);
+  });
+
+  // One of three records of one time is left, and this version never saw the others.
+  it.each([
+    [0, true, ["+" + T, "-" + T]],
+    // Nothing tells this from an alert that always was the only one.
+    [1, true, ["-" + T]],
+    // Something else was sent as well, and may have been this one.
+    [2, false, []],
+    [3, false, []],
+  ])("sends no guess after an ambiguous unbound cut with %i sent", async (sent, good, expected) => {
+    write(alert(), recovery(plus(300_000), { id: "r", closes: T }), alert(T, { id: "n" }));
+    const list = [T, plus(1), plus(2)].slice(0, sent);
+    save({ sent: list });
+    if (good) await drainsWell();
+    else await stops();
+    expect(heard()).toEqual(good ? [...expected, "+n"] : []);
+    expect(saved().sent.slice(0, sent)).toEqual(list);
+    if (good) return;
+    expect(printed.at(-1)).toContain("line 1 of the stock alerts can't be told from other records");
+    // The whole file, put back.
+    write(...pairs(1), alert(), alert(T, { id: "n" }));
+    await drainsWell();
+    expect(heard()).toEqual(sent === 2 ? ["+" + plus(2), "+n"] : ["+n"]);
+  });
+
+  it("sends the certain part before an ambiguous unbound cut, and all of an unrelated one", async () => {
+    write(alert(T, { id: "a" }), alert(plus(60_000)), alert(T, { id: "n" }));
+    save({ sent: [plus(60_000), plus(60_001)] });
+    await stops();
+    expect(heard()).toEqual(["+a"]);
+    // Records of other times never took this one's, and neither did a file that is all gone.
+    received = [];
+    save({ sent: [plus(-600_000), plus(-300_000), T] });
+    write(alert(), recovery(plus(300_000)));
+    await drainsWell();
+    expect(heard()).toEqual(["-" + T]);
+    received = [];
+    save({ sent: [T, plus(1), plus(2)] });
+    write(alert(T, { id: "n" }));
+    await drainsWell();
+    expect(heard()).toEqual(["+n"]);
+  });
+
+  // What is left of a, a closed pair and an open alert isn't what the basis says, in one part of a
+  // record at a time. What comes before that is certain.
+  it.each<[string, Row[], string[]]>([
+    ["another day", [alert(T, { due: "2026-11-02" })], []],
+    ["another problem", [alert(T, { issue: "failed-save" })], []],
+    ["another time", [alert(plus(1))], []],
+    ["another shop", [alert(T, { source: "stock:other" })], []],
+    ["a target", [recovery(T, { closes: "a" })], []],
+    ["either alert", [alert()], []],
+    ["another order", [recovery(), alert(), recovery()], ["-a", "+" + plus(3)]],
+    ["one more", [...pairs(1), recovery()], ["+" + plus(1), "-" + plus(1)]],
+    ["a new record between", [alert(T, { id: "n" }), ...pairs(1)], ["+n"]],
+  ])("sends nothing that a basis contradicts: %s", async (_, left, certain) => {
+    const a = alert(T, { id: "a" });
+    save({ sent: [], legacyBasis: basis([a, ...pairs(1), alert()]) });
+    write(a, ...left);
+    await stops();
+    expect(heard()).toEqual(["+a", ...certain]);
+    // All of it, put back.
+    write(a, ...pairs(1), alert());
+    await drainsWell();
+    expect(heard().filter((notice) => notice === "+" + plus(3))).toHaveLength(1);
+    expect(saved().sent).toEqual(expect.arrayContaining(["a", plus(1), plus(2), plus(3)]));
+  });
+
+  it("takes no end of a file for its open alert when it was closed", async () => {
+    save({ sent: [], legacyBasis: basis(pairs(2)) });
+    write(...pairs(1));
+    await stops();
+    expect(heard()).toEqual([]);
+  });
+
+  it("keeps the certain records before one that a basis contradicts", async () => {
+    const at = [0, 5, 10].map((n) => plus(n * 60_000));
+    const was = [alert(at[0]), recovery(at[1]), alert(at[2])];
+    save({ sent: [at[0]], legacyBasis: basis(was, [0, 300_000, 600_000]) });
+    write(was[0]!, was[1]!, { ...was[2]!, due: "2026-11-02" });
+    await stops();
+    expect(heard()).toEqual(["-" + at[0]]);
+    // Two that disagree about a time leave nothing certain, but for records with an ID.
+    received = [];
+    write(alert(T, { id: "a" }), was[0]!, alert(T, { id: "b", legacyBasis: basis([alert()]) }));
+    await stops();
+    expect(heard()).toEqual(["+a"]);
+  });
+
+  it("keeps the basis with every try, and writes nothing without one", async () => {
+    write(...pairs(1), alert());
+    const bytes = () => (existsSync(progressFile()) ? readFileSync(progressFile(), "utf8") : "");
+    await run(0, "");
+    expect(bytes()).toBe("");
+    answer = () => new Response(null, { status: 500 });
+    await run(360);
+    expect(saved()).toMatchObject({ sent: [], failures: 1, legacyBasis: basis(rows) });
+    const failed = bytes();
+    await run(361);
+    expect(bytes()).toBe(failed);
+    // More records of the oldest version, after some with an ID.
+    write(...pairs(1), alert(), recovery(T, { id: "r", closes: plus(2) }), alert());
+    answer = () => new Response("Ok.");
+    minute = 6;
+    await drainsWell();
+    expect(saved().legacyBasis).toEqual(
+      basis([...pairs(1), alert(), recovery(T, { id: "r", closes: plus(2) }), alert()]),
+    );
+    const rest = bytes();
+    await drainsWell();
+    expect(bytes()).toBe(rest);
+    // The file starts over with records that all have an ID.
+    write(alert(T, { id: "n" }));
+    await drainsWell();
+    expect(saved()).not.toHaveProperty("legacyBasis");
+    expect(heard().at(-1)).toBe("+n");
+    // Nothing of the basis leaves the server.
+    expect(JSON.stringify(requests.map(({ body }) => body))).not.toMatch(/legacy|slot|version/);
   });
 });
 

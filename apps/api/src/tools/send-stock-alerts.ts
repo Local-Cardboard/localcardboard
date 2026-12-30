@@ -1,12 +1,14 @@
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
 import {
-  pairStockAlerts,
-  readStockAlerts,
   replaceFile,
+  resolveStockHistory,
   STOCK_ALERT_DIRECTORY,
+  stockAlertProgress,
+  StockHistoryError,
   type StockAlert,
+  type StockAlertProgress,
+  type StockHistory,
 } from "@/lib/stock-alert-file";
 
 // Sends what check-stock.ts recorded to the alert receiver. A timer runs it every minute, apart
@@ -23,17 +25,6 @@ interface Sender {
 const ANSWER_LIMIT_MS = 10_000;
 const MAX_CONCURRENT_SENDS = 8;
 
-const progressRecord = z.object({
-  // The ID of every record the receiver accepted.
-  sent: z.array(z.string()).optional(),
-  // The checkedAt of the last one. An older version kept only this, and still reads it if the
-  // server goes back to that version.
-  sentThrough: z.coerce.date().nullable(),
-  triedAt: z.coerce.date().nullable(),
-  failures: z.int(),
-});
-type Progress = z.infer<typeof progressRecord>;
-
 // What leaves the server, in the fields Grafana documents for a formatted webhook. A recovery
 // carries its alert's alert_uid, which is how Grafana finds the alert group to resolve.
 function receiverBody(slug: string, opened: StockAlert, record: StockAlert) {
@@ -43,8 +34,7 @@ function receiverBody(slug: string, opened: StockAlert, record: StockAlert) {
       ? "Missed stock delivery"
       : `Stock delivery problem (${opened.issue})`;
   const title = `${problem}: ${slug}, due ${opened.due}`;
-  // A recovery names its alert as the receiver knows it.
-  const alert_uid = `${opened.source}:${record.closes ?? opened.id}`;
+  const alert_uid = `${opened.source}:${opened.id}`;
   return record.event === "alert"
     ? { alert_uid, title, state: "alerting", message: `Open since ${since}.` }
     : {
@@ -55,7 +45,7 @@ function receiverBody(slug: string, opened: StockAlert, record: StockAlert) {
       };
 }
 
-function sentRecords(history: string, { sent, sentThrough }: Progress) {
+function sentRecords({ sequence }: StockHistory, { sent, sentThrough }: StockAlertProgress) {
   if (sent || !sentThrough) return sent ?? [];
   // An older version sent the records in order, up to the one with this time. It can have sent ones
   // with an ID too, if the server went back to it for a while. If that last one is gone from the
@@ -63,7 +53,10 @@ function sentRecords(history: string, { sent, sentThrough }: Progress) {
   const passed: string[] = [];
   let through = 0;
   let later = false;
-  for (const { id, older, time } of readStockAlerts(history)) {
+  for (const known of sequence) {
+    // Without it nobody can say how far that version got.
+    if (known instanceof StockHistoryError) throw known;
+    const { id, older, time } = known;
     passed.push(id);
     if (time === sentThrough.getTime()) return passed;
     later ||= older && time > sentThrough.getTime();
@@ -75,10 +68,13 @@ function sentRecords(history: string, { sent, sentThrough }: Progress) {
 // The first record the receiver hasn't accepted. Neither times nor places say which that is: the
 // clock can be set back, and a person can delete the file or a part of it. A recovery left without
 // its alert has nothing to close.
-function nextNotice(history: string, sent: string[]) {
+function nextNotice({ steps }: StockHistory, sent: string[]) {
   const accepted = new Set(sent);
-  for (const { record, opened } of pairStockAlerts(history))
+  for (const step of steps) {
+    if (step instanceof StockHistoryError) throw step;
+    const { record, opened } = step;
     if (opened && !accepted.has(record.id)) return { opened, record };
+  }
   return undefined;
 }
 
@@ -122,10 +118,11 @@ async function post(url: string, body: object, send: typeof fetch) {
 // answers before it processes a notice, and two sent together could be processed in either order.
 async function sendNext(slug: string, url: string, { directory, now, send }: Sender) {
   const progressFile = join(directory, slug + ".sent.json");
-  const progress: Progress = existsSync(progressFile)
-    ? progressRecord.parse(JSON.parse(readFileSync(progressFile, "utf8")))
+  const progress: StockAlertProgress = existsSync(progressFile)
+    ? stockAlertProgress.parse(JSON.parse(readFileSync(progressFile, "utf8")))
     : { sentThrough: null, triedAt: null, failures: 0 };
-  const history = readFileSync(join(directory, slug + ".jsonl"), "utf8");
+  const text = readFileSync(join(directory, slug + ".jsonl"), "utf8");
+  const history = resolveStockHistory(text, () => progress);
   const accepted = sentRecords(history, progress);
   const notice = nextNotice(history, accepted);
   if (!notice) return;
@@ -138,7 +135,9 @@ async function sendNext(slug: string, url: string, { directory, now, send }: Sen
   const failures = problem ? progress.failures + 1 : 0;
   const sent = problem ? accepted : [...accepted, record.id];
   const sentThrough = problem ? progress.sentThrough : new Date(record.time);
-  replaceFile(progressFile, JSON.stringify({ sent, sentThrough, triedAt: now, failures }) + "\n");
+  const legacyBasis = history.basis && { version: 1, rows: history.basis };
+  const saved = { sent, sentThrough, triedAt: now, failures, legacyBasis };
+  replaceFile(progressFile, JSON.stringify(saved) + "\n");
   const name = `Stock ${record.event} for ${slug}, recorded ${record.checkedAt.toISOString()}`;
   if (problem) console.error(`${name}: not delivered, ${problem}. Failed tries: ${failures}.`);
   else console.log(`${name}: delivered.`);
@@ -177,8 +176,11 @@ export async function sendStockAlerts(sender: Sender): Promise<boolean> {
       const slug = slugs[next++]!;
       try {
         await sendNext(slug, url, sender);
-      } catch {
-        console.error(`Can't read or save stock alerts for ${slug}. Check its files and the disk.`);
+      } catch (error) {
+        const why = error instanceof StockHistoryError ? `: ${error.message}` : "";
+        console.error(
+          `Can't read or save stock alerts for ${slug}${why}. Check its files and the disk.`,
+        );
         allReadable = false;
       }
     }

@@ -1,5 +1,13 @@
 import { sql } from "drizzle-orm";
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -835,6 +843,367 @@ describe("a shop that stays overdue", () => {
 });
 
 // Some editors drop it.
+// The oldest version gave its records no ID. Each goes by its time, or by the first millisecond after
+// it that no earlier record has. A `legacyBasis` keeps those, for when someone deletes a record.
+describe("records without an ID", () => {
+  const history = () => join(directory, downtown + ".jsonl");
+  const progress = () => join(directory, downtown + ".sent.json");
+  const T = "2026-11-01T12:01:00.000Z";
+  const plus = (ms: number, from = T) => new Date(Date.parse(from) + ms).toISOString();
+  const row = (event: "alert" | "recovery", checkedAt = T, more: object = {}) => ({
+    ...{ event, source: "stock:test-downtown", checkedAt, due: "2026-11-01" },
+    ...{ issue: event === "alert" ? "missed" : null, ...more },
+  });
+  const alert = (checkedAt = T, more: object = {}) => row("alert", checkedAt, more);
+  const recovery = (checkedAt = T, more: object = {}) => row("recovery", checkedAt, more);
+  const pairs = (count: number) =>
+    Array.from({ length: count }, () => [alert(), recovery()]).flat();
+  type Row = ReturnType<typeof row> & { id?: string; closes?: string };
+  // Worked out apart from the check: each row's slot is given as milliseconds after T.
+  const basis = (rows: Row[], slots = rows.map((_, n) => n), opening?: number) =>
+    JSON.parse(
+      JSON.stringify({
+        version: 1,
+        rows: rows.map(({ event, source, checkedAt, due, issue, id, closes }, n) => ({
+          ...{ event, source, checkedAt, due, issue, id, closes },
+          slot: Date.parse(T) + slots[n]!,
+          name: id ?? plus(slots[n]!),
+        })),
+        opening,
+      }),
+    ) as object;
+  const text = (...rows: (object | string)[]) =>
+    rows.map((one) => (typeof one === "string" ? one : JSON.stringify(one)) + "\n").join("");
+  const write = (...rows: (object | string)[]) => {
+    writeFileSync(history(), text(...rows));
+    return text(...rows);
+  };
+  const save = (given: object) =>
+    writeFileSync(
+      progress(),
+      JSON.stringify({ sentThrough: null, triedAt: null, failures: 0, ...given }),
+    );
+  // A check that finds each due day missed, or nothing wrong.
+  const misses = (now: string) => check(downtown, now);
+  const heals = (now: string) =>
+    checkStock(database.db, { ...settings(downtown, now), firstDay: "2100-01-01" });
+  // What a check adds, which are whole lines after the bytes that were there.
+  const adds = async (work: () => Promise<unknown>) => {
+    const read = () => (existsSync(history()) ? readFileSync(history(), "utf8") : "");
+    const before = read();
+    const file = existsSync(history()) ? statSync(history()).ino : 0;
+    await work();
+    const after = read();
+    expect(after.startsWith(before)).toBe(true);
+    const rest = after.slice(before.length);
+    if (!rest) {
+      expect(existsSync(history()) ? statSync(history()).ino : 0).toBe(file);
+      return [];
+    }
+    const lines = before && !before.endsWith("\n") ? rest.replace(/^\n/, "") : rest;
+    expect(rest).toBe((before && !before.endsWith("\n") ? "\n" : "") + lines);
+    const rows = lines
+      .split("\n")
+      .slice(0, -1)
+      .map((line) => JSON.parse(line) as Row & { legacyBasis?: object });
+    expect(lines).toBe(text(...rows));
+    for (const { id } of rows) expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    return rows;
+  };
+  // What the receiver gets from the sender's next runs, + for an alert and - for its ok, by the ID
+  // in the alert_uid, and what each run said.
+  let sending = Date.parse("2027-01-01T00:00:00Z");
+  const send = async (runs: number) => {
+    vi.spyOn(console, "log").mockReturnValue(undefined);
+    vi.spyOn(console, "error").mockReturnValue(undefined);
+    const heard: string[] = [];
+    const said: boolean[] = [];
+    for (let n = 0; n < runs; n++)
+      said.push(
+        await sendStockAlerts({
+          directory,
+          url: "http://127.0.0.1/",
+          now: new Date((sending += 360_000)),
+          send: async (_, init) => {
+            const { state, alert_uid } = JSON.parse(init!.body as string);
+            heard.push(
+              (state === "ok" ? "-" : "+") + alert_uid.slice("stock:test-downtown:".length),
+            );
+            return new Response();
+          },
+        }),
+      );
+    return { heard, good: said.every(Boolean) };
+  };
+
+  it.each([
+    ["no file", undefined],
+    ["nothing", ""],
+    ["blank lines", " \n\n\t\n"],
+    ["a record and blank lines", `\n${JSON.stringify(alert(T, { id: "a" }))}\n \n\n`],
+    ["a record and no last line end", JSON.stringify(alert(T, { id: "a" }))],
+    ["a record and a space", JSON.stringify(alert(T, { id: "a" })) + "\n "],
+  ])("keeps empty and separator bytes: %s", async (_, given) => {
+    if (given !== undefined) writeFileSync(history(), given);
+    const open = given?.includes("alert") ?? false;
+    if (!open) expect(await adds(() => heals("2026-11-01T12:06:00Z"))).toEqual([]);
+    if (open) expect(await adds(() => misses("2026-11-01T12:06:00Z"))).toEqual([]);
+    expect(await adds(() => misses("2026-11-02T12:01:00Z"))).toMatchObject([
+      { event: "alert", due: "2026-11-02" },
+    ]);
+    expect(await adds(() => misses("2026-11-02T12:06:00Z"))).toEqual([]);
+    expect(await adds(() => heals("2026-11-02T12:11:00Z"))).toHaveLength(open ? 2 : 1);
+    expect(await adds(() => heals("2026-11-02T12:16:00Z"))).toEqual([]);
+  });
+
+  // x has T + 1 here, so the alert of that time gets T + 2.
+  it("counts mixed slot reservations, and keeps them with the first record it adds", async () => {
+    const rows = [alert(), recovery(T, { id: "x" }), alert(plus(1))];
+    write(...rows);
+    // An alert of today, which covers it.
+    expect(await adds(() => misses("2026-11-01T12:06:00Z"))).toEqual([]);
+    const [first] = await adds(() => misses("2026-11-02T12:01:00Z"));
+    expect(first).toMatchObject({ due: "2026-11-02", legacyBasis: basis(rows) });
+    expect(first!.legacyBasis).toEqual(basis(rows));
+    const [second] = await adds(() => misses("2026-11-03T12:01:00Z"));
+    expect(second).not.toHaveProperty("legacyBasis");
+    const closed = await adds(() => heals("2026-11-03T12:06:00Z"));
+    expect(closed.map(({ closes }) => closes)).toEqual([plus(2), first!.id, second!.id]);
+    expect(closed.map(({ legacyBasis }) => legacyBasis)).toEqual([
+      ...[basis(rows, undefined, 2), undefined, undefined],
+    ]);
+    expect((await send(9)).heard).toEqual([
+      ...["+" + T, "-" + T, "+" + plus(2), "+" + first!.id, "+" + second!.id],
+      ...["-" + plus(2), "-" + first!.id, "-" + second!.id],
+    ]);
+  });
+
+  it.each([
+    ...[1, -1, 2, 999, 1000, 86_400_000].map((ms) => plus(ms)),
+    ...["2026-11-01T12:01:00Z", "2026-11-01T06:01:00.000-06:00", "gone", "b"],
+  ])("takes an exact target or orphan for a recovery of %s", async (closes) => {
+    write(
+      ...[alert(), alert(T, { id: "b", source: "stock:test-midtown" })],
+      recovery(T, { id: "r", closes }),
+    );
+    const added = await adds(() => heals("2026-11-01T12:06:00Z"));
+    expect(added).toMatchObject([{ event: "recovery", closes: T }]);
+    expect(await adds(() => heals("2026-11-01T12:11:00Z"))).toEqual([]);
+  });
+
+  it("keeps an alert open beside conflicting progress identities, and closes it once", async () => {
+    const x = { id: "x" };
+    write(
+      ...[alert(T, x), recovery(T, { ...x, closes: "x" })],
+      alert(T, { ...x, source: "stock:test-midtown" }),
+    );
+    const added = await adds(() => heals("2026-11-01T12:06:00Z"));
+    expect(added).toMatchObject([{ event: "recovery", closes: "x" }]);
+    // An alert of the same ID after that is none that the receiver would hear of.
+    write(alert(T, x), added[0]!, alert("2026-11-02T12:01:00.000Z", { ...x, due: "2026-11-02" }));
+    const [fresh] = await adds(() => misses("2026-11-02T12:06:00Z"));
+    expect(fresh).toMatchObject({ event: "alert", due: "2026-11-02" });
+    expect(await send(5)).toEqual({ heard: ["+x", "-x", "+" + fresh!.id], good: true });
+  });
+
+  const cuts = [1, 2, 5, 500].flatMap((count) =>
+    [0, 1, 2, 2 * count, 2 * count + 1].flatMap((sent) =>
+      (["the check", "the sender"] as const).map((first) => ({ count, sent, first })),
+    ),
+  );
+  it.each(cuts)(
+    "closes the right alert through bound pair cuts: $count pairs, $sent sent, first seen by $first",
+    async ({ count, sent, first }) => {
+      const rows = [...pairs(count), alert()];
+      const open = plus(2 * count);
+      write(...rows);
+      const ids = rows.map((_, n) => plus(n));
+      save({ sent: ids.slice(0, sent) });
+      const drop = () => {
+        const lines = readFileSync(history(), "utf8").split(/(?<=\n)/);
+        writeFileSync(history(), lines.slice(2 * count).join(""));
+      };
+      let heard: string[] = [];
+      if (first === "the check") {
+        const [next] = await adds(() => misses("2026-11-02T12:01:00Z"));
+        expect(next!.legacyBasis).toEqual(basis(rows));
+        drop();
+        heard = (await send(3)).heard;
+      } else {
+        // One more notice, or none if all were sent. A refused one is enough.
+        await sendStockAlerts({
+          directory,
+          url: "http://127.0.0.1/",
+          now: new Date((sending += 360_000)),
+          send: async () => new Response(null, { status: 500 }),
+        });
+        if (sent > 2 * count) save({ sent: ids, legacyBasis: basis(rows) });
+        drop();
+        const [next] = await adds(() => misses("2026-11-02T12:01:00Z"));
+        expect(next!.legacyBasis).toEqual(basis(rows));
+        rmSync(progress());
+        save({ sent: ids.slice(0, sent) });
+      }
+      const next = events().at(-1).id;
+      const closed = await adds(() => heals("2026-11-02T12:06:00Z"));
+      expect(closed.map(({ closes }) => closes)).toEqual([open, next]);
+      expect(closed[0]!.legacyBasis).toEqual(basis(rows, undefined, 2 * count));
+      expect(await adds(() => heals("2026-11-02T12:11:00Z"))).toEqual([]);
+      const rest = await send(7);
+      expect(rest.good).toBe(true);
+      expect([...heard, ...rest.heard]).toEqual([
+        ...["+" + open].slice(sent > 2 * count ? 1 : 0),
+        ...["+" + next, "-" + open, "-" + next],
+      ]);
+    },
+    30_000,
+  );
+
+  it("closes nothing by a bare versus bound target alone", async () => {
+    // The first names an alert that nothing says was ever here. The second says so itself.
+    const rows = [...pairs(1), alert()];
+    const closing = { id: "r", closes: plus(2) };
+    write(alert(), recovery(T, closing));
+    expect(await adds(() => heals("2026-11-01T12:06:00Z"))).toMatchObject([{ closes: T }]);
+    write(alert(), recovery(T, { ...closing, legacyBasis: basis(rows, undefined, 2) }));
+    expect(await adds(() => heals("2026-11-01T12:06:00Z"))).toEqual([]);
+  });
+
+  const max = 8_640_000_000_000_000;
+  it("records past a damaged record boundary where a time leaves no ID", async () => {
+    const [before, last] = [new Date(max - 1).toISOString(), new Date(max).toISOString()];
+    const closed = [alert(T, { id: "x" }), recovery(T, { id: "y", closes: "x" })];
+    // The first has the last ID there is. The records after them are good, and so is the check.
+    write(alert(last), recovery(last), ...closed);
+    const [added] = await adds(async () =>
+      expect((await misses("2026-11-03T12:01:00Z")).issue).toBe("missed"),
+    );
+    expect(added).toMatchObject({ event: "alert", due: "2026-11-03" });
+    const heal = () => heals("2026-11-03T12:06:00Z");
+    expect((await adds(heal)).map(({ closes }) => closes)).toEqual([last, added!.id]);
+    // As the last record it fails the check, and also when there is nothing to add.
+    write(...closed, alert(before), recovery(before), alert(before));
+    const fails = async (work: () => Promise<unknown>) =>
+      expect(work()).rejects.toThrow("line 5 of the stock alerts has a time that leaves no ID");
+    expect(await adds(() => fails(heal))).toEqual([]);
+    expect(await adds(() => fails(() => misses("2026-11-03T12:06:00Z")))).toMatchObject([
+      { event: "alert", due: "2026-11-03" },
+    ]);
+  });
+
+  it.each([
+    ["cut JSON", '{"event":"alert","sou'],
+    ...["", null, 7, false, [], {}].map((id) => [`the ID ${JSON.stringify(id)}`, alert(T, { id })]),
+    ...["", null, 7, false, [], {}].map((closes) => [
+      `the target ${JSON.stringify(closes)}`,
+      recovery(T, { id: "x", closes }),
+    ]),
+    ["a bad day", alert(T, { due: "2026-02-30" })],
+    ["a bad basis", alert(T, { id: "x", legacyBasis: { version: 1, rows: [] } })],
+  ] as [string, object | string][])(
+    "records past a damaged record boundary: %s",
+    async (_, broken) => {
+      const a = alert(T, { id: "a" });
+      // As the last line, it fails the check that has nothing to add as well as one that has.
+      write(a, broken);
+      const fails = (work: Promise<unknown>) =>
+        expect(work).rejects.toThrow(/^line 2 of the stock alerts is not a valid record$/);
+      expect(await adds(() => fails(misses("2026-11-01T12:06:00Z")))).toEqual([]);
+      const [next] = await adds(() => fails(misses("2026-11-02T12:01:00Z")));
+      expect(next).toMatchObject({ event: "alert", due: "2026-11-02" });
+      expect(await adds(() => misses("2026-11-02T12:06:00Z"))).toEqual([]);
+      const closed = await adds(() => heals("2026-11-02T12:11:00Z"));
+      expect(closed.map(({ closes }) => closes)).toEqual(["a", next!.id]);
+      // Nor does it hold back a delivery.
+      write(a, broken);
+      expect(await adds(() => fails(heals("2026-11-01T12:06:00Z")))).toMatchObject([
+        { closes: "a" },
+      ]);
+    },
+  );
+
+  it("keeps no basis past a damaged line, which may hide a time, and closes right once repaired", async () => {
+    write(alert(), "{", alert());
+    const [added] = await adds(() => misses("2026-11-02T12:01:00Z"));
+    expect(added!.legacyBasis).toEqual(basis([alert()]));
+    await adds(() => heals("2026-11-02T12:06:00Z"));
+    writeFileSync(history(), readFileSync(history(), "utf8").replace("{\n", text(recovery())));
+    const closed = await adds(() => heals("2026-11-02T12:11:00Z"));
+    expect(closed.map(({ closes }) => closes)).toEqual([plus(2)]);
+    expect((await send(9)).heard).toEqual([
+      ...["+" + T, "-" + T, "+" + plus(2), "+" + added!.id, "-" + added!.id, "-" + plus(2)],
+    ]);
+  });
+
+  // The sender says what is wrong with its own file. A check records what it finds all the same.
+  it.each([
+    ["cut short", "{"],
+    ["of another shape", "[]"],
+    ["with a bad basis at capture and replay", { sent: [], legacyBasis: { version: 2, rows: [] } }],
+  ])("records by itself beside progress %s", async (_, given) => {
+    if (typeof given === "string") writeFileSync(progress(), given);
+    else save(given);
+    const before = readFileSync(progress(), "utf8");
+    write(alert());
+    const [added] = await adds(() => misses("2026-11-02T12:01:00Z"));
+    expect(added).toMatchObject({ due: "2026-11-02" });
+    // Without it, a check can't tell whether records are gone.
+    expect(added).not.toHaveProperty("legacyBasis");
+    const closed = await adds(() => heals("2026-11-02T12:06:00Z"));
+    expect(closed.map(({ closes }) => closes)).toEqual([T, added!.id]);
+    expect(readFileSync(progress(), "utf8")).toBe(before);
+    expect((await send(1)).good).toBe(false);
+  });
+
+  // One of three records of one time is left, and this version never saw the others.
+  it.each([
+    [0, true],
+    [1, true],
+    [2, false],
+    [3, false],
+  ])("closes no guess after an ambiguous unbound cut with %i sent", async (sent, good) => {
+    write(alert());
+    save({ sent: [T, plus(1), plus(2)].slice(0, sent) });
+    const checks = async (work: Promise<unknown>) =>
+      good
+        ? void (await work)
+        : expect(work).rejects.toThrow(
+            "line 1 of the stock alerts can't be told from other records",
+          );
+    const [next] = await adds(() => checks(misses("2026-11-02T12:01:00Z")));
+    expect(next).toMatchObject({ event: "alert", due: "2026-11-02" });
+    expect("legacyBasis" in next!).toBe(good);
+    expect(await adds(() => checks(misses("2026-11-02T12:06:00Z")))).toEqual([]);
+    const closed = await adds(() => checks(heals("2026-11-02T12:11:00Z")));
+    expect(closed.map(({ closes }) => closes)).toEqual([...(good ? [T] : []), next!.id]);
+    expect(await adds(() => checks(heals("2026-11-02T12:16:00Z")))).toEqual([]);
+    if (good) return;
+    expect(await send(2)).toEqual({ heard: [], good: false });
+    // The deleted lines, put back. The check then closes the one that is still open.
+    writeFileSync(history(), text(...pairs(1)) + readFileSync(history(), "utf8"));
+    const late = await adds(() => heals("2026-11-02T12:21:00Z"));
+    expect(late).toMatchObject([{ closes: plus(2) }]);
+    expect(late[0]!.legacyBasis).toEqual(basis([...pairs(1), alert()], undefined, 2));
+    const all = ["+" + plus(2), "+" + next!.id, "-" + next!.id, "-" + plus(2)];
+    expect(await send(6)).toEqual({ heard: all.slice(sent - 2), good: true });
+  });
+
+  it("closes no guess for a record that a basis contradicts, and still covers the day", async () => {
+    write(alert(T, { issue: "failed-save" }));
+    save({ sent: [], legacyBasis: basis([...pairs(1), alert()]) });
+    const fails = (work: Promise<unknown>) => expect(work).rejects.toThrow("can't be told from");
+    const [next] = await adds(() => fails(misses("2026-11-01T12:06:00Z")));
+    expect(next).toMatchObject({ event: "alert", due: "2026-11-01" });
+    expect(next).not.toHaveProperty("legacyBasis");
+    expect(await adds(() => fails(misses("2026-11-01T12:11:00Z")))).toEqual([]);
+    const closed = await adds(() => fails(heals("2026-11-01T12:16:00Z")));
+    expect(closed.map(({ closes }) => closes)).toEqual([next!.id]);
+    // With a file that is new altogether, the old progress says nothing.
+    write(alert(T, { id: "n" }));
+    expect(await adds(() => heals("2026-11-01T12:21:00Z"))).toMatchObject([{ closes: "n" }]);
+  });
+});
+
 it("adds its record on a line of its own when the file lost its last line break", async () => {
   await check();
   const path = join(directory, downtown + ".jsonl");

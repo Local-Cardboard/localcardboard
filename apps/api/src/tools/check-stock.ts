@@ -9,10 +9,10 @@ import { rows, type Db } from "@/db/query";
 import { errorMessage } from "@/lib/error-message";
 import { shopSlug } from "@/lib/shop-file";
 import {
-  pairStockAlerts,
   replaceFile,
+  resolveStockHistory,
   STOCK_ALERT_DIRECTORY,
-  type StockAlert,
+  stockAlertProgress,
 } from "@/lib/stock-alert-file";
 import { STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 
@@ -118,19 +118,15 @@ async function readDeliveryWithService(db: Db, source: string, window: StockChec
   return { found, service };
 }
 
-// The last record, this shop's alerts that no recovery has closed, oldest first, and why the last
-// line is no record, if it isn't. A broken line can hide neither the records after it nor a problem
-// that is still to be recorded.
-function readIncident(history: string, source: string) {
-  let last: StockAlert | undefined;
-  let open: Iterable<StockAlert> = [];
-  let broken: { error: unknown } | undefined;
-  for (const step of pairStockAlerts(history, (error) => (broken = { error }))) {
-    last = step.record;
-    open = step.open.values();
-    broken = undefined;
+// What the sender saved, which can tell records of an older version apart. A check only looks: if it
+// can't be read, the sender says so, and this server still records what it finds.
+function readProgress(path: string) {
+  if (!existsSync(path)) return undefined;
+  try {
+    return stockAlertProgress.parse(JSON.parse(readFileSync(path, "utf8")));
+  } catch {
+    return "unreadable";
   }
-  return { last, open: [...open].filter((alert) => alert.source === source), broken };
 }
 
 export async function checkStock(db: Db, window: StockCheck) {
@@ -149,13 +145,16 @@ export async function checkStock(db: Db, window: StockCheck) {
     const issue = rejected ? "failed-save" : missed ? "missed" : unconfirmed ? unpublished : null;
     const status = { source, checkedAt: now, ...times, issue };
 
-    const history = existsSync(file) ? readFileSync(file, "utf8").trimEnd() : "";
-    const { last, open, broken } = readIncident(history, source);
+    const history = existsSync(file) ? readFileSync(file, "utf8") : "";
+    const { lastCheckedAt, failure, basisFor, ...recorded } = resolveStockHistory(history, () =>
+      readProgress(join(window.directory, window.slug + ".sent.json")),
+    );
+    const open = recorded.open.filter((alert) => alert.source === source);
     // The lock puts the checks in order, not the clock, which can be set back. A small step waits
     // for the next check, or it could undo the 6 am deadline for a moment. After a larger one, such
     // as a wrong clock put right, waiting for the last record's time would lose every alert until
     // then.
-    const setBackMs = last ? last.checkedAt.getTime() - now.getTime() : 0;
+    const setBackMs = lastCheckedAt ? lastCheckedAt.getTime() - now.getTime() : 0;
     const waits = (setBackMs > 0 && setBackMs < CHECK_INTERVAL_MS) || issue === "publishing";
     // Each missed day gets an alert of its own, so acknowledging one day's can't silence the next.
     // That goes by the day and not by the issue, as a rejected file hides that the day is missed.
@@ -163,16 +162,19 @@ export async function checkStock(db: Db, window: StockCheck) {
     const opens = open.length === 0 || (missed && !open.some(({ due }) => due === status.due));
     const due = issue
       ? opens
-        ? [{ id: randomUUID(), event: "alert", ...status }]
+        ? [{ id: randomUUID(), event: "alert", ...status, closes: undefined }]
         : []
       : open.map(({ id }) => ({ id: randomUUID(), event: "recovery", ...status, closes: id }));
-    const added = waits ? [] : due;
+    const added = (waits ? [] : due).map((record, n) => ({
+      ...record,
+      legacyBasis: basisFor(n === 0, record.closes),
+    }));
     if (added.length > 0) {
       const lines = added.map((record) => JSON.stringify(record) + "\n").join("");
-      replaceFile(file, (history && history + "\n") + lines);
+      replaceFile(file, (/[^\n]$/.test(history) ? history + "\n" : history) + lines);
     }
     // Someone has to look at the file, though this check's own record is safe in it by now.
-    if (broken) throw broken.error;
+    if (failure) throw failure;
     return status;
   };
   return db.transaction(recordStatus, { isolationLevel: "read committed" });

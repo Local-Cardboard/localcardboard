@@ -5,93 +5,385 @@ import { z } from "zod";
 // Holds one <slug>.jsonl of alerts and recoveries per shop. systemd creates it (deploy/live).
 export const STOCK_ALERT_DIRECTORY = "/var/lib/lcb-stock";
 
+// Why a part of a shop's alert files can't be used. Never quotes the file, only says where to look.
+export class StockHistoryError extends Error {}
+type Trouble = "invalid" | "no-identity" | "ambiguous";
+const TROUBLES: Record<Trouble, string> = {
+  invalid: "is not a valid record",
+  "no-identity": "has a time that leaves no ID for it",
+  ambiguous: "can't be told from other records of an older version",
+};
+
+const eventName = z.enum(["alert", "recovery"]);
+const name = z.string().min(1);
+// Date.parse and toISOString agree on it, so it can be compared as text.
+const canonicalTime = z
+  .string()
+  .refine((text) => isoOf(Date.parse(text)) === text, "not a canonical time");
+
+// A record as it was when a tool of this version first saw the ones without an ID.
+const legacyRow = z.strictObject({
+  event: eventName,
+  source: z.string(),
+  checkedAt: canonicalTime,
+  due: z.iso.date(),
+  issue: z.string().nullable(),
+  // Absent if the record had none, and `name` is then the one it goes by.
+  id: name.optional(),
+  closes: name.optional(),
+  slot: z.int(),
+  name,
+});
+type LegacyRow = z.infer<typeof legacyRow>;
+
+// The oldest version gave a record no ID. It goes by its time, or by the first free millisecond
+// after that if earlier records have it, so once a person deletes one of those the file no longer
+// says what the others go by. This keeps it: every record up to the last one without an ID.
+const legacyBasis = z
+  .strictObject({
+    version: z.literal(1),
+    rows: z.array(legacyRow).min(1),
+    // In a recovery of one of these alerts, which one it closes.
+    opening: z.int().nonnegative().optional(),
+  })
+  .refine(({ rows }) => isBasis(rows));
+
 const stockAlertRecord = z
   .object({
     // Random, because a time can come twice when the clock is set back. An older version wrote none.
-    id: z.string().min(1).optional(),
-    event: z.enum(["alert", "recovery"]),
+    id: name.optional(),
+    event: eventName,
     source: z.string(),
     checkedAt: z.coerce.date(),
     due: z.iso.date(),
     issue: z.string().nullable(),
     // The ID of the one alert that a recovery closes. An older version wrote none.
-    closes: z.string().min(1).optional(),
+    closes: name.optional(),
+    legacyBasis: legacyBasis.optional(),
   })
-  .refine(({ event, closes }) => event === "recovery" || closes === undefined);
+  .refine(({ event, closes }) => event === "recovery" || closes === undefined)
+  .refine(({ source, closes, legacyBasis: basis }) => {
+    if (!basis) return true;
+    const named = basis.rows.findIndex((row) => row.id === undefined && row.name === closes);
+    const opened = basis.rows[named];
+    if (!opened) return basis.opening === undefined;
+    return basis.opening === named && opened.event === "alert" && opened.source === source;
+  });
+type StoredRecord = z.infer<typeof stockAlertRecord>;
 
-export type StockAlert = z.infer<typeof stockAlertRecord> & {
+// <slug>.sent.json, which only the sender writes.
+export const stockAlertProgress = z.object({
+  // The ID of every record the receiver accepted.
+  sent: z.array(z.string()).optional(),
+  // The checkedAt of the last one. An older version kept only this, and still reads it if the
+  // server goes back to that version.
+  sentThrough: z.coerce.date().nullable(),
+  triedAt: z.coerce.date().nullable(),
+  failures: z.int(),
+  legacyBasis: legacyBasis.refine(({ opening }) => opening === undefined).optional(),
+});
+export type StockAlertProgress = z.infer<typeof stockAlertProgress>;
+
+export interface StockAlert extends StoredRecord {
   id: string;
   time: number;
   older: boolean;
-};
+}
 
-// Records of one time without an ID are numbered at most this far apart.
-const RENUMBERED_MS = 1_000;
+// A time that no earlier record has, from the record's own on.
+function freeSlot(taken: Set<number>, checkedAt: number) {
+  let slot = checkedAt;
+  while (taken.has(slot)) slot++;
+  return slot;
+}
 
-// Called for each line that is no record. The reader leaves such a line out if this returns.
-type Damaged = (error: unknown) => void;
-const stop: Damaged = (error) => {
-  throw error;
-};
+// Undefined past the last time that a date can have.
+function isoOf(time: number) {
+  const date = new Date(time);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
 
-// Oldest first. Reads a line only when asked for it, so a broken one holds back no earlier record.
-export function* readStockAlerts(history: string, damaged = stop): Generator<StockAlert> {
-  const times = new Set<number>();
-  for (const line of history.split("\n")) {
-    if (!line.trim()) continue;
-    let record;
+function isBasis(rows: LegacyRow[]) {
+  const taken = new Set<number>();
+  for (const { event, id, checkedAt, closes, ...row } of rows) {
+    const slot = freeSlot(taken, Date.parse(checkedAt));
+    taken.add(slot);
+    if (row.slot !== slot || row.name !== (id ?? isoOf(slot))) return false;
+    if (event === "alert" && closes !== undefined) return false;
+  }
+  return rows.at(-1)?.id === undefined && new Set(rows.map((row) => row.name)).size === rows.length;
+}
+
+// What a record says, apart from the ID that it goes by if it has none.
+const factsOf = ({ event, source, checkedAt, due, issue, id, closes }: StoredRecord | LegacyRow) =>
+  JSON.stringify([
+    ...[event, source, new Date(checkedAt).toISOString(), due, issue],
+    ...[id ?? null, closes ?? null],
+  ]);
+
+// The longest of them, if each other one is its beginning.
+function longestBasis(bases: LegacyRow[][]) {
+  const longest = bases.toSorted((a, b) => b.length - a.length)[0];
+  const facts = longest?.map(factsOf);
+  const agree = bases.every((rows) => rows.every((row, n) => factsOf(row) === facts![n]));
+  return { rows: longest, agree };
+}
+
+// Finds the records of `basis` that a file still has, in order. Returns each one's place, or
+// undefined for one that could be any of several or isn't there.
+function placesIn(basis: LegacyRow[], left: StoredRecord[]) {
+  const known = basis.map(factsOf);
+  const wanted = left.map(factsOf);
+  const first: number[] = [];
+  for (const facts of wanted) {
+    const place = known.indexOf(facts, (first.at(-1) ?? -1) + 1);
+    if (place < 0) break;
+    first.push(place);
+  }
+  const last: number[] = [];
+  for (let n = first.length - 1, end = known.length; n >= 0; n--)
+    last[n] = end = known.lastIndexOf(wanted[n]!, end - 1);
+
+  // An older version recorded an alert and its recovery by turns, so copies of one incident at one
+  // time can't be told apart. If just the end is left, up to the alert that is still open, then the
+  // closed ones before it were deleted: the open one is the one that someone still has to hear of.
+  const from = known.length - wanted.length;
+  const byTurns =
+    basis.length % 2 === 1 &&
+    basis.every(
+      ({ event, source, closes }, n) =>
+        event === (n % 2 ? "recovery" : "alert") &&
+        source === basis[0]!.source &&
+        closes === undefined,
+    );
+  if (byTurns && from % 2 === 0 && wanted.every((facts, n) => facts === known[from + n]))
+    return wanted.map((_, n) => from + n);
+  return wanted.map((_, n) => (first[n] === last[n] ? first[n] : undefined));
+}
+
+interface Line {
+  number: number;
+  stored?: StoredRecord;
+  // What the record goes by, or why it can't be used.
+  known?: { id: string; time: number };
+  trouble?: Trouble;
+}
+
+function readLines(history: string) {
+  const lines: Line[] = [];
+  for (const [n, text] of history.split("\n").entries()) {
+    if (!text.trim()) continue;
+    const line: Line = { number: n + 1 };
     try {
-      record = stockAlertRecord.parse(JSON.parse(line));
-    } catch (error) {
-      damaged(error);
-      continue;
+      line.stored = stockAlertRecord.parse(JSON.parse(text));
+    } catch {
+      line.trouble = "invalid";
     }
-    // An older version knew a record by its time. One that shares an earlier record's time counts as
-    // a millisecond later.
-    let time = record.checkedAt.getTime();
-    while (times.has(time)) time++;
-    times.add(time);
-    const id = record.id ?? new Date(time).toISOString();
-    yield { ...record, id, time, older: record.id === undefined };
+    lines.push(line);
+  }
+  return lines;
+}
+
+// Gives each record the ID it goes by if nobody deleted one of those before it.
+function countThrough(readable: Line[], taken = new Set<number>()) {
+  for (const line of readable) {
+    const time = freeSlot(taken, line.stored!.checkedAt.getTime());
+    const id = line.stored!.id ?? isoOf(time);
+    if (id === undefined) line.trouble = "no-identity";
+    else {
+      line.known = { id, time };
+      taken.add(time);
+    }
   }
 }
 
-// Each record with the alert it opens or closes, if any, and the alerts open after it. A person can
-// delete an alert, which leaves its recovery with none: closing another in its place would hide a
-// delivery that is still missing.
-export function* pairStockAlerts(history: string, damaged = stop) {
+// Gives each record of `basis` that is left the ID it had there. A new one can only come after them.
+function findAgain(readable: Line[], basis: LegacyRow[]) {
+  const names = new Set(basis.map((row) => row.id));
+  const isOld = ({ stored }: Line) => stored!.id === undefined || names.has(stored!.id);
+  const firstNew = readable.findIndex((line) => !isOld(line));
+  const left = firstNew < 0 ? readable : readable.slice(0, firstNew);
+  const places = placesIn(
+    basis,
+    left.map(({ stored }) => stored!),
+  );
+  for (const [n, line] of left.entries()) {
+    const row = places[n] === undefined ? undefined : basis[places[n]];
+    if (row) line.known = { id: row.name, time: row.slot };
+  }
+  const added = readable.slice(left.length);
+  countThrough(
+    added.filter((line) => !isOld(line)),
+    new Set(basis.map((row) => row.slot)),
+  );
+  for (const line of readable) if (!line.known) line.trouble ??= "ambiguous";
+}
+
+// Without a basis, the sender's list can still show that records are gone whose time others may
+// have had to give way to. Slots are taken one by one, so no more can lie between two records of
+// one time than there are records.
+function doubtShifted(readable: Line[], sent: string[]) {
+  const ids = new Set(readable.map(({ known }) => known?.id));
+  const gone = sent.filter((id) => !ids.has(id));
+  const times = gone.map((id) => Date.parse(id)).filter((time, n) => isoOf(time) === gone[n]);
+  const near = ({ stored, known }: Line) =>
+    stored!.id === undefined &&
+    known !== undefined &&
+    times.some((time) => Math.abs(time - known.time) <= readable.length + gone.length);
+  const doubtful = readable.filter(near);
+  if (!doubtful.some(({ known }) => sent.includes(known!.id))) return false;
+  for (const line of doubtful) {
+    line.known = undefined;
+    line.trouble = "ambiguous";
+  }
+  return true;
+}
+
+// The records up to the last one without an ID, unless an unreadable line hides what came before.
+function basisOf(lines: Line[]) {
+  const broken = lines.findIndex(({ known }) => !known);
+  const whole = broken < 0 ? lines : lines.slice(0, broken);
+  const rows = whole
+    .slice(0, whole.findLastIndex(({ stored }) => stored!.id === undefined) + 1)
+    .map(({ stored, known }): LegacyRow => {
+      const { event, source, checkedAt, due, issue, id, closes } = stored!;
+      const facts = { event, source, checkedAt: checkedAt.toISOString(), due, issue, id, closes };
+      return { ...facts, slot: known!.time, name: known!.id };
+    });
+  return legacyBasis.safeParse({ version: 1, rows }).success ? rows : undefined;
+}
+
+// Finds what each line goes by. Returns the basis that says so, if a record had no ID, and whether
+// the history has it already.
+function identify(
+  lines: Line[],
+  readProgress: () => StockAlertProgress | "unreadable" | undefined,
+) {
+  const readable = lines.filter(({ stored }) => stored);
+  const kept = readable.flatMap(({ stored }) =>
+    stored!.legacyBasis ? [stored!.legacyBasis.rows] : [],
+  );
+  if (readable.every(({ stored }) => stored!.id !== undefined)) {
+    // Each goes by its own ID. The basis only keeps the times that deleted records had.
+    const { rows = [], agree } = longestBasis(kept);
+    const taken = agree ? rows : [];
+    countThrough(readable, new Set(taken.map(({ slot }) => slot)));
+    return { gone: taken, basis: undefined, recorded: true };
+  }
+  const progress = readProgress();
+  const saved = typeof progress === "object" ? progress.legacyBasis?.rows : undefined;
+  const { rows: basis, agree } = longestBasis(saved ? [...kept, saved] : kept);
+  if (!agree) {
+    countThrough(readable);
+    for (const line of readable)
+      if (line.stored!.id === undefined) [line.known, line.trouble] = [undefined, "ambiguous"];
+    return { gone: [], basis: saved, recorded: true };
+  }
+  if (basis?.some((row, n) => !readable[n] || factsOf(row) !== factsOf(readable[n].stored!))) {
+    findAgain(readable, basis);
+    return { gone: basis, basis, recorded: kept.some(({ length }) => length === basis.length) };
+  }
+  countThrough(readable);
+  if (!basis && progress === "unreadable") return { gone: [], basis, recorded: true };
+  if (!basis && typeof progress === "object" && doubtShifted(readable, progress.sent ?? []))
+    return { gone: [], basis, recorded: true };
+  const now = basisOf(lines);
+  const longer = now && now.length > (basis?.length ?? 0) ? now : basis;
+  const recorded = kept.some(({ length }) => length === longer?.length);
+  return { gone: [], basis: longer, recorded };
+}
+
+type Known = Pick<StockAlert, "id" | "time" | "older">;
+
+export interface StockHistory {
+  // Each readable record with the alert it opens or closes, if any, and an error for each line that
+  // nothing may be sent past.
+  steps: (StockHistoryError | { record: StockAlert; opened?: StockAlert })[];
+  // The alerts that no recovery has closed, oldest first.
+  open: StockAlert[];
+  lastCheckedAt?: Date;
+  // What someone has to look at, once a check has recorded what it found.
+  failure?: StockHistoryError;
+  // The IDs that an older version may have sent, in the order it sent them.
+  sequence: (StockHistoryError | Known)[];
+  basis?: LegacyRow[];
+  // What goes with a new record: the first to be written, or one that closes this alert.
+  basisFor: (first: boolean, closes?: string) => z.infer<typeof legacyBasis> | undefined;
+}
+
+// The one reading of a shop's two files, for the check and the sender alike. It alone decides what
+// a record without an ID goes by, and what to do about a line that can't be used:
+// - A person who deletes records of an older version leaves the others the IDs they had, as the
+//   basis says. If nothing says which record one is, it goes by none.
+// - The check goes on with every other record and then fails, unless a good record followed a line
+//   that is only damaged. The sender stops at the line. Nothing is repaired or made up.
+export function resolveStockHistory(
+  history: string,
+  readProgress: () => StockAlertProgress | "unreadable" | undefined,
+): StockHistory {
+  const lines = readLines(history);
+  const { gone, basis, recorded } = identify(lines, readProgress);
+
+  const steps: StockHistory["steps"] = [];
+  const goneIds = new Set(gone.map((row) => row.name));
+  const sequence: StockHistory["sequence"] = gone.map((row) => ({
+    ...{ id: row.name, time: row.slot, older: row.id === undefined },
+  }));
   const open = new Map<string, StockAlert>();
   const latest = new Map<string, StockAlert>();
+  // The progress knows a record by its ID alone, so only one of those with the same ID can count.
+  const used = new Set<string>();
   const key = (source: string, id: string) => JSON.stringify([source, id]);
-  for (const record of readStockAlerts(history, damaged)) {
-    const { source, closes } = record;
-    let opened: StockAlert | undefined = record;
+  let lastCheckedAt: Date | undefined;
+  let damage: StockHistoryError | undefined;
+  let doubt: StockHistoryError | undefined;
+  for (const { number, stored, known, trouble } of lines) {
+    if (!stored || !known) {
+      const error = new StockHistoryError(
+        `line ${number} of the stock alerts ${TROUBLES[trouble ?? "invalid"]}`,
+      );
+      steps.push(error);
+      sequence.push(error);
+      damage = error;
+      if (trouble === "ambiguous") {
+        doubt ??= error;
+        lastCheckedAt = stored!.checkedAt;
+        // A recovery after it may be this one's, so it closes none before it.
+        latest.delete(stored!.source);
+      }
+      continue;
+    }
+    damage = undefined;
+    lastCheckedAt = stored.checkedAt;
+    const record: StockAlert = { ...stored, ...known, older: stored.id === undefined };
+    const { source, closes, id } = record;
+    if (!goneIds.has(id)) sequence.push({ id, time: record.time, older: record.older });
+    let opened: StockAlert | undefined;
     if (record.event === "alert") {
-      latest.set(source, record);
-      open.set(key(source, record.id), record);
-    } else {
-      // An older version had one alert open at a time, so its recoveries close the shop's latest.
-      opened =
-        closes === undefined
-          ? latest.get(source)
-          : (open.get(key(source, closes)) ?? renumbered(open, source, closes));
+      if (!used.has(id) || open.has(key(source, id))) opened = record;
+      if (opened) {
+        latest.set(source, record);
+        open.set(key(source, id), record);
+      }
+    } else if (!used.has(id)) {
+      // An older version had one alert open at a time, so its recoveries close the shop's latest. A
+      // person can delete an alert, which leaves its recovery with none: closing another in its
+      // place would hide a delivery that is still missing.
+      opened = closes === undefined ? latest.get(source) : open.get(key(source, closes));
       if (opened) open.delete(key(source, opened.id));
     }
-    yield { record, opened, open };
+    if (opened) used.add(id);
+    steps.push({ record, opened });
   }
-}
-
-// An alert without an ID goes by a number that falls when a person deletes records of its own time
-// before it. This finds it by the higher number that a recovery names it by.
-function renumbered(open: Map<string, StockAlert>, source: string, closes: string) {
-  const named = Date.parse(closes);
-  return [...open.values()].findLast(
-    (alert) =>
-      alert.older &&
-      alert.source === source &&
-      named > alert.time &&
-      named - alert.time < RENUMBERED_MS,
-  );
+  return {
+    ...{ steps, sequence, lastCheckedAt, basis, failure: doubt ?? damage },
+    open: [...open.values()],
+    basisFor: (first, closes) => {
+      const opening = basis?.findIndex((row) => row.id === undefined && row.name === closes) ?? -1;
+      if (!basis || (opening < 0 && (!first || recorded || doubt))) return undefined;
+      return { version: 1, rows: basis, opening: opening < 0 ? undefined : opening };
+    },
+  };
 }
 
 // Survives a power cut: the old file or the new one, and never the old one again once this returns.
