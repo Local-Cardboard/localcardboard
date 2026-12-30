@@ -90,6 +90,7 @@ const record = (count: number, shop = slug, older = false) =>
 interface Notice {
   alert_uid: string;
   state: "alerting" | "ok";
+  message: string;
 }
 /** One run of the sender at `now`. The receiver gets each notice, then `answer` says how it went. */
 async function send(now: number, answer = () => new Response("Ok.")) {
@@ -106,6 +107,13 @@ async function send(now: number, answer = () => new Response("Ok.")) {
   return { good, received };
 }
 const nameOf = ({ state, alert_uid }: Notice) => `${state} ${alert_uid}`;
+/** The times in a notice, in minutes. An alert's message has its own, a recovery's also its end. */
+const timesOf = ({ message }: Notice) =>
+  message.match(/\d{4}-[\d-]+T[\d:.]+Z/g)!.map((time) => (Date.parse(time) - start) / MINUTE);
+/** The place in `records` of the one a notice is about, by its times alone. */
+const placeOf = (notice: Notice) => timesOf(notice)[notice.state === "ok" ? 1 : 0]!;
+/** The times in the notices of `threeDays`: each alert's, then with the delivery's five minutes on. */
+const THREE_DAYS_TIMES = [[0], [1440], [2880], [0, 2885], [1440, 2885], [2880, 2885]];
 
 describe("a shop's notices", () => {
   const lost = () => {
@@ -134,6 +142,7 @@ describe("a shop's notices", () => {
       record(COUNT);
       fs.rmSync(progressFile(), { force: true });
       const heard: string[] = [];
+      const places: number[] = [];
       for (let run = 0; run < disturbed + COUNT + 1; run++) {
         const end = ends[run < disturbed ? Math.floor(order / ends.length ** run) % 5 : 0]!;
         const restore = replaceCall(fs, "renameSync", (from, to) => {
@@ -144,11 +153,15 @@ describe("a shop's notices", () => {
         restore();
         expect(good).toBe(!(end.dies && received.length > 0));
         // A refused notice was not accepted. After a lost answer it was.
-        if (end !== ENDS.refused) heard.push(...received.map(nameOf));
+        if (end === ENDS.refused) continue;
+        heard.push(...received.map(nameOf));
+        places.push(...received.map(placeOf));
       }
       // Each repeat is of the notice that wasn't confirmed, never of an older one.
       const once = heard.filter((name, at) => name !== heard[at - 1]);
       expect(once, `order ${order}`).toEqual(byTurns(COUNT));
+      expect(places, `order ${order}`).toEqual(places.toSorted((a, b) => a - b));
+      expect([...new Set(places)]).toEqual([0, 1, 2]);
     }
   }, 1_800_000);
 
@@ -170,14 +183,22 @@ describe("a shop's notices", () => {
         const first = await send(start, end.answer);
         restore();
         const heard = first.received.map(nameOf);
+        const times = first.received.map(timesOf);
         expect(heard, name).toEqual([THREE_DAYS[before]]);
-        for (let run = 1; run <= rows.length; run++)
-          heard.push(...(await send(start + run * 5 * MINUTE)).received.map(nameOf));
+        for (let run = 1; run <= rows.length; run++) {
+          const { received } = await send(start + run * 5 * MINUTE);
+          heard.push(...received.map(nameOf));
+          times.push(...received.map(timesOf));
+        }
         // It comes again unless the progress says that it was accepted.
         const again = end !== ENDS.accepted && end !== ENDS["died after saving"];
         expect(heard, `${before} sent, ${name}`).toEqual([
           ...(again ? [THREE_DAYS[before]] : []),
           ...THREE_DAYS.slice(before),
+        ]);
+        expect(times, `${before} sent, ${name}`).toEqual([
+          ...(again ? [THREE_DAYS_TIMES[before]] : []),
+          ...THREE_DAYS_TIMES.slice(before),
         ]);
       }
     }
@@ -195,6 +216,7 @@ describe("a shop's notices", () => {
       for (let run = 0; run <= older; run++) {
         const { received } = await send(start + run * MINUTE);
         expect(received.map(nameOf)).toEqual([byTurns(older + 1)[run]]);
+        expect(received.map(placeOf)).toEqual([run]);
       }
       expect((await send(start + (older + 1) * MINUTE)).received).toEqual([]);
     }
@@ -243,6 +265,7 @@ describe("a shop's notices", () => {
             fs.writeFileSync(progressFile(shop), progress);
             const { received } = await send(start + 60 * MINUTE);
             expect(received.map(nameOf)).toEqual([byTurns(count, shop, older)[sent]]);
+            expect(received.map(placeOf)).toEqual([sent]);
             uids.add(received[0]!.alert_uid);
           }
         }

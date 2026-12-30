@@ -3,6 +3,7 @@ import fs, { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } fro
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inspect } from "node:util";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replaceFile } from "@/lib/stock-alert-file";
@@ -20,9 +21,17 @@ describe("a stock alert recorded on the server", () => {
 
   beforeEach(() => {
     printed = [];
-    const print = (line: string) => void printed.push(line);
-    vi.spyOn(console, "log").mockImplementation(print);
-    vi.spyOn(console, "error").mockImplementation(print);
+    const print = (...parts: unknown[]) => {
+      const texts = parts.map((part) =>
+        typeof part === "string" ? part : inspect(part, { depth: null }),
+      );
+      printed.push(texts.join(" "));
+      return true;
+    };
+    for (const method of ["log", "info", "warn", "error", "debug", "trace"] as const)
+      vi.spyOn(console, method).mockImplementation(print);
+    for (const stream of [process.stdout, process.stderr])
+      vi.spyOn(stream, "write").mockImplementation(print);
   });
 
   afterEach(() => {
@@ -92,6 +101,22 @@ describe("a stock alert recorded on the server", () => {
       [[3, 2]],
     ];
   };
+
+  const sixteenDays: ReturnType<typeof threeDays> = [
+    [
+      {
+        seconds: 1,
+        added: [...Array<"missed">(16).fill("missed"), "healthy" as const, "missed" as const].map(
+          (found) => ({ shop: 0, minutes: 1, found }),
+        ),
+        edited: null,
+        outcomes: [200, 200, 200],
+      },
+    ],
+    `https://x.example/${SECRET}`,
+    false,
+    [],
+  ];
 
   // (#1167) Alerts stayed in a file on the server.
   it("reaches the receiver, once and in order, each recovery with its alert's ID, and never shows the address", async () => {
@@ -175,7 +200,9 @@ describe("a stock alert recorded on the server", () => {
             // last one, so the two never share one here.
             const checkedAt = new Date(tick(slug, minutes) + 1).toISOString();
             const nth = written.get(slug)?.length ?? 0;
-            const due = `2026-11-${String(nth + 1).padStart(2, "0")}`;
+            const due = new Date(Date.parse("2026-11-01") + nth * 24 * 60 * MINUTE)
+              .toISOString()
+              .slice(0, 10);
             const open = stillOpen(files.get(slug) ?? []);
             if (found !== "healthy")
               write(slug, { id: `id-${nth}`, event: "alert", checkedAt, due, issue: found });
@@ -332,6 +359,8 @@ describe("a stock alert recorded on the server", () => {
             [],
           ],
           threeDays(null),
+          // More records than a month has days.
+          sixteenDays,
           // Someone deletes the middle alert, whose recovery may not close a neighbour.
           threeDays({ shop: 0, keeps: (at: number) => at !== 1 }),
         ],

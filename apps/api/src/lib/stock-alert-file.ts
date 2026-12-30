@@ -8,7 +8,7 @@ export const STOCK_ALERT_DIRECTORY = "/var/lib/lcb-stock";
 const stockAlertRecord = z
   .object({
     // Random, because a time can come twice when the clock is set back. An older version wrote none.
-    id: z.string().optional(),
+    id: z.string().min(1).optional(),
     event: z.enum(["alert", "recovery"]),
     source: z.string(),
     checkedAt: z.coerce.date(),
@@ -25,12 +25,27 @@ export type StockAlert = z.infer<typeof stockAlertRecord> & {
   older: boolean;
 };
 
+// Records of one time without an ID are numbered at most this far apart.
+const RENUMBERED_MS = 1_000;
+
+// Called for each line that is no record. The reader leaves such a line out if this returns.
+type Damaged = (error: unknown) => void;
+const stop: Damaged = (error) => {
+  throw error;
+};
+
 // Oldest first. Reads a line only when asked for it, so a broken one holds back no earlier record.
-export function* readStockAlerts(history: string): Generator<StockAlert> {
+export function* readStockAlerts(history: string, damaged = stop): Generator<StockAlert> {
   const times = new Set<number>();
   for (const line of history.split("\n")) {
     if (!line.trim()) continue;
-    const record = stockAlertRecord.parse(JSON.parse(line));
+    let record;
+    try {
+      record = stockAlertRecord.parse(JSON.parse(line));
+    } catch (error) {
+      damaged(error);
+      continue;
+    }
     // An older version knew a record by its time. One that shares an earlier record's time counts as
     // a millisecond later.
     let time = record.checkedAt.getTime();
@@ -41,24 +56,42 @@ export function* readStockAlerts(history: string): Generator<StockAlert> {
   }
 }
 
-// Each record with the alert it opens or closes. A person can delete that alert, which leaves its
-// recovery with none: closing another in its place would hide a delivery that is still missing.
-export function* pairStockAlerts(history: string) {
+// Each record with the alert it opens or closes, if any, and the alerts open after it. A person can
+// delete an alert, which leaves its recovery with none: closing another in its place would hide a
+// delivery that is still missing.
+export function* pairStockAlerts(history: string, damaged = stop) {
   const open = new Map<string, StockAlert>();
+  const latest = new Map<string, StockAlert>();
   const key = (source: string, id: string) => JSON.stringify([source, id]);
-  let latest: StockAlert | undefined;
-  for (const record of readStockAlerts(history)) {
+  for (const record of readStockAlerts(history, damaged)) {
+    const { source, closes } = record;
     let opened: StockAlert | undefined = record;
     if (record.event === "alert") {
-      latest = record;
-      open.set(key(record.source, record.id), record);
+      latest.set(source, record);
+      open.set(key(source, record.id), record);
     } else {
-      // An older version had one alert open at a time, so its recoveries close the latest.
-      opened = record.closes === undefined ? latest : open.get(key(record.source, record.closes));
-      if (opened) open.delete(key(opened.source, opened.id));
+      // An older version had one alert open at a time, so its recoveries close the shop's latest.
+      opened =
+        closes === undefined
+          ? latest.get(source)
+          : (open.get(key(source, closes)) ?? renumbered(open, source, closes));
+      if (opened) open.delete(key(source, opened.id));
     }
-    yield { record, opened };
+    yield { record, opened, open };
   }
+}
+
+// An alert without an ID goes by a number that falls when a person deletes records of its own time
+// before it. This finds it by the higher number that a recovery names it by.
+function renumbered(open: Map<string, StockAlert>, source: string, closes: string) {
+  const named = Date.parse(closes);
+  return [...open.values()].findLast(
+    (alert) =>
+      alert.older &&
+      alert.source === source &&
+      named > alert.time &&
+      named - alert.time < RENUMBERED_MS,
+  );
 }
 
 // Survives a power cut: the old file or the new one, and never the old one again once this returns.

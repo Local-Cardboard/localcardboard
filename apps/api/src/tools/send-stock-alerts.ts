@@ -43,7 +43,8 @@ function receiverBody(slug: string, opened: StockAlert, record: StockAlert) {
       ? "Missed stock delivery"
       : `Stock delivery problem (${opened.issue})`;
   const title = `${problem}: ${slug}, due ${opened.due}`;
-  const alert_uid = `${opened.source}:${opened.id}`;
+  // A recovery names its alert as the receiver knows it.
+  const alert_uid = `${opened.source}:${record.closes ?? opened.id}`;
   return record.event === "alert"
     ? { alert_uid, title, state: "alerting", message: `Open since ${since}.` }
     : {

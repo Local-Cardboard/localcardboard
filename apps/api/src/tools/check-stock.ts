@@ -118,16 +118,19 @@ async function readDeliveryWithService(db: Db, source: string, window: StockChec
   return { found, service };
 }
 
-// The last record, and this shop's alerts that no recovery has closed, oldest first.
+// The last record, this shop's alerts that no recovery has closed, oldest first, and why the last
+// line is no record, if it isn't. A broken line can hide neither the records after it nor a problem
+// that is still to be recorded.
 function readIncident(history: string, source: string) {
   let last: StockAlert | undefined;
-  const open = new Set<StockAlert>();
-  for (const { record, opened } of pairStockAlerts(history)) {
-    last = record;
-    if (record.event === "alert" && record.source === source) open.add(record);
-    else if (record.event === "recovery" && opened) open.delete(opened);
+  let open: Iterable<StockAlert> = [];
+  let broken: { error: unknown } | undefined;
+  for (const step of pairStockAlerts(history, (error) => (broken = { error }))) {
+    last = step.record;
+    open = step.open.values();
+    broken = undefined;
   }
-  return { last, open: [...open] };
+  return { last, open: [...open].filter((alert) => alert.source === source), broken };
 }
 
 export async function checkStock(db: Db, window: StockCheck) {
@@ -147,27 +150,29 @@ export async function checkStock(db: Db, window: StockCheck) {
     const status = { source, checkedAt: now, ...times, issue };
 
     const history = existsSync(file) ? readFileSync(file, "utf8").trimEnd() : "";
-    const { last, open } = readIncident(history, source);
+    const { last, open, broken } = readIncident(history, source);
     // The lock puts the checks in order, not the clock, which can be set back. A small step waits
     // for the next check, or it could undo the 6 am deadline for a moment. After a larger one, such
     // as a wrong clock put right, waiting for the last record's time would lose every alert until
     // then.
     const setBackMs = last ? last.checkedAt.getTime() - now.getTime() : 0;
-    if (setBackMs > 0 && setBackMs < CHECK_INTERVAL_MS) return status;
-    if (issue === "publishing") return status;
+    const waits = (setBackMs > 0 && setBackMs < CHECK_INTERVAL_MS) || issue === "publishing";
     // Each missed day gets an alert of its own, so acknowledging one day's can't silence the next.
     // That goes by the day and not by the issue, as a rejected file hides that the day is missed.
     // Any other problem gets one alert until it clears, which closes every alert at once.
     const opens = open.length === 0 || (missed && !open.some(({ due }) => due === status.due));
-    const added = issue
+    const due = issue
       ? opens
         ? [{ id: randomUUID(), event: "alert", ...status }]
         : []
       : open.map(({ id }) => ({ id: randomUUID(), event: "recovery", ...status, closes: id }));
+    const added = waits ? [] : due;
     if (added.length > 0) {
       const lines = added.map((record) => JSON.stringify(record) + "\n").join("");
       replaceFile(file, (history && history + "\n") + lines);
     }
+    // Someone has to look at the file, though this check's own record is safe in it by now.
+    if (broken) throw broken.error;
     return status;
   };
   return db.transaction(recordStatus, { isolationLevel: "read committed" });

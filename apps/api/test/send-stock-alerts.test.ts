@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendStockAlerts } from "@/tools/send-stock-alerts";
 
@@ -29,9 +30,18 @@ beforeEach(() => {
   requests = [];
   recorded = 0;
   answer = () => new Response("Ok.");
-  const print = (line: string) => void printed.push(line);
-  vi.spyOn(console, "log").mockImplementation(print);
-  vi.spyOn(console, "error").mockImplementation(print);
+  // Whole, as an address could be in any argument or part of an error.
+  const print = (...parts: unknown[]) => {
+    const texts = parts.map((part) =>
+      typeof part === "string" ? part : inspect(part, { depth: null }),
+    );
+    printed.push(texts.join(" "));
+    return true;
+  };
+  for (const method of ["log", "info", "warn", "error", "debug", "trace"] as const)
+    vi.spyOn(console, method).mockImplementation(print);
+  for (const stream of [process.stdout, process.stderr])
+    vi.spyOn(stream, "write").mockImplementation(print);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -448,6 +458,79 @@ describe("a shop with several alerts open", () => {
     expect(notices()).toEqual(all);
     expect(await run(6 * 60)).toBe(false);
     expect(notices()).toEqual(all);
+  });
+});
+
+describe("a history of an older version", () => {
+  const slug = "test-downtown";
+  const time = "2026-11-01T12:01:00.000Z";
+  const older = (event: "alert" | "recovery", source = slug) => line(source, event, time);
+  const runs = async (from: number, to: number) => {
+    for (let minute = from; minute <= to; minute++) expect(await run(minute * 60)).toBe(true);
+  };
+
+  it("closes only the shop's own alert with a recovery that names none", async () => {
+    append(slug, { id: "a", ...older("alert") });
+    append(slug, { id: "b", ...older("alert", "test-midtown") });
+    append(slug, older("recovery"));
+    await runs(0, 4);
+    expect(notices()).toEqual([
+      ["stock:test-downtown:a", "alerting"],
+      ["stock:test-midtown:b", "alerting"],
+      ["stock:test-downtown:a", "ok"],
+    ]);
+  });
+
+  // Records of one time without an ID are numbered from the first, so each one deleted renumbers
+  // those after it. The recovery still names the alert as the receiver knows it.
+  it.each([1, 2, 5])(
+    "still closes an alert after %i closed ones of its own time were deleted",
+    async (pairs) => {
+      for (let n = 0; n < pairs; n++)
+        for (const event of ["alert", "recovery"] as const) append(slug, older(event));
+      append(slug, older("alert"));
+      const id = `2026-11-01T12:01:00.${String(2 * pairs).padStart(3, "0")}Z`;
+      await runs(0, 2 * pairs + 1);
+      expect(notices().at(-1)).toEqual([`stock:${slug}:${id}`, "alerting"]);
+      append(slug, { id: "b", ...line(slug, "alert", "2026-11-01T12:02:00.000Z") });
+      const recovery = line(slug, "recovery", "2026-11-01T12:06:00.000Z");
+      append(slug, { id: "r", ...recovery, closes: id });
+      append(slug, { id: "rb", ...recovery, closes: "b" });
+      const file = join(directory, slug + ".jsonl");
+      const lines = readFileSync(file, "utf8").split(/(?<=\n)/);
+      writeFileSync(file, lines.slice(2 * pairs).join(""));
+      received = [];
+      await runs(2 * pairs + 2, 2 * pairs + 7);
+      expect(received).toHaveLength(3);
+      expect(received).toMatchObject([
+        { alert_uid: `stock:${slug}:b`, state: "alerting" },
+        {
+          alert_uid: `stock:${slug}:${id}`,
+          title: `Cleared: Missed stock delivery: ${slug}, due 2026-11-01`,
+          state: "ok",
+          message: "Open from 2026-11-01T12:01:00.000Z to 2026-11-01T12:06:00.000Z.",
+        },
+        { alert_uid: `stock:${slug}:b`, state: "ok" },
+      ]);
+    },
+  );
+
+  it("closes nothing for a recovery that names an alert of another time or one with an ID", async () => {
+    const close = (id: string, closes: string) =>
+      append(slug, { id, ...older("recovery"), closes });
+    append(slug, older("alert"));
+    close("r-1", "2026-11-01T12:06:00.000Z");
+    close("r-2", "2026-11-01T12:00:59.999Z");
+    close("r-3", "gone");
+    close("r-4", time);
+    append(slug, { id: "b", ...older("alert") });
+    close("r-5", "2026-11-01T12:01:00.003Z");
+    await runs(0, 6);
+    expect(notices()).toEqual([
+      [`stock:${slug}:${time}`, "alerting"],
+      [`stock:${slug}:${time}`, "ok"],
+      [`stock:${slug}:b`, "alerting"],
+    ]);
   });
 });
 

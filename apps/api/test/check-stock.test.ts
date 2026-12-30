@@ -567,9 +567,10 @@ describe("a shop that stays overdue", () => {
   const at = (time: string) => check(downtown, `2026-11-${time}:00Z`);
   const alerts = () => events().filter(({ event }) => event === "alert");
   const dues = () => alerts().map(({ due }) => due.slice(-2));
+  let published = 0;
   const recover = async (delivery: string) => {
     await importStockFile(database.db, downtown, file(`2026-11-${delivery}:00Z`));
-    await publish("a");
+    await publish(String(published++ % 10));
   };
   const seed = (...rows: object[]) =>
     writeFileSync(
@@ -725,6 +726,92 @@ describe("a shop that stays overdue", () => {
     expect(events().slice(2)).toMatchObject([{ event: "recovery", closes: "a" }]);
     await at("01T12:11");
     expect(events()).toHaveLength(3);
+  });
+
+  const alert = { id: "a", ...row("alert", "2026-11-01T12:01:00.000Z") };
+  const shopFile = () => readFileSync(join(directory, downtown + ".jsonl"), "utf8");
+  const readable = () =>
+    shopFile()
+      .split("\n")
+      .filter((line) => line.startsWith('{"id'))
+      .map((line) => JSON.parse(line));
+  const damaged = (...lines: (object | string)[]) => {
+    const texts = lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line)));
+    writeFileSync(join(directory, downtown + ".jsonl"), texts.join("\n") + "\n");
+    return shopFile();
+  };
+  const bad: [string, object | string][] = [
+    ["cut short", "{"],
+    ["no record at all", { hello: 1 }],
+    ["a recovery that names no alert", { ...alert, id: "x", event: "recovery", closes: "" }],
+    ["an alert with an empty ID", { ...alert, id: "" }],
+  ];
+
+  // Such a line hid every later miss from this server's own file until someone repaired it.
+  it.each(bad)("goes on recording after a line in the middle that is %s", async (_, line) => {
+    const recovery = { id: "r", ...row("recovery", "2026-11-01T12:06:00.000Z"), closes: "a" };
+    const before = damaged(alert, line, recovery);
+    for (const time of ["02T12:01", "02T12:06", "03T12:01"])
+      expect((await at(time)).issue).toBe("missed");
+    expect(shopFile().startsWith(before)).toBe(true);
+    const added = readable().slice(-2);
+    expect(added).toMatchObject([
+      { event: "alert", due: "2026-11-02" },
+      { event: "alert", due: "2026-11-03" },
+    ]);
+    await recover("03T12:03");
+    for (const time of ["03T12:06", "03T12:11"]) expect((await at(time)).issue).toBeNull();
+    expect(readable().slice(-2)).toMatchObject(
+      added.map(({ id }) => ({ event: "recovery", closes: id })),
+    );
+    expect(shopFile().trimEnd().split("\n")).toHaveLength(7);
+  });
+
+  // The check still fails, as it always did there, so someone looks at the file.
+  it.each(bad)(
+    "records what it finds after a last line that is %s, then fails",
+    async (_, line) => {
+      const before = damaged(alert, line);
+      await expect(at("02T12:01")).rejects.toThrow();
+      expect(shopFile().startsWith(before)).toBe(true);
+      expect(readable().at(-1)).toMatchObject({
+        event: "alert",
+        due: "2026-11-02",
+        issue: "missed",
+      });
+      const written = shopFile();
+      expect((await at("02T12:06")).issue).toBe("missed");
+      expect(shopFile()).toBe(written);
+    },
+  );
+
+  it("never names an alert by an empty ID, which it could not read back", async () => {
+    damaged({ ...alert, id: "" });
+    await recover("01T12:03");
+    await expect(at("01T12:06")).rejects.toThrow();
+    expect(shopFile()).not.toContain("closes");
+    await expect(at("02T12:01")).rejects.toThrow();
+    expect((await at("02T12:06")).issue).toBe("missed");
+    await recover("02T12:07");
+    for (const time of ["02T12:11", "02T12:16"]) expect((await at(time)).issue).toBeNull();
+    const [, missed, ...rest] = readable();
+    expect(rest).toMatchObject([{ event: "recovery", closes: missed.id }]);
+  });
+
+  it("closes an ID that two alerts share once, and comes to rest", async () => {
+    damaged(alert, { ...alert, due: "2026-10-31" });
+    await recover("01T12:03");
+    for (const time of ["01T12:06", "01T12:11", "01T12:16"]) await at(time);
+    expect(events().slice(2)).toMatchObject([{ event: "recovery", closes: "a" }]);
+    expect(events()).toHaveLength(3);
+  });
+
+  it("keeps an alert open that only another shop's recovery follows", async () => {
+    const recovery = { ...row("recovery", alert.checkedAt), source: "stock:test-midtown" };
+    damaged(alert, recovery);
+    await recover("01T12:03");
+    await at("01T12:06");
+    expect(events().slice(2)).toMatchObject([{ event: "recovery", closes: "a" }]);
   });
 
   it.runIf(hasRealPostgres)(
