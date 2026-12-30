@@ -132,17 +132,32 @@ const recorded = () =>
     sql`SELECT id, recovered_at IS NOT NULL AS recovered FROM deck_submission ORDER BY claimed_at`,
   );
 
-function held() {
+// Holds whoever waits for it until its release. `reached` doesn't poll, as vi.waitFor moves a
+// fake clock 50 ms at each look.
+function barrier() {
   const { promise: released, resolve: release } = Promise.withResolvers<void>();
-  let started = 0;
+  let waiting = 0;
+  const arrivals = new Map<number, () => void>();
+  const wait = () => {
+    arrivals.get(++waiting)?.();
+    return released;
+  };
+  const reached = (n: number) =>
+    new Promise<void>((resolve) => {
+      if (waiting >= n) resolve();
+      else arrivals.set(n, resolve);
+    });
+  return { wait, release, reached };
+}
+
+function held() {
+  const { wait, release, reached } = barrier();
   const db = {
     transaction: async (...work: Parameters<Db["transaction"]>) => {
-      started++;
-      await released;
+      await wait();
       return database.db.transaction(...work);
     },
   } as unknown as Db;
-  const reached = (n: number) => vi.waitFor(() => expect(started).toBe(n));
   return { db, release, reached };
 }
 
@@ -362,13 +377,23 @@ describe("a deck link's submission ID", () => {
     const stopMs = 1_000 * Number(/^TimeoutStopSec=(\d+)$/m.exec(unit)![1]);
     fakeClock();
     try {
-      const slot = held();
-      const stock = held();
+      // Postgres stops a statement by the real time, at the limit the fake clock leaves it. So
+      // the claim never asks Postgres, and the stock read asks before the clock moves: only its
+      // answer is held.
+      const slot = barrier();
+      const stock = barrier();
+      const claim = () => slot.wait().then(() => ({ ok: true, lease: "lease" }));
       const update = () => ({ set: () => ({ where: () => new Promise(() => {}) }) });
       const read = standIn.hold();
       const started = performance.now();
-      const moxfield = { transaction: slot.db.transaction, update } as unknown as Db;
-      const link = send(LINK, randomUUID(), { moxfield, deck: stock.db });
+      const moxfield = { transaction: claim, update } as unknown as Db;
+      const readStock = async (...work: Parameters<Db["transaction"]>) => {
+        const found = await database.db.transaction(...work);
+        await stock.wait();
+        return found;
+      };
+      const deck = { transaction: readStock } as unknown as Db;
+      const link = send(LINK, randomUUID(), { moxfield, deck });
       // The gate, the request and the stock read each take just under their 5 seconds. Each
       // claim on the gate has 1.5.
       await slot.reached(1);
