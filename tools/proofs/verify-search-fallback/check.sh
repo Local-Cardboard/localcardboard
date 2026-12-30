@@ -198,85 +198,8 @@ if [[ ${1:-} == --facts ]]; then
 fi
 
 work=$(mktemp -d "$(scratch_root)/verify-search-fallback.XXXXXX")
-declare -A active_pids=()
-declare -A worker_rc=()
-kill_pgroup() {
-  local pgid=$1 i=0
-  kill -0 -- "-$pgid" 2>/dev/null || return 0
-  kill -TERM -- "-$pgid" 2>/dev/null || true
-  while kill -0 -- "-$pgid" 2>/dev/null && [ "$i" -lt 40 ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
-  if kill -0 -- "-$pgid" 2>/dev/null; then
-    kill -KILL -- "-$pgid" 2>/dev/null || true
-    i=0
-    while kill -0 -- "-$pgid" 2>/dev/null && [ "$i" -lt 40 ]; do
-      sleep 0.05
-      i=$((i + 1))
-    done
-  fi
-}
-# shellcheck disable=SC2329 # Invoked via EXIT trap.
-cleanup() {
-  local pid
-  for pid in "${!active_pids[@]}"; do
-    kill -TERM -- "-$pid" 2>/dev/null || true
-    pkill -P "$pid" 2>/dev/null || true
-    kill "$pid" 2>/dev/null || true
-  done
-  for pid in "${!active_pids[@]}"; do
-    kill_pgroup "$pid"
-  done
-  wait 2>/dev/null || true
-  rm -rf "$work"
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-running=0
-reap_one() {
-  local done_pid="" rc=0
-  if ((BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1))); then
-    wait -n -p done_pid 2>/dev/null || rc=$?
-    if [ -n "$done_pid" ]; then
-      worker_rc["$done_pid"]=$rc
-      kill_pgroup "$done_pid"
-      unset "active_pids[$done_pid]"
-    elif [ "$rc" -eq 127 ]; then
-      running=0
-      return 0
-    fi
-  else
-    wait -n 2>/dev/null || true
-    local p
-    for p in "${!active_pids[@]}"; do
-      if ! kill -0 "$p" 2>/dev/null; then
-        rc=0
-        wait "$p" 2>/dev/null || rc=$?
-        worker_rc["$p"]=$rc
-        kill_pgroup "$p"
-        unset "active_pids[$p]"
-      fi
-    done
-  fi
-  running=$((running - 1))
-}
-
-wait_all() {
-  local pid rc
-  while [ "$running" -gt 0 ]; do
-    reap_one
-  done
-  for pid in "${!active_pids[@]}"; do
-    rc=0
-    wait "$pid" 2>/dev/null || rc=$?
-    worker_rc["$pid"]=$rc
-    kill_pgroup "$pid"
-    unset "active_pids[$pid]"
-  done
-}
+# shellcheck source=../workers.sh
+. "$here/../workers.sh"
 
 install_tools
 [ "${1:-}" != "--install" ] || exit 0
@@ -358,13 +281,10 @@ if [ "${1:-}" = "--mutants" ]; then
   declare -A idx_pids=()
   active_pids=()
   worker_rc=()
-  running=0
   while IFS=$'\t' read -r idx kind name expected config model dir_or_old; do
     [ "$kind" = "OK" ] || continue
     res="$work/mutant-$idx.res"
-    while [ "$running" -ge "$mutant_jobs" ]; do
-      reap_one
-    done
+    throttle "$mutant_jobs"
     set -m
     (
       tlc_workers=$mutant_workers
@@ -391,7 +311,6 @@ if [ "${1:-}" = "--mutants" ]; then
     set +m
     idx_pids["$idx"]=$pid
     active_pids["$pid"]=1
-    running=$((running + 1))
   done <"$manifest"
   wait_all
 
