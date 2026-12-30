@@ -7,3 +7,10 @@ StockAlerts.cfg	NothingSkipped	the progress is saved for a refused notice	Save(s
 StockAlerts.cfg	NothingSkipped	the newest notice goes first	\A j \in S : i <= j	\A j \in S : i >= j
 StockAlerts.cfg	RecoveryWaits	no wait after a try	\/ now - progress.tried >= Wait	\/ now >= progress.tried
 StockAlertsTwo.cfg	NothingRepeated	a request may outlast the wait	Limit == 1	Limit == 4
+StockAlertsClock.cfg	NothingExtra	a check compares only the last alert's day	covered == \E n \in 1..Len(open) : open[n].due = day	covered == open # <<>> /\ open[Len(open)].due = day
+StockAlerts.cfg	HealthyCloses	a delivery closes only the last alert	IF check.found = "none" THEN recoveries	IF check.found = "none" THEN SelectSeq(recoveries, LAMBDA r : r.closes = open[Len(open)].id)
+StockAlertsDaily.cfg	NothingIgnored	the second missed day stays silent	opens == open = <<>> \/ (check.found = "missed" /\ ~covered)	opens == open = <<>>
+StockAlertsDaily.cfg	NothingExtra	a missed day alerts at every check	opens == open = <<>> \/ (check.found = "missed" /\ ~covered)	opens == open = <<>> \/ check.found = "missed"
+StockAlertsDaily.cfg	NothingExtra	another problem alerts each day too	opens == open = <<>> \/ (check.found = "missed" /\ ~covered)	opens == open = <<>> \/ ~covered
+StockAlertsDaily.cfg	OkAfterAlert	a recovery goes before an alert	\A j \in S : i <= j	\A j \in S : IF file[i].event = file[j].event THEN i <= j ELSE file[i].event = "recovery"
+StockAlertsDaily.cfg	NothingLeftOpen	a recovery closes the latest alert, which shows only once all is sent	Closes(i) == file[i].closes	Closes(i) == IF file[i].event = "alert" THEN 0 ELSE file[CHOOSE j \in 1..(i - 1) : file[j].event = "alert" /\ \A k \in (j + 1)..(i - 1) : file[k].event # "alert"].id

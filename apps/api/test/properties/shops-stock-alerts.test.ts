@@ -258,7 +258,12 @@ describe("a stock alert recorded on the server", () => {
                   const groups = opened.get(slug) ?? new Set();
                   opened.set(slug, groups);
                   if (notice.state === "alerting") groups.add(notice.alert_uid);
-                  else requests.push([groups.delete(notice.alert_uid)]);
+                  else {
+                    // Once an older version's alert is deleted, its recovery closes the one before
+                    // again, which can be closed already.
+                    const closes = groups.delete(notice.alert_uid);
+                    requests.push([closes || edited.has(slug)]);
+                  }
                   if (notice.state === "ok") due.push([true]);
                 }
                 return new Response(null, { status: outcome });
