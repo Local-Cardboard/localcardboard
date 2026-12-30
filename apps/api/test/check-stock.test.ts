@@ -1192,6 +1192,29 @@ describe("records without an ID", () => {
     expect(await send(6)).toEqual({ heard: all.slice(sent - 2), good: true });
   });
 
+  it("lets a record that could be any of several close nothing, and still goes by its time", async () => {
+    const heal = (now: string) =>
+      adds(() => expect(heals(now)).rejects.toThrow("line 2 of the stock alerts can't be told"));
+    const a = alert(T, { id: "a" });
+    // The recovery can be of the second alert.
+    write(a, alert(), recovery(plus(60_000), { id: "r" }));
+    save({ sent: [plus(1), plus(2)] });
+    expect(await heal("2026-11-01T12:06:00Z")).toMatchObject([{ closes: "a" }]);
+    write(a, alert(plus(600_000)));
+    save({ sent: [plus(600_000), plus(600_001)] });
+    expect(await heal("2026-11-01T12:10:00Z")).toEqual([]);
+    expect(await heal("2026-11-01T12:11:00Z")).toMatchObject([{ closes: "a" }]);
+  });
+
+  it("keeps the basis once when the first record it adds is one of several", async () => {
+    write(alert(), alert(T, { id: "b" }), alert(T, { id: "c" }));
+    const closed = await adds(() => heals("2026-11-01T12:06:00Z"));
+    expect(closed.map(({ closes }) => closes)).toEqual([T, "b", "c"]);
+    expect(closed.map(({ legacyBasis }) => legacyBasis)).toEqual([
+      ...[basis([alert()], undefined, 0), undefined, undefined],
+    ]);
+  });
+
   it("closes no guess for a record that a basis contradicts, and still covers the day", async () => {
     write(alert(T, { issue: "failed-save" }));
     save({ sent: [], legacyBasis: basis([...pairs(1), alert()]) });

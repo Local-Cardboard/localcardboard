@@ -1092,6 +1092,11 @@ describe("records without an ID", () => {
     await drainsWell();
     expect(heard()).toEqual(["+" + plus(2), "+n"]);
     expect(saved().sentThrough).toBe(plus(3));
+    write(alert(T, { id: "m", legacyBasis: basis(rows) }));
+    await drainsWell();
+    expect(heard().at(-1)).toBe("+m");
+    expect(saved().sentThrough).toBe(plus(3));
+    expect(saved()).not.toHaveProperty("legacyBasis");
   });
 
   it("keeps the basis with every try, and writes nothing without one", async () => {
