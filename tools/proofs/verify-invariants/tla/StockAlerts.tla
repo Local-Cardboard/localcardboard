@@ -8,7 +8,9 @@
 (* Claims, though the server's clock can be set back and a person can      *)
 (* delete the shop's file or a part of it at any time:                     *)
 (* - NothingExtra: while an alert is open, only a missed due day that has  *)
-(*   no open alert of its own opens another.                               *)
+(*   no open alert of its own opens another. A recovery closes an alert    *)
+(*   that was open when it was written, oldest first, and no two close     *)
+(*   the same.                                                             *)
 (* - NothingIgnored: after a check that finds its due day missed, that day *)
 (*   has an open alert, and after one that finds another problem some      *)
 (*   alert is open, unless its clock is less than Interval behind the last *)
@@ -22,9 +24,10 @@
 (* - NothingRepeated: only the last record accepted is ever sent again,    *)
 (*   which happens when the sender couldn't save that it was accepted.     *)
 (*   With four records one case is left out: a person deletes records      *)
-(*   while a check runs, which then writes them back. If the sender        *)
-(*   couldn't save a record at or after their place, and its ok wasn't     *)
-(*   accepted, that record can come once more after the others.            *)
+(*   while a check runs, the sender goes on to a later record in what is   *)
+(*   left, and the check then writes the deleted ones back. A record that  *)
+(*   the sender never could save, and whose ok was never accepted, can     *)
+(*   then come once more after the others.                                 *)
 (* - OkAfterAlert: the receiver accepts an ok only after its alert.        *)
 (* - NothingLeftOpen: if nobody edited the file, every alert in it is      *)
 (*   closed and none is left to send, the receiver has no alert open.      *)
@@ -136,7 +139,8 @@ Open(f) == SelectSeq(f, LAMBDA r : r.event = "alert" /\ ~\E j \in 1..Len(f) : f[
 \* wrong with it, or it has only another problem.
 CheckReads ==
     /\ check = Idle
-    /\ \E found \in {"none", "missed", "other"} : check' = [at |-> now, found |-> found, file |-> file]
+    /\ \E found \in {"none", "missed", "other"} : check' =
+         [at |-> now, found |-> found, file |-> file, displaced |-> FALSE]
     /\ UNCHANGED <<now, person, history, misread, doubt, progress, sender, receiver, wrong, upsets>>
 \* All of a check's records go into the file in one save.
 CheckWrites ==
@@ -156,6 +160,10 @@ CheckWrites ==
                     ELSE IF check.found = "none" THEN recoveries
                     ELSE IF opens THEN <<alert>> ELSE <<>>
            then == Open(read \o added)
+          \* A recovery that closes none of the alerts open then, or one before its turn
+          astray == \E n \in 1..Len(added) : added[n].event = "recovery" /\
+            ~\E m \in 1..Len(open) : open[m].id = added[n].closes /\
+              \A k \in 1..(n - 1) : \E j \in 1..(m - 1) : open[j].id = added[k].closes
            counts == behind <= 0 \/ behind >= Interval
            settled == IF check.found = "missed"
                       THEN \E n \in 1..Len(then) : then[n].due = day
@@ -164,8 +172,8 @@ CheckWrites ==
           /\ made' = made + Len(added)
           /\ ignored' = (ignored \/ (counts /\ check.found # "none" /\ ~settled))
           /\ left' = (left \/ (counts /\ check.found = "none" /\ then # <<>>))
-          /\ extra' = (extra \/ (Len(then) > Len(open) /\ open # <<>> /\ check.found # "missed"))
-          /\ unsure' = IF Len(file') < 4 THEN unsure ELSE unsure \cup
+          /\ extra' = (extra \/ astray \/ (Len(then) > Len(open) /\ open # <<>> /\ check.found # "missed"))
+          /\ unsure' = IF Len(file') < 4 \/ ~check.displaced THEN unsure ELSE unsure \cup
                {file'[n].id : n \in {n \in 1..Len(read) :
                  /\ \E m \in 1..n : \A k \in 1..Len(file) : file[k].id # read[m].id
                  /\ read[n].id \notin confirmed
@@ -194,7 +202,12 @@ SenderReads(s) ==
                          [at |-> now, id |-> id, closes |-> Closes(i), got |-> FALSE, sent |-> progress.sent]]
           /\ early' = (early \/ soon)
           /\ skipped' = (skipped \/ \E j \in 1..(i - 1) : Sendable(j) /\ ~Took(file[j].id))
-    /\ UNCHANGED <<now, person, history, check, misread, doubt, progress, receiver, upsets>>
+          /\ check' = IF check # Idle /\ check.file # file /\
+               (\E p \in 1..Len(check.file) : check.file[p].id = id /\
+                 \E j \in 1..(p - 1) : check.file[j].id \notin confirmed /\
+                   ~\E k \in 1..Len(file) : Sendable(k) /\ file[k].id = check.file[j].id)
+               THEN [check EXCEPT !.displaced = TRUE] ELSE check
+    /\ UNCHANGED <<now, person, history, misread, doubt, progress, receiver, upsets>>
 Accept(s) ==
     /\ sender[s] # Idle /\ ~sender[s].got
     /\ sender' = [sender EXCEPT ![s].got = TRUE]
@@ -203,7 +216,8 @@ Accept(s) ==
                (IF sender[s].closes = 0 /\ Timed THEN {[id |-> sender[s].id, at |-> now]} ELSE {})
     /\ LET id == sender[s].id
            again == Took(id) /\ accepted[Len(accepted)].id # id
-       IN /\ repeated' = (repeated \/ (again /\ id \notin unsure))
+       IN /\ repeated' = (repeated \/ (again /\ (id \notin unsure \/ id \in confirmed \/
+               \E k \in 1..Len(accepted) : accepted[k].closes = id)))
           /\ unsure' = IF again THEN unsure \ {id} ELSE unsure
     /\ UNCHANGED <<now, person, history, check, misread, confirmed, progress, wrong, upsets>>
 Save(s, sent) == progress' = [sent |-> sent, tried |-> sender[s].at]
@@ -235,6 +249,9 @@ Short == Len(file) <= 4 /\ Len(accepted) <= 5 /\ made <= 4
 
 NothingExtra ==
     /\ ~extra
+    /\ \A i \in 1..Len(file) : file[i].event = "recovery" =>
+       /\ (cuts = 0 => \E j \in 1..(i - 1) : file[j].event = "alert" /\ file[j].id = file[i].closes)
+       /\ \A k \in 1..(i - 1) : file[k].event = "recovery" => file[k].closes # file[i].closes
     /\ \A i, j \in 1..Len(file) :
          i < j /\ file[i].event = "alert" /\ file[j].event = "alert" /\ file[i].due = file[j].due
            => \E k \in (i + 1)..(j - 1) : file[k].closes = file[i].id
