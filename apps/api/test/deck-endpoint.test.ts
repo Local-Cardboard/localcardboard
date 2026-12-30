@@ -19,7 +19,7 @@ import {
   vi,
 } from "vitest";
 import { loadShops } from "@/db/shops";
-import type { Db } from "@/db/query";
+import { AbortedError, type Db } from "@/db/query";
 import { checkDeck } from "@/lib/deck/check";
 import { answerDeck, deckAnswer } from "@/lib/deck/deck-endpoint";
 import {
@@ -172,6 +172,7 @@ async function post(
 
 const json = (body: unknown) => JSON.stringify(body);
 
+const LEFT = { ok: false, refusal: "left", message: expect.any(String) };
 const BUSY = { ok: false, refusal: "busy", message: expect.any(String), retryAfterSeconds: 1 };
 
 // A body whose connection breaks after its first 50,000 bytes, as Next's body
@@ -670,7 +671,7 @@ describe("repeated deck submissions", () => {
       send(link),
     ]);
     // The third copy joins live work. Nobody reads its reply.
-    expect(replies.map(({ status }) => status)).toEqual([502, 200, 200, 200]);
+    expect(replies.map(({ status }) => status)).toEqual([499, 200, 200, 200]);
     expect(standIn.asked).toEqual([ASKED_DECK]);
     expect(checks).toBe(1);
   });
@@ -969,12 +970,8 @@ describe("POST /api/deck with a Moxfield link", () => {
     const { response } = await answerDeck(() => database.db, aborted, {
       endpoint: standIn.endpoint,
     });
-    expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({
-      ok: false,
-      refusal: "aborted",
-      message: "The check was stopped",
-    });
+    expect(response.status).toBe(499);
+    expect(await response.json()).toEqual(LEFT);
     expect(standIn.asked).toEqual([]);
   });
 
@@ -1418,12 +1415,46 @@ describe("POST /api/deck with checks in progress", () => {
     cancel.abort();
     const next = post(json({ list: distinctList() }));
     await free();
-    expect((await full).status).toBe(503);
+    expect(await full).toMatchObject({ status: 503, body: BUSY });
     for (const { asked, result } of queue) {
-      expect((await result).response.status).toBe(503);
+      expect((await result).response.status).toBe(499);
       expect(asked.bodyUsed).toBe(false);
     }
     expect((await next).status).toBe(200);
+  });
+
+  it("answers 499 when a player leaves the line after their list was read", async () => {
+    const upload = heldUpload();
+    const leaving = new AbortController();
+    const left = post(upload.body, { signal: leaving.signal });
+    const { free } = await holdSlots(SLOTS);
+    try {
+      upload.finish(json({ list: distinctList() }));
+      await delay(10);
+      leaving.abort();
+      expect(await left).toEqual({ late: false, status: 499, caching: "no-store", body: LEFT });
+    } finally {
+      await free();
+    }
+  });
+
+  it("answers 499 when a player leaves while Postgres checks their list", async () => {
+    const leaving = new AbortController();
+    let started = false;
+    const db = {
+      transaction: () => {
+        started = true;
+        return new Promise<never>((_, reject) => {
+          leaving.signal.addEventListener("abort", () => reject(new AbortedError()), {
+            once: true,
+          });
+        });
+      },
+    } as unknown as Db;
+    const left = post(json({ list: distinctList() }), { db, signal: leaving.signal });
+    await vi.waitFor(() => expect(started).toBe(true));
+    leaving.abort();
+    expect(await left).toEqual({ late: false, status: 499, caching: "no-store", body: LEFT });
   });
 
   it("releases a pre-read place if a slow upload stalls after waking, letting later pastes run", async () => {

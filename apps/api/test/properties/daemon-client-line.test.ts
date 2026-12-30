@@ -57,7 +57,7 @@ async function arrive<T>(
   await finish(Promise.all(waves));
 }
 
-type Outcome = "answered" | "busy" | "too slow" | "failed";
+type Outcome = "answered" | "left" | "busy" | "too slow" | "failed";
 
 /** How a request ended and when. A failure is one that would reach the player as a 500. */
 async function outcome(answer: Promise<Answer>, expected: Error[] = []) {
@@ -65,6 +65,10 @@ async function outcome(answer: Promise<Answer>, expected: Error[] = []) {
     async ({ response }): Promise<Outcome> => {
       const { ok, refusal } = (await response.json()) as { ok: boolean; refusal?: string };
       if (ok) return "answered";
+      if (refusal === "left") {
+        expect(response.status).toBe(499);
+        return "left";
+      }
       if (refusal !== "busy") return "too slow";
       expect(response.status).toBe(503);
       expect(response.headers.get("Retry-After")).toBe("1");
@@ -240,9 +244,12 @@ describe("the line of searches", () => {
           line(text).delete(id);
           const waited = at - arrived;
           if (result === "too slow") law(waited >= 5_000, "a search has 5 s");
+          if (result === "left") {
+            const left = leavesAfterMs !== undefined && waited >= leavesAfterMs;
+            law(left, "only a player who left is logged as gone");
+          }
           if (result !== "busy") return;
-          const left = leavesAfterMs !== undefined && waited >= leavesAfterMs;
-          if (standby) law(left || waited === MAX_WAIT_MS, "a player waits up to 4 s for a place");
+          if (standby) law(waited === MAX_WAIT_MS, "a player waits up to 4 s for a place");
           else law(toldFull.has(id) || waited === 0, "a player is told to retry at once");
         };
         await arrive(bursts, ({ asks, leavesAfterMs }, id) =>
@@ -510,16 +517,19 @@ describe("the line for card details", () => {
             law(read.has(id), "a card shown was read");
             law(!lineFull || free, "a full line takes nobody");
           } else {
-            law(result === "busy" && !read.has(id) && !free, "only the line refuses a player");
+            law(result === "busy" || result === "left", "a player is refused or has left");
+            law(!read.has(id) && !free, "only the line refuses a player");
+            const left = leavesAfterMs !== undefined && waited >= leavesAfterMs;
+            law(result !== "left" || left, "only a player who left is logged as gone");
             const reason =
               lineFull && waited === 0
                 ? "full"
-                : waited === leavesAfterMs
-                  ? "gone"
-                  : waited === MAX_WAIT_MS
-                    ? "waited"
-                    : endedAt - movedAt === MAX_STALL_MS
-                      ? "stalled"
+                : waited === MAX_WAIT_MS
+                  ? "waited"
+                  : endedAt - movedAt === MAX_STALL_MS
+                    ? "stalled"
+                    : result === "left" && waited === leavesAfterMs
+                      ? "gone"
                       : "none";
             law(reason !== "none", "a player is refused only for a reason");
             if (waiting.includes(id)) waiting.splice(waiting.indexOf(id), 1);

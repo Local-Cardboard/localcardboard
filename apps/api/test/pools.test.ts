@@ -225,7 +225,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
         expect(over.status).toBe(503);
         expect(over.headers.get("Retry-After")).toBe("1");
         cancel.abort();
-        for (const result of await Promise.all(queued)) expect(result.status).toBe(503);
+        for (const result of await Promise.all(queued)) expect(result.status).toBe(499);
         const short = await answerSearch(getDb("search"), new Request(url), 50);
         expect(short.response.status).toBe(503);
         expect(short.late).toBe(false);
@@ -283,7 +283,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
         const cancelled = ask(pages[0]!, controller.signal);
         replies = [...round(), ...round(), ...round()];
         controller.abort();
-        expect((await cancelled).status).toBe(503);
+        expect((await cancelled).status).toBe(499);
       },
     );
     const answers = await Promise.all(replies.map(async (reply) => (await reply).json()));
@@ -359,7 +359,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
       },
     );
     expect(await (await next).json()).toMatchObject({ ok: true, printing: { scryfallId: BOLT } });
-    for (const closed of await Promise.all(queued)) expect(closed.status).toBe(503);
+    for (const closed of await Promise.all(queued)) expect(closed.status).toBe(499);
   });
 
   it("releases the card connection after one second across two successive locks", async () => {
@@ -522,7 +522,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
         expect(full.headers.get("Retry-After")).toBe("1");
         cancel.abort();
         next = deckPost();
-        for (const closed of await Promise.all(queued)) expect(closed.status).toBe(503);
+        for (const closed of await Promise.all(queued)) expect(closed.status).toBe(499);
         await expectForwardedAndCounted();
         await vi.advanceTimersByTimeAsync(150);
       },

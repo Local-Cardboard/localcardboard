@@ -263,12 +263,14 @@ describe("the line for deck checks", () => {
             const { kind, post, at, refusal } = event;
             const waited = at - arrived.get(post)!;
             if (kind === "starts") expect(waited).toBeLessThan(LONGEST_WAIT);
+            if (refusal === "left") {
+              expect(waited).toBeGreaterThanOrEqual(posts[post]!.leavesAfter ?? Infinity);
+            }
             if (kind !== "answered" || refusal !== "busy") continue;
             const why = {
               full: waited === 0 && waiting.size > LINE,
               tooLong: waited === LONGEST_WAIT,
               stalled: waited > 0 && at - before.lastProgress >= LONGEST_STALL,
-              left: waited === posts[post]!.leavesAfter,
             };
             expect(Object.values(why)).toContain(true);
           }

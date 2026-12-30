@@ -77,7 +77,8 @@ function brokenLaws(play: Posts, over: boolean, { together, single }: Kinds): st
   for (const post of play.posts) {
     const { reply } = post;
     if (over && !reply && play.waiting(post)) broken.push("a connected player got no reply");
-    if (reply?.refusal === "aborted" && !post.left)
+    const stopped = reply?.refusal === "aborted" || reply?.refusal === "left";
+    if (stopped && !post.left && !post.cutOff)
       broken.push("a connected player was told the check stopped");
     if (together && reply?.refusal === "already-submitted" && !startedOrClosed(play, post))
       broken.push("an ID was refused though nothing started under it");

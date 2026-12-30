@@ -522,7 +522,8 @@ describe("copies of one submission", () => {
       for (const { deck, id, left, reply } of copies) {
         if (!reply) continue;
         if (reply.status === 200) law(reply.text[0] === deck, "answers a copy about its own deck");
-        if (reply.status === 502) law(left.signal.aborted, "stops only a copy that left");
+        if (reply.status === 499) law(left.signal.aborted, "stops only a copy that left");
+        law(reply.status !== 502, "stops no copy still connected");
         const refused = /refused (\w+\+?)/.exec(reply.text);
         if (refused) law(refused[1] === id, "refuses only copies of the refused submission");
       }

@@ -262,7 +262,7 @@ const leavers = crowdOf(
   claimingOr("fails"),
 );
 const HELD = 4;
-const UNANSWERED = new Set<string | undefined>(["unavailable", "aborted", "already-submitted"]);
+const UNANSWERED = new Set<string | undefined>(["unavailable", "left", "already-submitted"]);
 const isHolder = (copy: number, { held }: Crowd) => held !== undefined && copy < HELD;
 
 async function sendCrowd({ copies, claims, used, held }: Crowd) {

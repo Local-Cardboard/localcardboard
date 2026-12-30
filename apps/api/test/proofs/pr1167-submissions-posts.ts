@@ -92,6 +92,8 @@ export interface Sent extends Post {
   process: number;
   arrived: boolean;
   left: boolean;
+  // Its connection broke before the whole body came.
+  cutOff?: boolean;
   // Set by a claim's reply, and by a check it started.
   claimed: boolean;
   checks: number;
@@ -394,7 +396,10 @@ export class Posts implements Play {
         add(
           `${number}'s body breaks off`,
           process,
-          take(() => upload.error(new Error("left"))),
+          take(() => {
+            post.cutOff = true;
+            upload.error(new Error("left"));
+          }),
         );
       }
       if (!post.left && left.leaves > 0) {

@@ -336,7 +336,9 @@ export async function answerDeck(
   const known = submission !== undefined && isKnownSubmission(submission.id);
   const waiting = known ? undefined : admission.waitBeforeReading(request.signal);
   const preRead = waiting instanceof Promise ? await waiting : waiting;
-  if (preRead && preRead.kind !== "admitted") return busyAnswer();
+  if (preRead && preRead.kind !== "admitted") {
+    return request.signal.aborted ? clientLeft() : busyAnswer();
+  }
 
   let reserved: DeckPlace | undefined = preRead?.place;
   const releaseReserved = () => {

@@ -203,6 +203,11 @@ it.each([
               expect(body.total).toBe(search);
               return;
             }
+            if (body.refusal === "left") {
+              expect(response.status).toBe(499);
+              expect(leaving.signal.aborted).toBe(true);
+              return;
+            }
             expect(["busy", "too-slow"]).toContain(body.refusal);
             if (leavesAfter !== undefined) return;
             const allowed = body.refusal === "busy" ? LONGEST_WAIT_MS : TIME_LIMIT_MS;
