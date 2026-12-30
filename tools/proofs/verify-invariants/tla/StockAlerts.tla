@@ -215,7 +215,10 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-Short == Len(file) <= 4 /\ Len(accepted) <= (IF Backs = 0 THEN 5 ELSE 4) /\ made <= 4
+\* TLC still checks a state past these, but goes no further from it. Setting the clock back makes many
+\* more states, so it stops earlier there.
+Short == made <= 4 /\ IF Backs = 0 THEN Len(file) <= 4 /\ Len(accepted) <= 5
+                                   ELSE Len(file) <= 3 /\ Len(accepted) <= 4
 
 NothingExtra ==
     /\ ~extra
