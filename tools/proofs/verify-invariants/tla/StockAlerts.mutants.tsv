@@ -7,6 +7,7 @@ StockAlerts.cfg	NothingSkipped	the sender goes by the place of the last record s
 StockAlerts.cfg	NothingSkipped	the progress is saved for a refused notice	Save(s, sender[s].sent)	Save(s, sender[s].sent \cup {sender[s].id})
 StockAlerts.cfg	NothingSkipped	the newest notice goes first	\A j \in S : i <= j	\A j \in S : i >= j
 StockAlerts.cfg	RecoveryWaits	no wait after a try	\/ now - progress.tried >= Wait	\/ now >= progress.tried
+StockAlerts.cfg	NothingRepeated	a check that writes back what a person deleted loses the progress	/\ UNCHANGED <<now, person, confirmed, repeated, progress, sender, receiver, wrong, upsets>>	/\ progress' = [progress EXCEPT !.sent = IF file' # file /\ file # check.file THEN {} ELSE @] /\ UNCHANGED <<now, person, confirmed, repeated, sender, receiver, wrong, upsets>>
 StockAlertsTwo.cfg	NothingRepeated	a request may outlast the wait	Limit == 1	Limit == 4
 StockAlertsClock.cfg	NothingExtra	a check compares only the last alert's day	covered == \E n \in 1..Len(open) : open[n].due = day	covered == open # <<>> /\ open[Len(open)].due = day
 StockAlerts.cfg	HealthyCloses	a delivery closes only the last alert	IF check.found = "none" THEN recoveries	IF check.found = "none" THEN SelectSeq(recoveries, LAMBDA r : r.closes = open[Len(open)].id)

@@ -21,8 +21,10 @@
 (*   Only a recovery whose alert is gone from the file is left out.        *)
 (* - NothingRepeated: only the last record accepted is ever sent again,    *)
 (*   which happens when the sender couldn't save that it was accepted.     *)
-(*   This leaves out a file edited while a check runs, as the check then   *)
-(*   writes back what was deleted.                                         *)
+(*   With four records one case is left out: a person deletes records      *)
+(*   while a check runs, which then writes them back. If the sender        *)
+(*   couldn't save a record at or after their place, and its ok wasn't     *)
+(*   accepted, that record can come once more after the others.            *)
 (* - OkAfterAlert: the receiver accepts an ok only after its alert.        *)
 (* - NothingLeftOpen: if nobody edited the file, every alert in it is      *)
 (*   closed and none is left to send, the receiver has no alert open.      *)
@@ -79,7 +81,9 @@ VARIABLES
     ignored,   \* a check left a problem without its alert, with a clock right or far behind
     left,      \* a check found no problem and left an alert open, with such a clock
     extra,     \* a check opened an alert it shouldn't have
-    restored,  \* a check wrote back what a person deleted while it ran
+    confirmed, \* the records whose acceptance the sender ever saved
+    unsure,    \* those that may come once more, as a check wrote back deleted records before them
+    repeated,  \* the receiver took a record again after another one
     progress,  \* <slug>.sent.json: sent and triedAt
     sender,    \* each sender in progress: when it started, its record and the progress it read
     accepted,  \* what the receiver accepted, in order: each record's ID and the alert it closes, or 0
@@ -91,9 +95,10 @@ VARIABLES
 person == <<backs, cuts>>
 history == <<file, made>>
 receiver == <<accepted, took>>
-misread == <<ignored, left, extra, restored>>
+misread == <<ignored, left, extra>>
+doubt == <<confirmed, unsure, repeated>>
 wrong == <<early, skipped>>
-vars == <<now, person, history, check, misread, progress, sender, receiver, wrong, upsets>>
+vars == <<now, person, history, check, misread, doubt, progress, sender, receiver, wrong, upsets>>
 
 Idle == [at |-> 0]
 Never == [sent |-> {}, tried |-> 0]
@@ -102,24 +107,26 @@ Init ==
     /\ now = 1 /\ backs = 0 /\ cuts = 0 /\ made = 0 /\ file = <<>> /\ check = Idle
     /\ progress = Never /\ sender = [s \in 1..Senders |-> Idle] /\ accepted = <<>> /\ took = {}
     /\ early = FALSE /\ skipped = FALSE /\ ignored = FALSE /\ left = FALSE /\ extra = FALSE
-    /\ restored = FALSE /\ upsets = 0
+    /\ confirmed = {} /\ unsure = {} /\ repeated = FALSE /\ upsets = 0
 
 \* fetch gives up at the limit, so no request lasts longer.
 Tick ==
     /\ now < Horizon /\ now' = now + 1
     /\ \A s \in 1..Senders : sender[s] # Idle => now - sender[s].at < Limit
     /\ took' = {t \in took : now' - t.at < Wait - Limit}
-    /\ UNCHANGED <<person, history, check, misread, progress, sender, accepted, wrong, upsets>>
+    /\ UNCHANGED <<person, history, check, misread, doubt, progress, sender, accepted, wrong, upsets>>
 SetBack ==
     /\ backs < Backs /\ backs' = backs + 1 /\ now' \in 1..(now - 1)
-    /\ UNCHANGED <<cuts, history, check, misread, progress, sender, receiver, wrong, upsets>>
+    /\ UNCHANGED <<cuts, history, check, misread, doubt, progress, sender, receiver, wrong, upsets>>
 \* What is left can be empty or lack its first or its last records. The check can be running, and
 \* then writes the whole file it read back.
 Cut ==
     /\ cuts < Cuts /\ cuts' = cuts + 1
     /\ \E from \in 1..(Len(file) + 1), to \in 0..Len(file) :
          file' = SubSeq(file, from, to) /\ file' # file
-    /\ UNCHANGED <<now, backs, made, check, misread, progress, sender, receiver, wrong, upsets>>
+    /\ UNCHANGED <<now, backs, made, check, misread, doubt, progress, sender, receiver, wrong, upsets>>
+
+Took(id) == \E n \in 1..Len(accepted) : accepted[n].id = id
 
 \* The alerts of a file that none of its recoveries closes, oldest first
 Open(f) == SelectSeq(f, LAMBDA r : r.event = "alert" /\ ~\E j \in 1..Len(f) : f[j].closes = r.id)
@@ -130,7 +137,7 @@ Open(f) == SelectSeq(f, LAMBDA r : r.event = "alert" /\ ~\E j \in 1..Len(f) : f[
 CheckReads ==
     /\ check = Idle
     /\ \E found \in {"none", "missed", "other"} : check' = [at |-> now, found |-> found, file |-> file]
-    /\ UNCHANGED <<now, person, history, misread, progress, sender, receiver, wrong, upsets>>
+    /\ UNCHANGED <<now, person, history, misread, doubt, progress, sender, receiver, wrong, upsets>>
 \* All of a check's records go into the file in one save.
 CheckWrites ==
     /\ check # Idle /\ check' = Idle
@@ -158,13 +165,17 @@ CheckWrites ==
           /\ ignored' = (ignored \/ (counts /\ check.found # "none" /\ ~settled))
           /\ left' = (left \/ (counts /\ check.found = "none" /\ then # <<>>))
           /\ extra' = (extra \/ (Len(then) > Len(open) /\ open # <<>> /\ check.found # "missed"))
-          /\ restored' = (restored \/ (added # <<>> /\ file # read))
-    /\ UNCHANGED <<now, person, progress, sender, receiver, wrong, upsets>>
+          /\ unsure' = IF Len(file') < 4 THEN unsure ELSE unsure \cup
+               {file'[n].id : n \in {n \in 1..Len(read) :
+                 /\ \E m \in 1..n : \A k \in 1..Len(file) : file[k].id # read[m].id
+                 /\ read[n].id \notin confirmed
+                 /\ Took(read[n].id) \/ \E s \in 1..Senders : sender[s] # Idle /\ sender[s].id = read[n].id
+                 /\ \A k \in 1..Len(accepted) : accepted[k].closes # read[n].id}}
+    /\ UNCHANGED <<now, person, confirmed, repeated, progress, sender, receiver, wrong, upsets>>
 CheckDies ==
     /\ check # Idle /\ check' = Idle /\ upsets < Upsets /\ upsets' = upsets + 1
-    /\ UNCHANGED <<now, person, history, misread, progress, sender, receiver, wrong>>
+    /\ UNCHANGED <<now, person, history, misread, doubt, progress, sender, receiver, wrong>>
 
-Took(id) == \E n \in 1..Len(accepted) : accepted[n].id = id
 \* A recovery is sent as the ok of the alert it names, and not at all if that is gone.
 Sendable(i) == file[i].event = "alert" \/ \E j \in 1..(i - 1) : file[j].id = file[i].closes
 Closes(i) == file[i].closes
@@ -183,31 +194,36 @@ SenderReads(s) ==
                          [at |-> now, id |-> id, closes |-> Closes(i), got |-> FALSE, sent |-> progress.sent]]
           /\ early' = (early \/ soon)
           /\ skipped' = (skipped \/ \E j \in 1..(i - 1) : Sendable(j) /\ ~Took(file[j].id))
-    /\ UNCHANGED <<now, person, history, check, misread, progress, receiver, upsets>>
+    /\ UNCHANGED <<now, person, history, check, misread, doubt, progress, receiver, upsets>>
 Accept(s) ==
     /\ sender[s] # Idle /\ ~sender[s].got
     /\ sender' = [sender EXCEPT ![s].got = TRUE]
     /\ accepted' = Append(accepted, [id |-> sender[s].id, closes |-> sender[s].closes])
     /\ took' = {t \in took : t.id # sender[s].id} \cup
                (IF sender[s].closes = 0 /\ Timed THEN {[id |-> sender[s].id, at |-> now]} ELSE {})
-    /\ UNCHANGED <<now, person, history, check, misread, progress, wrong, upsets>>
+    /\ LET id == sender[s].id
+           again == Took(id) /\ accepted[Len(accepted)].id # id
+       IN /\ repeated' = (repeated \/ (again /\ id \notin unsure))
+          /\ unsure' = IF again THEN unsure \ {id} ELSE unsure
+    /\ UNCHANGED <<now, person, history, check, misread, confirmed, progress, wrong, upsets>>
 Save(s, sent) == progress' = [sent |-> sent, tried |-> sender[s].at]
 SenderSaves(s) ==
     /\ sender[s] # Idle /\ sender[s].got
     /\ Save(s, sender[s].sent \cup {sender[s].id})
     /\ sender' = [sender EXCEPT ![s] = Idle]
-    /\ UNCHANGED <<now, person, history, check, misread, receiver, wrong, upsets>>
+    /\ confirmed' = confirmed \cup {sender[s].id}
+    /\ UNCHANGED <<now, person, history, check, misread, unsure, repeated, receiver, wrong, upsets>>
 \* Refused, or the answer was lost after the receiver took the notice
 SenderSavesFailure(s) ==
     /\ sender[s] # Idle /\ upsets < Upsets /\ upsets' = upsets + 1
     /\ Save(s, sender[s].sent)
     /\ sender' = [sender EXCEPT ![s] = Idle]
-    /\ UNCHANGED <<now, person, history, check, misread, receiver, wrong>>
+    /\ UNCHANGED <<now, person, history, check, misread, doubt, receiver, wrong>>
 \* Also a full disk, which leaves the old progress
 SenderDies(s) ==
     /\ sender[s] # Idle /\ upsets < Upsets /\ upsets' = upsets + 1
     /\ sender' = [sender EXCEPT ![s] = Idle]
-    /\ UNCHANGED <<now, person, history, check, misread, progress, receiver, wrong>>
+    /\ UNCHANGED <<now, person, history, check, misread, doubt, progress, receiver, wrong>>
 
 Next ==
     \/ Tick \/ SetBack \/ Cut \/ CheckReads \/ CheckWrites \/ CheckDies
@@ -215,10 +231,7 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-\* TLC still checks a state past these, but goes no further from it. Setting the clock back makes many
-\* more states, so it stops earlier there.
-Short == made <= 4 /\ IF Backs = 0 THEN Len(file) <= 4 /\ Len(accepted) <= 5
-                                   ELSE Len(file) <= 3 /\ Len(accepted) <= 4
+Short == Len(file) <= 4 /\ Len(accepted) <= 5 /\ made <= 4
 
 NothingExtra ==
     /\ ~extra
@@ -228,9 +241,7 @@ NothingExtra ==
 NothingIgnored == ~ignored
 HealthyCloses == ~left
 NothingSkipped == ~skipped /\ \A id \in progress.sent : Took(id)
-NothingRepeated ==
-    restored \/ \A n \in 1..Len(accepted) : \A m \in 1..(n - 1) :
-      accepted[m].id = accepted[n].id => accepted[n - 1].id = accepted[n].id
+NothingRepeated == ~repeated
 OkAfterAlert ==
     \A n \in 1..Len(accepted) : accepted[n].closes # 0 =>
       \E m \in 1..(n - 1) : accepted[m].id = accepted[n].closes /\ accepted[m].closes = 0
