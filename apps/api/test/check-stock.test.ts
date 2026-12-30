@@ -1303,6 +1303,126 @@ describe("records without an ID", () => {
     expect(await heal("2026-11-01T12:11:00Z")).toMatchObject([{ closes: "a" }]);
   });
 
+  it("binds a recovery beside two alerts that share an ID", async () => {
+    const x = alert(T, { id: "x" });
+    const rows = [x, x, alert()];
+    write(...rows);
+    const closed = await adds(() => heals("2026-11-01T12:06:00Z"));
+    expect(closed.map(({ closes }) => closes)).toEqual(["x", plus(2)]);
+    expect(closed.map(({ legacyBasis }) => legacyBasis)).toEqual([
+      basis(rows),
+      basis(rows, undefined, 2),
+    ]);
+    // With the two deleted, the alert is still the one that was closed.
+    write(alert(), ...closed);
+    expect(await adds(() => heals("2026-11-01T12:11:00Z"))).toEqual([]);
+    expect(await send(4)).toEqual({ heard: ["+" + plus(2), "-" + plus(2)], good: true });
+  });
+
+  // The old record is gone, and an alert has its name for an ID.
+  it.each<[string, Row, boolean]>([
+    ["an alert's, no others left", alert(plus(60_000), { id: T, issue: "failed-save" }), false],
+    ["an alert's", alert(plus(60_000), { id: T, issue: "failed-save" }), true],
+    ["an alert's that says the same", alert(T, { id: T }), true],
+    ["a recovery's", alert(plus(60_000), { id: plus(30_000) }), true],
+    ["another shop's", alert(plus(60_000), { id: plus(40_000) }), true],
+  ])("closes an alert once that took the name of a deleted record: %s", async (_, taker, more) => {
+    const old = [
+      ...[alert(), recovery(plus(30_000))],
+      alert(plus(40_000), { source: "stock:test-midtown" }),
+      alert(plus(300_000), { due: "2026-11-02" }),
+    ];
+    const at = [0, 30_000, 40_000, 300_000];
+    save({ sent: [], legacyBasis: basis(old, at) });
+    const bound = recovery(plus(360_000), {
+      ...{ id: "r", closes: T },
+      legacyBasis: basis(old, at, 0),
+    });
+    write(...(more ? [old[3]!] : []), taker, bound);
+    const closed = await adds(() => heals("2026-11-01T12:12:00Z"));
+    expect(closed.map(({ closes }) => closes)).toEqual([
+      ...(more ? [plus(300_000)] : []),
+      taker.id,
+    ]);
+    expect(closed.map(({ legacyBasis }) => legacyBasis)).toEqual([
+      ...(more ? [basis(old, at, 3)] : []),
+      undefined,
+    ]);
+    expect(await adds(() => heals("2026-11-01T12:17:00Z"))).toEqual([]);
+    const { heard, good } = await send(6);
+    expect(good).toBe(true);
+    expect(heard.toSorted()).toEqual(
+      [taker.id!, ...(more ? [plus(300_000)] : [])]
+        .flatMap((id) => ["+" + id, "-" + id])
+        .toSorted(),
+    );
+  });
+
+  // The first record it adds can't take the basis along, so the next one does.
+  it("keeps the basis with the next record when the first can't take it", async () => {
+    const old = [alert(plus(30_000), { source: "stock:test-midtown" }), alert(plus(40_000))];
+    const at = [30_000, 40_000];
+    save({ sent: [], legacyBasis: basis(old, at) });
+    write(
+      old[0]!,
+      ...[alert(plus(60_000), { id: plus(40_000) }), alert(plus(90_000), { id: "b" })],
+    );
+    const closed = await adds(() => heals("2026-11-01T12:12:00Z"));
+    expect(closed.map(({ closes, legacyBasis }) => [closes, legacyBasis])).toEqual([
+      [plus(40_000), undefined],
+      ["b", basis(old, at)],
+    ]);
+    expect(await adds(() => heals("2026-11-01T12:17:00Z"))).toEqual([]);
+  });
+
+  it("closes the certain alerts before two bases differ, and covers their days", async () => {
+    const late = [alert(), alert(plus(60_000), { due: "2026-11-02" }), alert(plus(120_000))];
+    const at = [0, 60_000, 120_000];
+    const other = [...late.slice(0, 2), alert(plus(120_000), { issue: "failed-save" })];
+    const fails = (work: Promise<unknown>, line: number) =>
+      expect(work).rejects.toThrow(`line ${line} of the stock alerts can't be told from other`);
+    for (const [left, line, closes, binding] of [
+      [late, 3, [T, plus(60_000)], 0],
+      [late.slice(1), 2, [plus(60_000)], 1],
+      // Every one that is left is certain.
+      [late.slice(0, 2), 3, [T, plus(60_000)], 0],
+    ] as const) {
+      save({ sent: [], legacyBasis: basis(other, at) });
+      const x = alert(plus(180_000), { id: "x", due: "2026-11-03", legacyBasis: basis(late, at) });
+      write(...left, x);
+      expect(await adds(() => fails(misses("2026-11-02T12:06:00Z"), line))).toEqual([]);
+      const closed = await adds(() => fails(heals("2026-11-02T12:11:00Z"), line));
+      expect(closed.map(({ closes }) => closes)).toEqual([...closes, "x"]);
+      expect(closed[0]!.legacyBasis).toEqual(basis(late.slice(0, 2), at, binding));
+      expect(closed.at(-1)).not.toHaveProperty("legacyBasis");
+      expect(await adds(() => fails(heals("2026-11-02T12:16:00Z"), line))).toEqual([]);
+      const { heard, good } = await send(8);
+      expect(good).toBe(false);
+      expect(heard).toEqual(closes.map((id) => "+" + id));
+    }
+  });
+
+  it("binds a recovery by no more than two bases share, up to a record without an ID", async () => {
+    const all = [alert(), alert(T, { id: "x" }), alert(plus(60_000), { due: "2026-11-02" })];
+    const other = [...all.slice(0, 2), alert(plus(60_000), { due: "2026-11-03" })];
+    const at = [0, 1, 60_000];
+    save({ sent: [], legacyBasis: basis(other, at) });
+    write(...all, alert(plus(120_000), { id: "y", legacyBasis: basis(all, at) }));
+    const closed = await adds(() =>
+      expect(heals("2026-11-02T12:06:00Z")).rejects.toThrow("line 3 of the stock alerts"),
+    );
+    expect(closed.map(({ closes, legacyBasis }) => [closes, legacyBasis])).toEqual([
+      [T, basis([alert()], [0], 0)],
+      ...[["x"], ["y"]].map(([id]) => [id, undefined]),
+    ]);
+    // It can be read back, and closes that alert.
+    expect(
+      await adds(() =>
+        expect(heals("2026-11-02T12:11:00Z")).rejects.toThrow("line 3 of the stock alerts"),
+      ),
+    ).toEqual([]);
+  });
+
   it("keeps the basis once when the first record it adds is one of several", async () => {
     write(alert(), alert(T, { id: "b" }), alert(T, { id: "c" }));
     const closed = await adds(() => heals("2026-11-01T12:06:00Z"));

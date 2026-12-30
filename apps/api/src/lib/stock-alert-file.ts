@@ -111,7 +111,11 @@ function isBasis(rows: LegacyRow[]) {
     if (row.slot !== slot || row.name !== (id ?? isoOf(slot))) return false;
     if (event === "alert" && closes !== undefined) return false;
   }
-  return rows.at(-1)?.id === undefined && new Set(rows.map((row) => row.name)).size === rows.length;
+  // Two records can share an ID of their own, but one without an ID is known by its name alone.
+  const count = (name: string) => rows.filter((row) => row.name === name).length;
+  const names = new Set(rows.map((row) => row.name));
+  const shared = names.size === rows.length ? [] : rows.filter((row) => count(row.name) > 1);
+  return rows.at(-1)?.id === undefined && shared.every((row) => row.id !== undefined);
 }
 
 // What a record says, apart from the ID that it goes by if it has none.
@@ -121,16 +125,21 @@ const factsOf = ({ event, source, checkedAt, due, issue, id, closes }: StoredRec
     ...[id ?? null, closes ?? null],
   ]);
 
-// The longest of them, if each other one is its beginning.
+// The longest of them, and how it begins in each other one too, up to a record without an ID. They
+// agree if each other one is only a beginning of it.
 function longestBasis(bases: LegacyRow[][]) {
   const longest = bases.toSorted((a, b) => b.length - a.length)[0];
-  const facts = longest?.map(factsOf);
-  const agree = bases.every((rows) => rows.every((row, n) => factsOf(row) === facts![n]));
-  return { rows: longest, agree };
+  const facts = longest?.map(factsOf) ?? [];
+  const differs = bases.map((rows) => rows.findIndex((row, n) => factsOf(row) !== facts[n]));
+  const ends = differs.filter((n) => n >= 0);
+  const same = longest?.slice(0, Math.min(...ends, facts.length)) ?? [];
+  const shared = same.slice(0, same.findLastIndex((row) => row.id === undefined) + 1);
+  return { rows: longest, agree: ends.length === 0, shared };
 }
 
 // Finds the records of `basis` that a file still has, in order. Returns each one's place, or
-// undefined for one that could be any of several or isn't there.
+// undefined for one that could be any of several or isn't there. Copies with an ID of their own go
+// by it wherever they were.
 function placesIn(basis: LegacyRow[], left: StoredRecord[]) {
   const known = basis.map(factsOf);
   const wanted = left.map(factsOf);
@@ -158,7 +167,9 @@ function placesIn(basis: LegacyRow[], left: StoredRecord[]) {
     );
   if (byTurns && from % 2 === 0 && wanted.every((facts, n) => facts === known[from + n]))
     return wanted.map((_, n) => from + n);
-  return wanted.map((_, n) => (first[n] === last[n] ? first[n] : undefined));
+  return wanted.map((_, n) =>
+    first[n] === last[n] || left[n]!.id !== undefined ? first[n] : undefined,
+  );
 }
 
 interface Line {
@@ -197,8 +208,9 @@ function countThrough(readable: Line[], taken = new Set<number>()) {
   }
 }
 
-// Gives each record of `basis` that is left the ID it had there. A new one can only come after them.
-function findAgain(readable: Line[], basis: LegacyRow[]) {
+// The lines that can be records of `basis`, with their places there. A new one can only come after
+// them.
+function linesLeft(readable: Line[], basis: LegacyRow[]) {
   const names = new Set(basis.map((row) => row.id));
   const isOld = ({ stored }: Line) => stored!.id === undefined || names.has(stored!.id);
   const firstNew = readable.findIndex((line) => !isOld(line));
@@ -207,16 +219,37 @@ function findAgain(readable: Line[], basis: LegacyRow[]) {
     basis,
     left.map(({ stored }) => stored!),
   );
-  for (const [n, line] of left.entries()) {
-    const row = places[n] === undefined ? undefined : basis[places[n]];
-    if (row) line.known = { id: row.name, time: row.slot };
-  }
+  return { isOld, left, places };
+}
+
+function goBy(line: Line, row: LegacyRow | undefined) {
+  if (row) line.known = { id: row.name, time: row.slot };
+}
+
+// Gives each record of `basis` that is left the ID it had there.
+function findAgain(readable: Line[], basis: LegacyRow[]) {
+  const { isOld, left, places } = linesLeft(readable, basis);
+  for (const [n, line] of left.entries()) goBy(line, basis[places[n] ?? -1]);
   const added = readable.slice(left.length);
   countThrough(
     added.filter((line) => !isOld(line)),
     new Set(basis.map((row) => row.slot)),
   );
   for (const line of readable) if (!line.known) line.trouble ??= "ambiguous";
+}
+
+// If two bases disagree, only what comes before that is certain: a record that has the same place
+// there by each of them. Any other without an ID goes by none.
+function findShared(readable: Line[], bases: LegacyRow[][], shared: LegacyRow[]) {
+  const [one, ...others] = bases.map((basis) => linesLeft(readable, basis).places);
+  for (const [n, line] of readable.entries())
+    if (others.every((places) => places[n] === one![n])) goBy(line, shared[one![n] ?? -1]);
+  const rest = readable.filter(({ known }) => !known);
+  countThrough(
+    rest.filter(({ stored }) => stored!.id !== undefined),
+    new Set(shared.map((row) => row.slot)),
+  );
+  for (const line of rest) if (!line.known) line.trouble = "ambiguous";
 }
 
 // Without a basis, the sender's list can still show that a record of an older version is gone, whose
@@ -249,44 +282,67 @@ function basisOf(lines: Line[]) {
   return legacyBasis.safeParse({ version: 1, rows }).success ? rows : undefined;
 }
 
-// Finds what each line goes by. Returns the basis that says so, if a record had no ID, and whether
-// the history has it already.
+interface Identified {
+  // The records at the start of the history as an older version left it, deleted ones included.
+  gone: LegacyRow[];
+  // What the sender keeps.
+  basis?: LegacyRow[];
+  // What a recovery of one of its alerts takes along.
+  binding?: LegacyRow[];
+  // Whether the history has the basis already.
+  recorded: boolean;
+  // The first line with a basis that another one contradicts.
+  conflict?: number;
+}
+
+// Finds what each line goes by, and the basis that says so if a record had no ID.
 function identify(
   lines: Line[],
   readProgress: () => StockAlertProgress | "unreadable" | undefined,
-) {
+): Identified {
   const readable = lines.filter(({ stored }) => stored);
   const kept = readable.flatMap(({ stored }) =>
     stored!.legacyBasis ? [stored!.legacyBasis.rows] : [],
   );
+  const conflictAfter = (shared: LegacyRow[]) =>
+    readable.find(({ stored }) => (stored!.legacyBasis?.rows.length ?? 0) > shared.length)?.number;
   if (readable.every(({ stored }) => stored!.id !== undefined)) {
-    // Each goes by its own ID. The basis only keeps the times that deleted records had.
-    const { rows = [], agree } = longestBasis(kept);
-    const taken = agree ? rows : [];
-    countThrough(readable, new Set(taken.map(({ slot }) => slot)));
-    return { gone: taken, basis: undefined, recorded: true };
+    // Each goes by its own ID. The basis only keeps the times that it and deleted records had.
+    const { rows = [], agree, shared } = longestBasis(kept);
+    const gone = agree ? rows : shared;
+    for (const line of readable)
+      goBy(
+        line,
+        gone.find((row) => row.id === line.stored!.id),
+      );
+    countThrough(
+      readable.filter(({ known }) => !known),
+      new Set(gone.map(({ slot }) => slot)),
+    );
+    return { gone, recorded: true, conflict: agree ? undefined : conflictAfter(shared) };
   }
   const progress = readProgress();
   const saved = typeof progress === "object" ? progress.legacyBasis?.rows : undefined;
-  const { rows: basis, agree } = longestBasis(saved ? [...kept, saved] : kept);
+  const bases = saved ? [...kept, saved] : kept;
+  const { rows: basis, agree, shared } = longestBasis(bases);
   if (!agree) {
-    countThrough(readable);
-    for (const line of readable)
-      if (line.stored!.id === undefined) [line.known, line.trouble] = [undefined, "ambiguous"];
-    return { gone: [], basis: saved, recorded: true };
+    findShared(readable, bases, shared);
+    const conflict = conflictAfter(shared);
+    return { gone: shared, basis: saved, binding: shared, recorded: true, conflict };
   }
   if (basis?.some((row, n) => !readable[n] || factsOf(row) !== factsOf(readable[n].stored!))) {
     findAgain(readable, basis);
-    return { gone: basis, basis, recorded: kept.some(({ length }) => length === basis.length) };
+    const inHistory = kept.some(({ length }) => length === basis.length);
+    return { gone: basis, basis, binding: basis, recorded: inHistory };
   }
   countThrough(readable);
-  if (!basis && progress === "unreadable") return { gone: [], basis, recorded: true };
+  if (!basis && progress === "unreadable") return { gone: [], recorded: true };
   if (!basis && typeof progress === "object" && withholdUnbound(readable, progress.sent ?? []))
-    return { gone: [], basis, recorded: true };
+    return { gone: [], recorded: true };
   const now = basisOf(lines);
   const longer = now && now.length > (basis?.length ?? 0) ? now : basis;
   const recorded = kept.some(({ length }) => length === longer?.length);
-  return { gone: [], basis: longer, recorded };
+  return { gone: [], basis: longer, binding: longer, recorded };
 }
 
 type Known = Pick<StockAlert, "id" | "time" | "older">;
@@ -303,8 +359,8 @@ export interface StockHistory {
   // The IDs that an older version may have sent, in the order it sent them.
   sequence: (StockHistoryError | Known)[];
   basis?: LegacyRow[];
-  // What goes with a new record: the first to be written, or one that closes this alert.
-  basisFor: (first: boolean, closes?: string) => z.infer<typeof legacyBasis> | undefined;
+  // What goes with a new record: the first that can take it, or one that closes this alert.
+  basisFor: (first: boolean, closes?: StockAlert) => z.infer<typeof legacyBasis> | undefined;
 }
 
 // The one reading of a shop's two files, for the check and the sender alike. It alone decides what
@@ -318,14 +374,19 @@ export function resolveStockHistory(
   readProgress: () => StockAlertProgress | "unreadable" | undefined,
 ): StockHistory {
   const lines = readLines(history);
-  const { gone, basis, recorded } = identify(lines, readProgress);
+  const { gone, basis, binding, recorded, conflict } = identify(lines, readProgress);
+  const errorAt = (number: number, trouble: Trouble) =>
+    new StockHistoryError(`line ${number} of the stock alerts ${TROUBLES[trouble]}`);
 
   const steps: StockHistory["steps"] = [];
   const goneIds = new Set(gone.map((row) => row.name));
   const sequence: StockHistory["sequence"] = gone.map((row) => ({
     ...{ id: row.name, time: row.slot, older: row.id === undefined },
   }));
-  const open = new Map<string, StockAlert>();
+  // Nobody can say which records came next.
+  if (conflict !== undefined) sequence.push(errorAt(conflict, "ambiguous"));
+  // The alerts that share an ID are one to the receiver, and close together.
+  const open = new Map<string, StockAlert[]>();
   const latest = new Map<string, StockAlert>();
   // The progress knows a record by its ID alone, so only one of those with the same ID can count.
   const used = new Set<string>();
@@ -334,10 +395,11 @@ export function resolveStockHistory(
   let damage: StockHistoryError | undefined;
   let doubt: StockHistoryError | undefined;
   for (const { number, stored, known, trouble } of lines) {
+    // If records are gone, those left can all be certain. Someone still has to look.
+    if (number === conflict && binding && !doubt)
+      steps.push((doubt = errorAt(number, "ambiguous")));
     if (!stored || !known) {
-      const error = new StockHistoryError(
-        `line ${number} of the stock alerts ${TROUBLES[trouble ?? "invalid"]}`,
-      );
+      const error = errorAt(number, trouble ?? "invalid");
       steps.push(error);
       sequence.push(error);
       damage = error;
@@ -352,20 +414,22 @@ export function resolveStockHistory(
     damage = undefined;
     lastCheckedAt = stored.checkedAt;
     const record: StockAlert = { ...stored, ...known, older: stored.id === undefined };
-    const { source, closes, id } = record;
+    const { source, closes, id, legacyBasis: own } = record;
     if (!goneIds.has(id)) sequence.push({ id, time: record.time, older: record.older });
     let opened: StockAlert | undefined;
     if (record.event === "alert") {
       if (!used.has(id) || open.has(key(source, id))) opened = record;
       if (opened) {
         latest.set(source, record);
-        open.set(key(source, id), record);
+        open.set(key(source, id), [...(open.get(key(source, id)) ?? []), record]);
       }
     } else if (!used.has(id)) {
       // An older version had one alert open at a time, so its recoveries close the shop's latest. A
       // person can delete an alert, which leaves its recovery with none: closing another in its
-      // place would hide a delivery that is still missing.
-      opened = closes === undefined ? latest.get(source) : open.get(key(source, closes));
+      // place would hide a delivery that is still missing. So would one that took over its ID.
+      const named = closes === undefined ? [] : (open.get(key(source, closes)) ?? []);
+      if (closes === undefined) opened = latest.get(source);
+      else opened = own?.opening === undefined ? named.at(-1) : named.find(({ older }) => older);
       if (opened) open.delete(key(source, opened.id));
     }
     if (opened) used.add(id);
@@ -373,11 +437,16 @@ export function resolveStockHistory(
   }
   return {
     ...{ steps, sequence, lastCheckedAt, basis, failure: doubt ?? damage },
-    open: [...open.values()],
+    open: [...open.values()].map((alerts) => alerts.at(-1)!),
     basisFor: (first, closes) => {
-      const opening = basis?.findIndex((row) => row.id === undefined && row.name === closes) ?? -1;
-      if (!basis || (opening < 0 && (!first || recorded || doubt))) return undefined;
-      return { version: 1, rows: basis, opening: opening < 0 ? undefined : opening };
+      const rows = binding;
+      if (!rows?.length) return undefined;
+      const opening = rows.findIndex((row) => row.id === undefined && row.name === closes?.id);
+      if (opening < 0) return first && !recorded && !doubt ? { version: 1, rows } : undefined;
+      // One that only has the ID of a deleted alert is none of these.
+      const alerts = open.get(key(closes!.source, closes!.id)) ?? [];
+      if (!alerts.some(({ older }) => older)) return undefined;
+      return { version: 1, rows, opening };
     },
   };
 }

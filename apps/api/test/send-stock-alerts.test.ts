@@ -1307,6 +1307,248 @@ describe("records without an ID", () => {
     expect(heard()).toEqual([]);
   });
 
+  // Records with and without an ID, all of one time but each of another day. An older version sent
+  // them up to its time, and a check of this version recorded z before any of them was deleted. The
+  // basis ends before the last one, which has an ID.
+  it.each([0, 1, 2, 3, 4, 5])(
+    "goes on after %i records an older version sent, whichever of all kinds are left",
+    async (sent) => {
+      const days = [1, 2, 3, 4, 5].map((n) => `2026-11-0${n}`);
+      const all = days.map((due, n) => alert(T, n % 2 ? { due } : { due, id: `x${n}` }));
+      const ids = ["x0", plus(1), "x2", plus(3), "x4"];
+      const z = alert(plus(60_000), { id: "z", legacyBasis: basis(all.slice(0, 4)) });
+      for (let left = 0; left < 32; left++) {
+        received = [];
+        save({ sentThrough: sent ? plus(sent - 1) : null });
+        write(...all.filter((_, n) => left & (1 << n)), z);
+        await drainsWell();
+        const rest = ids.filter((_, n) => n >= sent && left & (1 << n));
+        expect(heard(), `${left.toString(2)} left`).toEqual([...rest.map((id) => "+" + id), "+z"]);
+      }
+    },
+  );
+
+  it.each([
+    [1, true],
+    [2, true],
+    [3, false],
+    [4, false],
+  ])(
+    "goes on after %i records an older version sent only where two bases agree",
+    async (sent, good) => {
+      const old = [alert(T, { id: "x" }), alert(), alert(T, { id: "y" }), alert(plus(60_000))];
+      const at = [0, 1, 2, 60_000];
+      const other = [...old.slice(0, 2), alert(T, { id: "w" }), old[3]!];
+      save({ sentThrough: plus(at[sent - 1]!) });
+      write(
+        ...[old[0]!, old[2]!],
+        alert(T, { id: "m", legacyBasis: basis(old, at) }),
+        alert(T, { id: "n", legacyBasis: basis(other, at) }),
+      );
+      if (good) await drainsWell();
+      else await stops();
+      expect(heard()).toEqual(good ? ["+y", "+m", "+n"] : []);
+      // What each record is called was never in doubt.
+      if (good) return;
+      save({ sent: ["x", "y"] });
+      await drainsWell();
+      expect(heard()).toEqual(["+m", "+n"]);
+    },
+  );
+
+  // A recovery of a record that is gone, next to one that has its name for an ID.
+  const taken: [string, Row][] = [
+    ["for another problem", alert(plus(60_000), { id: T, issue: "failed-save" })],
+    ["of another day", alert(T, { id: T, due: "2026-11-02" })],
+    ["that says the same", alert(T, { id: T })],
+  ];
+  it.each(
+    taken.flatMap(([name, other]) =>
+      [[], [T]].flatMap((sent) => [false, true].map((more) => ({ name, other, sent, more }))),
+    ),
+  )(
+    "closes no alert $name that took the ID of a deleted one, sent $sent, others left: $more",
+    async ({ other, sent, more }) => {
+      const old = [alert(), alert(plus(300_000), { due: "2026-11-03" })];
+      const evidence = basis(old, [0, 300_000], 0);
+      const bound = recovery(plus(600_000), { id: "r", closes: T, legacyBasis: evidence });
+      const left = more ? [old[1]!] : [];
+      const first = [...left.map(() => "+" + plus(300_000)), ...(sent.length ? [] : ["+" + T])];
+      save({ sent });
+      write(...left, other, bound);
+      await drainsWell();
+      expect(heard()).toEqual(first);
+      expect(saved().sent).not.toContain("r");
+      // One that names the ID alone closes it.
+      write(...left, other, bound, recovery(plus(900_000), { id: "s", closes: T }));
+      await drainsWell();
+      expect(heard()).toEqual([...first, "-" + T]);
+      expect(received.at(-1)!.message).toBe(`Open from ${other.checkedAt} to ${plus(900_000)}.`);
+      if (other.issue === "failed-save") expect(received.at(-1)!.title).toContain("(failed-save)");
+    },
+  );
+
+  it("closes an alert once beside another that has its name for an ID", async () => {
+    const other = alert(plus(60_000), { id: T, issue: "failed-save" });
+    const legacyBasis = basis([alert()], [0], 0);
+    write(alert(), other, recovery(plus(120_000), { id: "r", closes: T, legacyBasis }));
+    await drainsWell();
+    expect(heard()).toEqual(["+" + T, "-" + T]);
+    expect(received[1]!.message).toBe(`Open from ${T} to ${plus(120_000)}.`);
+    expect(received[1]!.title).toContain("Missed");
+  });
+
+  // Two bases that say the same of the first records and not of a later one. One is in the history
+  // and the other in either file.
+  const differs: [string, (row: Row) => Row][] = [
+    ["shop", (row) => ({ ...row, source: "stock:test-midtown" })],
+    ["problem", (row) => ({ ...row, issue: "failed-save" })],
+    ["day", (row) => ({ ...row, due: "2026-11-09" })],
+    ["ID", (row) => ({ ...row, id: "w" })],
+  ];
+  const late = [
+    ...[alert(), recovery(plus(60_000)), alert(plus(120_000), { due: "2026-11-02" })],
+    ...[alert(plus(180_000), { due: "2026-11-03" }), alert(plus(240_000), { due: "2026-11-04" })],
+  ];
+  const lateAt = [0, 60_000, 120_000, 180_000, 240_000];
+  it.each(
+    differs.flatMap(([name, change]) =>
+      (["progress", "history"] as const).map((keeper) => ({ name, change, keeper })),
+    ),
+  )(
+    "sends the certain records before two bases differ in the $name, one in the $keeper",
+    async ({ change, keeper }) => {
+      const other = basis(
+        late.map((row, n) => (n === 3 ? change(row) : row)),
+        lateAt,
+      );
+      const x = alert(plus(300_000), { id: "x", legacyBasis: basis(late, lateAt) });
+      const y = alert(plus(360_000), { id: "y" });
+      const ys = keeper === "history" ? [{ ...y, legacyBasis: other }] : [y];
+      const certain = ["+" + T, "-" + T, "+" + plus(120_000)];
+      for (let left = 0; left < 8; left++)
+        for (let sent = 0; sent <= 3; sent++) {
+          received = [];
+          const given = lateAt.slice(0, sent).map((ms) => plus(ms));
+          save({ sent: given, legacyBasis: keeper === "progress" ? other : undefined });
+          write(...late.filter((_, n) => n > 2 || left & (1 << n)), x, ...ys);
+          await stops();
+          const expected = certain.filter(
+            (_, n) => n >= sent && left & (1 << n) && (n !== 1 || left & 1),
+          );
+          expect(heard(), `${sent} sent, ${left.toString(2)} left`).toEqual(expected);
+          expect(printed.at(-1)).toContain(
+            `line ${[0, 1, 2].filter((n) => left & (1 << n)).length + 1} of the stock alerts can't be`,
+          );
+        }
+    },
+    60_000,
+  );
+
+  it("stops where two bases differ, also when every record left is certain", async () => {
+    const other = basis([...late.slice(0, 3), alert(plus(180_000))], lateAt);
+    save({ sent: [], legacyBasis: other });
+    write(late[0]!, alert(T, { id: "x", legacyBasis: basis(late, lateAt) }));
+    await stops();
+    expect(heard()).toEqual(["+" + T]);
+    expect(printed.at(-1)).toContain("line 2 of the stock alerts can't be told from other records");
+    expect(saved().legacyBasis).toEqual(other);
+  });
+
+  // The first copy is certain by one of them. By the other it is the last, which is still open.
+  it.each(["progress", "history"])(
+    "sends no copy that two bases call by different names, one in the %s",
+    async (keeper) => {
+      const [byTurns, other] = [
+        [...pairs(1), alert()],
+        [...pairs(1), alert(plus(60_000))],
+      ].map((all, n) => basis(all, [0, 1, n ? 60_000 : 2]));
+      for (const [one, two] of [
+        [byTurns, other],
+        [other, byTurns],
+      ]) {
+        received = [];
+        save({ sent: [], legacyBasis: keeper === "progress" ? two : undefined });
+        const y = alert(plus(120_000), { id: "y" });
+        write(
+          alert(),
+          alert(plus(60_000), { id: "x", legacyBasis: one }),
+          keeper === "progress" ? y : { ...y, legacyBasis: two },
+        );
+        await stops();
+        expect(heard()).toEqual([]);
+      }
+    },
+  );
+
+  // P, x and B are certain, and an older version sent them up to its time.
+  it.each([0, 1, 2, 3, 4])(
+    "goes on after %i records an older version sent before two bases differ",
+    async (sent) => {
+      const all = [
+        ...[alert(), alert(T, { id: "x" }), alert(T, { due: "2026-11-02" })],
+        alert(plus(60_000), { due: "2026-11-03" }),
+      ];
+      const other = [...all.slice(0, 3), alert(plus(60_000), { due: "2026-11-04" })];
+      const at = [0, 1, 2, 60_000];
+      for (let left = 0; left < 8; left++) {
+        received = [];
+        save({ sentThrough: sent ? plus(at[sent - 1]!) : null });
+        write(
+          ...all.filter((_, n) => n > 2 || left & (1 << n)),
+          alert(plus(120_000), { id: "y", legacyBasis: basis(all, at) }),
+          alert(plus(180_000), { id: "z", legacyBasis: basis(other, at) }),
+        );
+        await stops();
+        expect(heard(), `${left.toString(2)} left`).toEqual(
+          ["+" + T, "+x", "+" + plus(2)].filter((_, n) => n >= sent && left & (1 << n)),
+        );
+      }
+    },
+  );
+
+  it("gives no new record the time of a deleted one before two bases differ", async () => {
+    const all = [alert(), alert(plus(60_000))];
+    const other = [alert(), alert(plus(60_000), { due: "2026-11-02" })];
+    save({ sent: [], legacyBasis: basis(other, [0, 60_000]) });
+    write(
+      ...[alert(T, { id: "n" }), all[1]!],
+      alert(plus(120_000), { id: "y", legacyBasis: basis(all, [0, 60_000]) }),
+    );
+    await stops();
+    expect(heard()).toEqual(["+n"]);
+    expect(saved().sentThrough).toBe(plus(1));
+  });
+
+  it("closes the later of two alerts that share an ID", async () => {
+    write(
+      ...[alert(T, { id: "x" }), alert(plus(60_000), { id: "x", issue: "failed-save" })],
+      recovery(plus(120_000), { id: "r", closes: "x" }),
+    );
+    await drainsWell();
+    expect(heard()).toEqual(["+x", "-x"]);
+    expect(received[1]!.message).toBe(`Open from ${plus(60_000)} to ${plus(120_000)}.`);
+    expect(received[1]!.title).toContain("(failed-save)");
+  });
+
+  // The two are one to the receiver, and still take a time each.
+  it.each([0, 1, 2, 3])("keeps an ID beside two alerts that share one, %i left", async (gone) => {
+    const x = alert(T, { id: "x" });
+    const all = [x, x, alert()];
+    const r = recovery(plus(60_000), { id: "r", closes: plus(2) });
+    save({ sent: [], legacyBasis: basis(all) });
+    const left = [all, [x, all[2]!], [all[2]!], [x, x]][gone]!;
+    write(...left, { ...r, legacyBasis: basis(all, undefined, 2) });
+    await drainsWell();
+    const old = ["+" + plus(2), "-" + plus(2)];
+    expect(heard()).toEqual([[...["+x"], ...old], [...["+x"], ...old], old, ["+x"]][gone]);
+    received = [];
+    rmSync(progressFile());
+    write(...all);
+    await drainsWell();
+    expect(saved().legacyBasis).toEqual(basis(all));
+  });
+
   it("gives no new record the time that a deleted one had", async () => {
     save({ sent: [], legacyBasis: basis(rows) });
     write(alert(), alert(T, { id: "n" }));

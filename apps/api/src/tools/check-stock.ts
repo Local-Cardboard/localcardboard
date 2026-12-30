@@ -165,10 +165,13 @@ export async function checkStock(db: Db, window: StockCheck) {
         ? [{ id: randomUUID(), event: "alert", ...status, closes: undefined }]
         : []
       : open.map(({ id }) => ({ id: randomUUID(), event: "recovery", ...status, closes: id }));
-    const added = (waits ? [] : due).map((record, n) => ({
-      ...record,
-      legacyBasis: basisFor(n === 0, record.closes),
-    }));
+    let kept = false;
+    const added = (waits ? [] : due).map((record) => {
+      const closed = open.find(({ id }) => id === record.closes);
+      const legacyBasis = basisFor(!kept, closed);
+      kept ||= legacyBasis !== undefined;
+      return { ...record, legacyBasis };
+    });
     if (added.length > 0) {
       const lines = added.map((record) => JSON.stringify(record) + "\n").join("");
       replaceFile(file, (/[^\n]$/.test(history) ? history + "\n" : history) + lines);
