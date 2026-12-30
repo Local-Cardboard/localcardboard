@@ -363,82 +363,149 @@ describe("a deck link's submission ID", () => {
   }) => {
     const unit = readFileSync("../../deploy/live/lcb-player-api.service", "utf8");
     const stopMs = 1_000 * Number(/^TimeoutStopSec=(\d+)$/m.exec(unit)![1]);
-    let claims = 0;
-    let reads = 0;
     const claiming = Promise.withResolvers<void>();
     const gate = Promise.withResolvers<void>();
     const reading = Promise.withResolvers<void>();
     const found = Promise.withResolvers<void>();
     const stock = Promise.withResolvers<void>();
+    const saved = Promise.withResolvers<void>();
     const read = standIn.hold();
-    let requestHeld = false;
+    const transactions: Promise<unknown>[] = [];
     // Runs after a failure or a timeout too, so nothing is still held in the tests that follow.
     onTestFinished(async () => {
       try {
         gate.resolve();
         read.release();
         stock.resolve();
+        saved.resolve();
       } finally {
         vi.useRealTimers();
       }
-      // With its reply released and no stock read, the link may never answer.
-      if (requestHeld || (reads > 0 && !signal.aborted)) await link;
+      const drain = async () => {
+        await answering;
+        await Promise.allSettled(transactions);
+        await link;
+      };
+      const drained = drain().then(() => true);
+      expect(await Promise.race([drained, delay(1_000, false, { ref: false })])).toBe(true);
     });
-    // Polling with vi.waitFor would move the fake clock.
-    const atMostASecond = (arrival: Promise<void>) =>
-      Promise.race([arrival, delay(1_000, undefined, { ref: false })]);
-    const passJustUnderFiveSeconds = async () => {
-      signal.throwIfAborted();
-      await vi.advanceTimersByTimeAsync(4_900);
+    // Polling with vi.waitFor would move the fake clock. This looks no sooner than 50 real ms
+    // after it is called, so work that starts twice has time to show it.
+    const arrivesInASecond = async (arrival: Promise<void>) => {
+      const timers = new AbortController();
+      const after = (ms: number) => delay(ms, undefined, { signal: timers.signal });
+      try {
+        return await Promise.race([
+          Promise.all([arrival, after(50)]).then(() => true),
+          after(1_000).then(() => false),
+        ]);
+      } finally {
+        timers.abort();
+      }
+    };
+    let started = 0;
+    const clock = () => performance.now() - started;
+    // Each claim on the gate has 1.5 seconds, and the next starts as it ends. Only one that
+    // Postgres itself stopped may be followed sooner.
+    const claims: number[] = [];
+    const claimsDue = [0, 1_500, 3_000, 4_500];
+    const firstClaims = () => claims.filter((at) => at < 1_500).length;
+    const claim = async (...work: Parameters<Db["transaction"]>) => {
+      claims.push(clock());
+      claiming.resolve();
+      await gate.promise;
+      const claimed = database.db.transaction(...work);
+      transactions.push(claimed);
+      try {
+        return await claimed;
+      } catch (error) {
+        const { code, cause } = error as { code?: string; cause?: { code?: string } };
+        const stopped = [code, cause?.code].includes("57014");
+        // A claim that wasn't due earns no other.
+        if (stopped && claims.length === claimsDue.length) claimsDue.push(clock());
+        throw error;
+      }
+    };
+    let saves = 0;
+    const where = () => {
+      saves++;
+      return saved.promise;
     };
     const moxfield = {
-      transaction: async () => {
-        claims++;
-        claiming.resolve();
-        await gate.promise;
-        return { ok: true, lease: "lease" };
-      },
-      update: () => ({ set: () => ({ where: () => new Promise(() => {}) }) }),
+      transaction: claim,
+      update: () => ({ set: () => ({ where }) }),
     } as unknown as Db;
     // Postgres stops a statement by the real time, at the limit the fake clock leaves it. So the
     // read asks before the clock moves, and only its answer is held.
-    const deck = {
-      transaction: async (...work: Parameters<Db["transaction"]>) => {
-        reads++;
-        reading.resolve();
-        const answer = await database.db.transaction(...work);
-        found.resolve();
-        await stock.promise;
-        return answer;
-      },
-    } as unknown as Db;
+    let reads = 0;
+    const readStock = async (...work: Parameters<Db["transaction"]>) => {
+      reads++;
+      reading.resolve();
+      const answer = database.db.transaction(...work);
+      transactions.push(answer);
+      await answer;
+      found.resolve();
+      await stock.promise;
+      return answer;
+    };
+    const deck = { transaction: readStock } as unknown as Db;
     fakeClock();
-    const started = performance.now();
+    started = performance.now();
     const link = send(LINK, randomUUID(), { moxfield, deck });
-    requestHeld = true;
-    // The gate, the request and the stock read each take just under their 5 seconds. Each
-    // claim on the gate has 1.5.
-    await atMostASecond(claiming.promise);
-    expect(claims).toBe(1);
+    // What the link came to while its stock read was still held.
+    let early: { status: number } | { error: unknown } | undefined;
+    let stockHeld = true;
+    const answering = link.then(
+      ({ status }) => {
+        if (stockHeld) early = { status };
+      },
+      (error: unknown) => {
+        if (stockHeld) early = { error };
+      },
+    );
+    const expectNoAnswerYet = () => {
+      if (!early) return;
+      if ("error" in early) throw early.error;
+      expect(early.status).toBe(200);
+      throw new Error("answered before its stock read was let go");
+    };
+    const whileHeld = async (reached: Promise<void>) => {
+      await Promise.race([reached, answering]);
+      expectNoAnswerYet();
+    };
+    const passJustUnderFiveSeconds = async () => {
+      signal.throwIfAborted();
+      await vi.advanceTimersByTimeAsync(4_900);
+      expectNoAnswerYet();
+    };
+    // The gate, the request and the stock read each take just under their 5 seconds.
+    const claimed = await arrivesInASecond(claiming.promise);
+    expect(firstClaims()).toBe(1);
+    expect(claimed).toBe(true);
     await passJustUnderFiveSeconds();
+    expect(firstClaims()).toBe(1);
+    expect(claims).toEqual(claimsDue);
     gate.resolve();
-    await read.reached;
+    await whileHeld(read.reached);
     await passJustUnderFiveSeconds();
     read.release();
-    requestHeld = false;
-    await atMostASecond(reading.promise);
+    const asked = await arrivesInASecond(reading.promise);
     expect(reads).toBe(1);
-    const early = link.then(({ status }) => {
-      throw new Error(`answered ${status} before its stock read ended`);
-    });
-    await Promise.race([found.promise, early]);
+    expect(asked).toBe(true);
+    await whileHeld(found.promise);
     expect(reads).toBe(1);
     await passJustUnderFiveSeconds();
+    stockHeld = false;
     stock.resolve();
     const { status } = await link;
+    expectNoAnswerYet();
     expect(reads).toBe(1);
+    expect(firstClaims()).toBe(1);
+    expect(claims).toEqual(claimsDue);
+    expect(standIn.asked).toHaveLength(1);
+    expect(saves).toBe(1);
     expect(status).toBe(200);
-    expect(performance.now() - started).toBeLessThanOrEqual(stopMs);
+    expect(clock()).toBeLessThanOrEqual(stopMs);
   });
 
   it("waits in a full line for a copy sent again after the first one's connection broke", async () => {
