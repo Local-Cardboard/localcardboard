@@ -633,8 +633,7 @@ rehearse(
       ["slow", "not delivered, no answer in 10 seconds."],
       ["ok", "delivered."],
     ] as const;
-    // Both the sender in a process of its own and the one in this process, whose output each keeps
-    // apart. The first and last alert arrive once.
+    // Each failure hits a sender in a process of its own and then one in this process.
     const sendHere = async (time: Date) => expect(await send(time)).toBe(true);
     const answers: string[] = [];
     let failures = 0;
@@ -646,13 +645,13 @@ rehearse(
         answers.push(mode);
         expect(attempts().map(({ answer }) => answer)).toEqual(answers);
         const tries = mode === "ok" ? "" : ` Failed tries: ${++failures}.`;
+        expect(leaks()).toBe(false);
         expect(
           printed
             .join("\n")
             .trimEnd()
             .endsWith(says + tries),
         ).toBe(true);
-        expect(leaks()).toBe(false);
       }
     }
     expect(accepted()).toEqual(expectedAlerts());
