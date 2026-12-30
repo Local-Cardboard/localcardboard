@@ -3,7 +3,8 @@ import fs, { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } fro
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inspect } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
+import { format, inspect } from "node:util";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replaceFile } from "@/lib/stock-alert-file";
@@ -14,25 +15,77 @@ import { runs } from "./runs";
 
 const SECRET = "0123secret";
 const MINUTE = 60_000;
+// By name, so that a counterexample can't print an address.
+const ADDRESSES = {
+  https: `https://receiver.example/integrations/${SECRET}/`,
+  loopback: `http://127.0.0.1:9/${SECRET}`,
+};
+
+// Everything this process prints: each argument of a console call whole, as an address could be in
+// any of them or in a part of an error, and the bytes that reach each stream, however they are cut.
+function watchOutput() {
+  const outputs = { console: [] as Buffer[], stdout: [] as Buffer[], stderr: [] as Buffer[] };
+  const bytes = (part: ArrayBuffer | ArrayBufferView) =>
+    Buffer.from(
+      ArrayBuffer.isView(part)
+        ? new Uint8Array(part.buffer, part.byteOffset, part.byteLength)
+        : new Uint8Array(part),
+    );
+  const whole = { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity };
+  for (const method of ["log", "info", "warn", "error", "debug", "trace"] as const)
+    vi.spyOn(console, method).mockImplementation((...parts: unknown[]) => {
+      const texts = [format(...parts), ...parts.map((part) => inspect(part, whole))];
+      outputs.console.push(Buffer.from(texts.join("\n") + "\n"));
+      for (const part of parts)
+        if (part instanceof ArrayBuffer || ArrayBuffer.isView(part))
+          outputs.console.push(bytes(part));
+    });
+  for (const name of ["stdout", "stderr"] as const)
+    vi.spyOn(process[name], "write").mockImplementation(((
+      part: string | Uint8Array,
+      ...rest: unknown[]
+    ) => {
+      const encoding = rest.find((one) => typeof one === "string") as BufferEncoding | undefined;
+      outputs[name].push(typeof part === "string" ? Buffer.from(part, encoding) : bytes(part));
+      const done = rest.find((one) => typeof one === "function");
+      if (done) setImmediate(done as () => void);
+      return true;
+    }) as never);
+  return outputs;
+}
+
+// Where any of the texts turned up in what was printed or in a folder. Names no address itself.
+function leaksIn(
+  outputs: ReturnType<typeof watchOutput>,
+  folder: string | undefined,
+  texts: string[],
+) {
+  const places = Object.entries(outputs).map(
+    ([name, parts]) => [name, Buffer.concat(parts)] as const,
+  );
+  const files = (folder ? readdirSync(folder) : []).map(
+    (name) =>
+      ["a file", Buffer.concat([Buffer.from(name), readFileSync(join(folder!, name))])] as const,
+  );
+  return [...places, ...files]
+    .filter(([, content]) => texts.some((text) => content.includes(text)))
+    .map(([place]) => place);
+}
 
 describe("a stock alert recorded on the server", () => {
   let directory: string;
-  let printed: string[];
+  let outputs: ReturnType<typeof watchOutput>;
 
   beforeEach(() => {
-    printed = [];
-    const print = (...parts: unknown[]) => {
-      const texts = parts.map((part) =>
-        typeof part === "string" ? part : inspect(part, { depth: null }),
-      );
-      printed.push(texts.join(" "));
-      return true;
-    };
-    for (const method of ["log", "info", "warn", "error", "debug", "trace"] as const)
-      vi.spyOn(console, method).mockImplementation(print);
-    for (const stream of [process.stdout, process.stderr])
-      vi.spyOn(stream, "write").mockImplementation(print);
+    outputs = watchOutput();
   });
+
+  // Also not a little after the last run.
+  const printsNoAddress = async () => {
+    await delay(60);
+    const texts = [SECRET, ...Object.values(ADDRESSES).map((url) => new URL(url).host)];
+    expect(leaksIn(outputs, undefined, texts)).toEqual([]);
+  };
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -44,51 +97,57 @@ describe("a stock alert recorded on the server", () => {
   const outcome = fc.constantFrom<Outcome>(
     ...([200, 200, 204, 302, 404, 500, "timeout", "refused", "quotes the address"] as const),
   );
+  const outcomes = fc.tuple(outcome, outcome, outcome);
+  // The clock can be set back.
+  const seconds = fc.oneof(
+    { weight: 9, arbitrary: fc.integer({ min: 1, max: 600 }) },
+    { weight: 1, arbitrary: fc.integer({ min: -600, max: 0 }) },
+  );
+  const minutes = fc.oneof(
+    { weight: 3, arbitrary: fc.integer({ min: 1, max: 3 }) },
+    // The clock can be set back here too, onto another record's time or before it.
+    { weight: 1, arbitrary: fc.integer({ min: -4, max: 0 }) },
+  );
+  // Someone deletes a shop's file, its last records, its oldest ones or any of them.
+  const edited = fc.option(
+    fc.record({
+      shop: fc.nat(2),
+      keeps: fc.oneof(
+        fc.constantFrom<((at: number, count: number) => boolean)[]>(
+          () => false,
+          (at, count) => at < count - 1,
+          (at, count) => at < count - 2,
+          (at) => at >= 1,
+          (at) => at >= 2,
+        ),
+        fc
+          .uniqueArray(fc.nat(8), { minLength: 1, maxLength: 4 })
+          .map((gone) => (at: number) => !gone.includes(at)),
+      ),
+    }),
+    { freq: 4 },
+  );
   const step = fc.record({
-    // The clock can be set back.
-    seconds: fc.oneof(
-      { weight: 9, arbitrary: fc.integer({ min: 1, max: 600 }) },
-      { weight: 1, arbitrary: fc.integer({ min: -600, max: 0 }) },
-    ),
+    seconds,
     // What checks recorded before this run, each for one of the shops: a missed day or another
     // problem, or a delivery, which closes every alert the shop has open.
     added: fc.array(
       fc.record({
         shop: fc.nat(2),
         found: fc.constantFrom("missed", "missed", "missed", "failed-save", "healthy", "healthy"),
-        minutes: fc.oneof(
-          { weight: 3, arbitrary: fc.integer({ min: 1, max: 3 }) },
-          // The clock can be set back here too, onto another record's time or before it.
-          { weight: 1, arbitrary: fc.integer({ min: -4, max: 0 }) },
-        ),
+        minutes,
       }),
       { maxLength: 3 },
     ),
-    // Someone deletes a shop's file, its last records, its oldest ones or any of them.
-    edited: fc.option(
-      fc.record({
-        shop: fc.nat(2),
-        keeps: fc.oneof(
-          fc.constantFrom<((at: number, count: number) => boolean)[]>(
-            () => false,
-            (at, count) => at < count - 1,
-            (at, count) => at < count - 2,
-            (at) => at >= 1,
-            (at) => at >= 2,
-          ),
-          fc
-            .uniqueArray(fc.nat(8), { minLength: 1, maxLength: 4 })
-            .map((gone) => (at: number) => !gone.includes(at)),
-        ),
-      }),
-      { freq: 4 },
-    ),
-    outcomes: fc.tuple(outcome, outcome, outcome),
+    edited,
+    outcomes,
   });
 
   type Step = typeof step extends fc.Arbitrary<infer T> ? T : never;
   // Two shops miss three days and get their delivery. The receiver is down for one of them.
-  const threeDays = (edited: Step["edited"]): [Step[], string, boolean, [number, number][]] => {
+  const threeDays = (
+    edited: Step["edited"],
+  ): [Step[], keyof typeof ADDRESSES, boolean, [number, number][]] => {
     const days = ["missed", "failed-save", "missed", "healthy"] as const;
     const added = [0, 1].flatMap((shop) => days.map((found) => ({ shop, minutes: 1, found })));
     return [
@@ -96,7 +155,7 @@ describe("a stock alert recorded on the server", () => {
         { seconds: 1, added, edited: null, outcomes: [200, 500, 200] },
         { seconds: 60, added: [], edited, outcomes: [200, 500, 200] },
       ],
-      `https://x.example/${SECRET}`,
+      "https",
       false,
       [[3, 2]],
     ];
@@ -113,7 +172,7 @@ describe("a stock alert recorded on the server", () => {
         outcomes: [200, 200, 200],
       },
     ],
-    `https://x.example/${SECRET}`,
+    "https",
     false,
     [],
   ];
@@ -123,17 +182,14 @@ describe("a stock alert recorded on the server", () => {
     await fc.assert(
       fc.asyncProperty(
         fc.array(step, { minLength: 1, maxLength: 8 }),
-        fc.constantFrom<string[]>(
-          `https://receiver.example/integrations/${SECRET}/`,
-          `http://127.0.0.1:9/${SECRET}`,
-        ),
+        fc.constantFrom("https", "loopback"),
         fc.boolean(),
         // How many records of each shop an older version wrote, and how many of them it sent. It
         // gave them no ID, and kept only the time of the last one sent.
         fc.array(fc.tuple(fc.nat(4), fc.nat(4)), { maxLength: 3 }),
-        async (steps, url, broken, before) => {
+        async (steps, address, broken, before) => {
+          const url = ADDRESSES[address];
           directory = mkdtempSync(join(tmpdir(), "shops-stock-alerts-"));
-          printed = [];
           if (broken) writeFileSync(join(directory, "test-broken.jsonl"), "{");
           interface Row {
             event: "alert" | "recovery";
@@ -252,6 +308,8 @@ describe("a stock alert recorded on the server", () => {
             opened.set(slug, new Set(open));
           }
           let now = Date.parse("2026-11-01T12:30:00Z");
+          const hidden = [SECRET, url, new URL(url).host];
+          const leaks = () => leaksIn(outputs, directory, hidden);
           const run = async (outcomes: readonly Outcome[]) => {
             const asked: string[] = [];
             // What each request was and should be. The sender would catch a failed expect in it.
@@ -261,7 +319,7 @@ describe("a stock alert recorded on the server", () => {
               directory,
               url,
               now: new Date(now),
-              send: async (address, init) => {
+              send: async (to, init) => {
                 const notice = JSON.parse(init!.body as string) as {
                   alert_uid: string;
                   state: string;
@@ -270,8 +328,8 @@ describe("a stock alert recorded on the server", () => {
                 asked.push(slug);
                 const had = accepted.get(slug) ?? [];
                 const next = notices(slug).find(({ row }) => !had.includes(row));
-                requests.push([address, init!.redirect, notice]);
-                due.push([url, "manual", next?.notice]);
+                requests.push([to === url, init!.redirect, notice]);
+                due.push([true, "manual", next?.notice]);
                 const outcome = outcomes[Number(slug.at(-1))]!;
                 if (outcome === "timeout")
                   throw new DOMException(`no answer from ${url}`, "TimeoutError");
@@ -300,6 +358,7 @@ describe("a stock alert recorded on the server", () => {
             // One notice a shop, so an alert is processed well before its recovery.
             expect(asked).toHaveLength(new Set(asked).size);
             expect(ran).toBe(!broken);
+            expect(leaks()).toEqual([]);
           };
 
           for (const { seconds, added, edited: edit, outcomes } of steps) {
@@ -335,15 +394,11 @@ describe("a stock alert recorded on the server", () => {
                 stillOpen(rows).map(({ id }) => `stock:${slug}:${id}`),
               );
           }
-          const saved = readdirSync(directory).map((name) =>
-            readFileSync(join(directory, name), "utf8"),
-          );
-          expect([...printed, ...saved].join("\n")).not.toContain(SECRET);
           rmSync(directory, { recursive: true, force: true });
         },
       ),
       {
-        ...runs(20),
+        ...runs(21),
         examples: [
           [
             [
@@ -354,7 +409,7 @@ describe("a stock alert recorded on the server", () => {
                 outcomes: [200, 200, 200],
               },
             ],
-            `https://x.example/${SECRET}`,
+            "https",
             false,
             [],
           ],
@@ -363,9 +418,224 @@ describe("a stock alert recorded on the server", () => {
           sixteenDays,
           // Someone deletes the middle alert, whose recovery may not close a neighbour.
           threeDays({ shop: 0, keeps: (at: number) => at !== 1 }),
+          // Another shop's file can't be read.
+          [threeDays(null)[0], "loopback", true, []],
         ],
       },
     );
+    await printsNoAddress();
+  }, 60_000);
+
+  // Earlier versions wrote alerts and recoveries by turns, and no recovery named its alert.
+  const turn = fc.record({
+    seconds,
+    // Records added before this run, each for one of the shops.
+    added: fc.array(fc.record({ shop: fc.nat(2), minutes }), { maxLength: 3 }),
+    edited,
+    outcomes,
+  });
+  type Turn = typeof turn extends fc.Arbitrary<infer T> ? T : never;
+  // `count` more records of the first shop, some records it had before, and what is deleted then.
+  const byTurns = (
+    count: number,
+    had: [number, number],
+    keeps?: (at: number, count: number) => boolean,
+    minutes = 1,
+  ): [Turn[], keyof typeof ADDRESSES, boolean, [number, number][]] => {
+    const added = Array.from({ length: count }, () => ({ shop: 0, minutes }));
+    const rest = { seconds: 60, added: [], outcomes: [200, 200, 200] as Turn["outcomes"] };
+    return [
+      [
+        { ...rest, added, edited: null },
+        { ...rest, edited: keeps ? { shop: 0, keeps } : null },
+        { ...rest, added: added.slice(0, 2), edited: null },
+      ],
+      "https",
+      false,
+      [had],
+    ];
+  };
+
+  it("arrives the same way through legacy alternating edits, each recovery closing the last alert", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(turn, { minLength: 1, maxLength: 8 }),
+        fc.constantFrom("https", "loopback"),
+        fc.boolean(),
+        // How many records of each shop an older version wrote, and how many of them it sent. It
+        // gave them no ID, and kept only the time of the last one sent.
+        fc.array(fc.tuple(fc.nat(4), fc.nat(4)), { maxLength: 3 }),
+        async (steps, address, broken, before) => {
+          const url = ADDRESSES[address];
+          directory = mkdtempSync(join(tmpdir(), "shops-stock-alerts-"));
+          if (broken) writeFileSync(join(directory, "test-broken.jsonl"), "{");
+          interface Row {
+            event: "alert" | "recovery";
+            checkedAt: string;
+            text: string;
+            // An alert's alert_uid
+            uid: string;
+          }
+          // What each shop's file holds, every record it ever had and those the receiver accepted.
+          const files = new Map<string, Row[]>();
+          const written = new Map<string, Row[]>();
+          const accepted = new Map<string, Row[]>();
+          const clocks = new Map<string, number>();
+          const add = (map: Map<string, Row[]>, slug: string, row: Row) =>
+            void map.set(slug, [...(map.get(slug) ?? []), row]);
+          const save = (slug: string) =>
+            writeFileSync(
+              join(directory, `${slug}.jsonl`),
+              files
+                .get(slug)!
+                .map(({ text }) => `${text}\n`)
+                .join(""),
+            );
+          const record = (slug: string, minutes: number, older = false) => {
+            const at = (clocks.get(slug) ?? Date.parse("2026-11-01T12:01:00Z")) + minutes * MINUTE;
+            clocks.set(slug, at);
+            // An older version's progress can't tell a newer record with the same time from its own
+            // last one, so the two never share one here.
+            const checkedAt = new Date(at + (older ? 0 : 1)).toISOString();
+            const id = older ? undefined : `id-${written.get(slug)?.length ?? 0}`;
+            const event = files.get(slug)?.at(-1)?.event === "alert" ? "recovery" : "alert";
+            const issue = event === "alert" ? "missed" : null;
+            const source = `stock:${slug}`;
+            const uid = `${source}:${id ?? checkedAt}`;
+            const text = JSON.stringify({ id, event, source, checkedAt, due: "2026-11-01", issue });
+            const row: Row = { event, checkedAt, text, uid };
+            add(files, slug, row);
+            add(written, slug, row);
+            save(slug);
+          };
+          // What the receiver should get, in the file's order. A recovery closes the last alert
+          // before it, and gets no notice without one.
+          const notices = (slug: string) =>
+            files.get(slug)!.flatMap((row, at, rows) => {
+              const title = `Missed stock delivery: ${slug}, due 2026-11-01`;
+              if (row.event === "alert") {
+                const message = `Open since ${row.checkedAt}.`;
+                return [{ row, notice: { alert_uid: row.uid, title, state: "alerting", message } }];
+              }
+              const opened = rows.slice(0, at).findLast(({ event }) => event === "alert");
+              if (!opened) return [];
+              const notice = {
+                alert_uid: opened.uid,
+                title: `Cleared: ${title}`,
+                state: "ok",
+                message: `Open from ${opened.checkedAt} to ${row.checkedAt}.`,
+              };
+              return [{ row, notice }];
+            });
+          for (const [shop, [count, sent]] of before.entries()) {
+            const slug = `test-shop-${shop}`;
+            for (let n = 0; n < count; n++) record(slug, 1, true);
+            const passed = (files.get(slug) ?? []).slice(0, sent);
+            const last = passed.at(-1);
+            if (!last) continue;
+            accepted.set(slug, passed);
+            const progress = { sentThrough: last.checkedAt, triedAt: last.checkedAt, failures: 0 };
+            writeFileSync(join(directory, `${slug}.sent.json`), JSON.stringify(progress));
+          }
+          let now = Date.parse("2026-11-01T12:30:00Z");
+          const run = async (outcomes: readonly Outcome[]) => {
+            const asked: string[] = [];
+            // What each request was and should be. The sender would catch a failed expect in it.
+            const requests: unknown[][] = [];
+            const due: unknown[][] = [];
+            const ran = await sendStockAlerts({
+              directory,
+              url,
+              now: new Date(now),
+              send: async (to, init) => {
+                const notice = JSON.parse(init!.body as string) as { alert_uid: string };
+                const slug = notice.alert_uid.split(":")[1]!;
+                asked.push(slug);
+                const had = accepted.get(slug) ?? [];
+                const next = notices(slug).find(({ row }) => !had.includes(row));
+                requests.push([to === url, init!.redirect, notice]);
+                due.push([true, "manual", next?.notice]);
+                const outcome = outcomes[Number(slug.at(-1))]!;
+                if (outcome === "timeout")
+                  throw new DOMException(`no answer from ${url}`, "TimeoutError");
+                if (outcome === "refused")
+                  throw new TypeError("fetch failed", {
+                    cause: Object.assign(new Error(`connect ${url}`), { code: "ECONNREFUSED" }),
+                  });
+                if (outcome === "quotes the address") throw new Error(`can't reach ${url}`);
+                if (next && accepts(outcome)) add(accepted, slug, next.row);
+                return new Response(null, { status: outcome });
+              },
+            });
+            expect(requests).toEqual(due);
+            // One notice a shop, so an alert is processed well before its recovery.
+            expect(asked).toHaveLength(new Set(asked).size);
+            expect(ran).toBe(!broken);
+            expect(leaksIn(outputs, directory, [SECRET, url, new URL(url).host])).toEqual([]);
+          };
+
+          for (const { seconds, added, edited, outcomes } of steps) {
+            for (const { shop, minutes } of added) record(`test-shop-${shop}`, minutes);
+            const slug = `test-shop-${edited?.shop}`;
+            if (edited && files.has(slug)) {
+              const rows = files.get(slug)!;
+              files.set(
+                slug,
+                rows.filter((_, at) => edited.keeps(at, rows.length)),
+              );
+              save(slug);
+            }
+            now += seconds * 1000;
+            await run(outcomes);
+          }
+          // The receiver stays up from here on.
+          const most = Math.max(0, ...[...files.values()].map((list) => list.length));
+          for (let n = 0; n <= most + 1; n++) {
+            now += 11 * MINUTE;
+            await run([200, 200, 200]);
+          }
+          // Everything still in a file arrived, and everything that arrived came in order.
+          for (const [slug, rows] of written) {
+            const got = accepted.get(slug) ?? [];
+            for (const { row } of notices(slug)) expect(got).toContain(row);
+            expect(got).toEqual(rows.filter((row) => got.includes(row)));
+          }
+          rmSync(directory, { recursive: true, force: true });
+        },
+      ),
+      {
+        ...runs(27),
+        examples: [
+          [
+            [
+              {
+                seconds: 1,
+                added: [{ shop: 0, minutes: 1 }],
+                edited: null,
+                outcomes: [200, 200, 200],
+              },
+            ],
+            "https",
+            false,
+            [],
+          ],
+          // A record with an ID closes the alert that one without an ID opened, then a new pair.
+          byTurns(3, [1, 1]),
+          // Records of an incident that ended lose their middle, or their first.
+          byTurns(1, [4, 2], (at) => at !== 1),
+          byTurns(2, [3, 1], (at) => at >= 1),
+          // The middle alert, so its recovery closes the one before it again.
+          byTurns(4, [0, 0], (at) => at !== 2),
+          // Only a recovery is left.
+          byTurns(0, [2, 0], (at) => at >= 1),
+          // All at one time.
+          byTurns(3, [0, 0], undefined, 0),
+          // Another shop's file can't be read.
+          [byTurns(3, [0, 0])[0], "loopback", true, []],
+        ],
+      },
+    );
+    await printsNoAddress();
   }, 60_000);
 });
 

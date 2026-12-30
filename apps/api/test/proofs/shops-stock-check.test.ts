@@ -31,6 +31,7 @@ import { loadPrintings, printingId, searchLine, testShops } from "../search-fixt
 // Stands for checkStock (src/tools/check-stock.ts), sendStockAlerts
 // (src/tools/send-stock-alerts.ts), importStockFile, importShopFile and
 // runImport (src/db/import-run.ts).
+// An earlier version's incident of one day at a time is still opened, closed and sent as it was.
 // Bounds: each test names its own. LCB_PROOFS=full widens them (about two minutes).
 // The tests of arrivals and alerts take one step from every state, so their laws then hold
 // after any number of steps. Checks and imports of one shop wait for each other
@@ -347,6 +348,96 @@ describe("a shop's history of alerts", () => {
   };
   const services = { publishing: "running", "failed-refresh": "failed" } as const;
 
+  // The records that a check added after `before`, each on a line of its own and nothing else.
+  const addedTo = (before: string, label?: string) => {
+    const written = existsSync(history()) ? readFileSync(history(), "utf8") : "";
+    expect(written.startsWith(before), label).toBe(true);
+    const added = written.slice(before.length);
+    const rows = added
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { id: string; event: string; closes?: string });
+    expect(added, label).toBe(rows.map((row) => JSON.stringify(row) + "\n").join(""));
+    return rows;
+  };
+
+  // An earlier version kept one incident open at a time and gave its records no ID. Its alert has
+  // today's date, so a check that is still overdue has nothing to add.
+  it("takes turns over the legacy same-day matrix and can always be sent", TIMEOUT, async () => {
+    const line = (event: string, checkedAt: Date) =>
+      JSON.stringify({
+        event,
+        source: stockImportSource(shop),
+        checkedAt,
+        due: "2026-03-10",
+        issue: event === "alert" ? "missed" : null,
+      }) + "\n";
+    const alert = line("alert", early);
+    const states = ["", alert, alert + line("recovery", noon)];
+    // Just before, long before, at and after each state's last record. A normal run takes
+    // three of them. Only a clock set back gives a check an earlier time.
+    const earlier = [1, 3_600_000].map((ms) => new Date(early.getTime() - ms));
+    const times = [...earlier, noon, ...(full ? [early, late] : [])];
+    const uid = (id: string) => `${stockImportSource(shop)}:${id}`;
+    const oldUid = uid(early.toISOString());
+    vi.spyOn(console, "log").mockReturnValue(undefined);
+    let steps = 0;
+    for (const [name, { issue, arrange }] of Object.entries(issues)) {
+      if (name === "rejected") continue;
+      await emptyStock();
+      await arrange();
+      for (const before of states) {
+        for (const now of times) {
+          rmSync(history(), { force: true });
+          if (before) writeFileSync(history(), before);
+          const found = await checkAt(now, {
+            firstDay: "2026-03-10",
+            service: () => services[name as keyof typeof services] ?? "unavailable",
+          });
+          expect(found.issue ?? "none").toBe(issue);
+          const last = [undefined, early, noon][states.indexOf(before)];
+          const open = before === alert;
+          const changes = (issue !== "none") !== open && issue !== "publishing";
+          // A small step back waits for the next check.
+          const waits =
+            last !== undefined && last > now && last.getTime() - now.getTime() < 300_000;
+          const label = JSON.stringify({ name, before, now });
+          const added = addedTo(before, label);
+          expect(added, label).toHaveLength(changes && !waits ? 1 : 0);
+          steps++;
+          const [row] = added;
+          if (!row) continue;
+          expect(row, label).toMatchObject({
+            id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+            event: open ? "recovery" : "alert",
+            checkedAt: now.toISOString(),
+            due: "2026-03-10",
+            issue: found.issue,
+          });
+          expect(row.closes, label).toBe(open ? early.toISOString() : undefined);
+
+          // The sender reads every history the check can write.
+          const events = readFileSync(history(), "utf8").trimEnd().split("\n");
+          const sent: string[] = [];
+          const send = (_: unknown, init?: RequestInit) => {
+            const { state, alert_uid } = JSON.parse(init!.body as string) as Record<string, string>;
+            sent.push(`${state} ${alert_uid}`);
+            return Promise.resolve(new Response());
+          };
+          for (let minute = 1; minute <= events.length + 1; minute++) {
+            const at = new Date(late.getTime() + minute * 60_000);
+            const url = "http://127.0.0.1/";
+            expect(await sendStockAlerts({ directory, url, now: at, send })).toBe(true);
+          }
+          rmSync(join(directory, `${shop}.sent.json`), { force: true });
+          const told = [`alerting ${oldUid}`, `ok ${oldUid}`, `alerting ${uid(row.id)}`];
+          expect(sent, label).toEqual(before ? told.slice(0, events.length) : told.slice(2));
+        }
+      }
+    }
+    expect(steps).toBe(full ? 90 : 54);
+  });
+
   // Every kind of history a check can find, by what it holds. Each recovery says which of the rows
   // before it it closes, and `open` which alerts are still open, both worked out by hand.
   const today = "2026-03-10";
@@ -441,15 +532,9 @@ describe("a shop's history of alerts", () => {
               issue !== "publishing" &&
               (open.length === 0 || (missed && !covered));
             const closed = issue === "none" ? open.map((n) => ids[n]!) : [];
-            const written = existsSync(history()) ? readFileSync(history(), "utf8") : "";
-            expect(written.startsWith(before)).toBe(true);
-            const added = written
-              .slice(before.length)
-              .split("\n")
-              .filter(Boolean)
-              .map((line) => JSON.parse(line) as { id: string; event: string; closes?: string });
             const same = { checkedAt: now.toISOString(), due: today, issue: found.issue };
             const label = JSON.stringify({ name, rows, now });
+            const added = addedTo(before, label);
             expect(added, label).toEqual(
               waits
                 ? []
@@ -499,20 +584,23 @@ describe("a shop's history of alerts", () => {
     },
   );
 
-  // Every call that writes a file, in a run of five checks and their notices, with the process
-  // killed just before or just after it. Each is tried with a receiver that takes every notice,
-  // and in full also with one that refuses any one of them or loses its answer. A normal run tries
-  // the middle recovery's without a kill. The clock gives the recoveries the last alert's time and
-  // the next alert an earlier one.
-  it("reaches the receiver in order, whichever write a kill falls on", TIMEOUT, async () => {
+  // Every call that writes a file, in a run of checks and their notices, with the process killed
+  // just before or just after it: one missed day or three, the recovery of them all and the next
+  // alert. Each is tried with a receiver that takes every notice, and in full also with one that
+  // refuses any one of them or loses its answer. A normal run tries `middle`'s without a kill. The
+  // clock gives the recoveries the last alert's time and the next alert an earlier one.
+  it.each([
+    { name: "a single missed day", ago: [0], extra: 3, atLeast: 24, middle: [] },
+    // Five saves of records and seven of notices, each in four calls. Node makes more inside them.
+    { name: "daily alerts", ago: [2, 1, 0], extra: 6, atLeast: 48, middle: [5] },
+  ])("$name reach the receiver in order, whichever write a kill falls on", TIMEOUT, async (of) => {
     const calls = ["writeFileSync", "renameSync", "openSync", "fsyncSync"] as const;
     const died = new Error("killed here");
     vi.spyOn(console, "log").mockReturnValue(undefined);
     vi.spyOn(console, "error").mockReturnValue(undefined);
-    // Three missed days, the recovery of all three and the next alert.
     const daysAgo = (days: number) => new Date(noon.getTime() - days * 24 * 3_600_000);
     const checks = [
-      ...[2, 1, 0].map((days) => ({ now: daysAgo(days), firstDay: "2026-03-01" })),
+      ...of.ago.map((days) => ({ now: daysAgo(days), firstDay: "2026-03-01" })),
       { now: noon, firstDay: "2100-01-01" },
       { now: daysAgo(1), firstDay: "2026-03-01" },
     ];
@@ -521,7 +609,7 @@ describe("a shop's history of alerts", () => {
     type Fault = { notice: number; answer: "refused" | "lost" } | undefined;
     const run = async (killedAt: number, side: "before" | "after", fault: Fault) => {
       for (const name of [history(), join(directory, `${shop}.sent.json`)])
-        rmSync(name, { force: true });
+        for (const left of [name, name + ".next"]) rmSync(left, { force: true });
       let writes = 0;
       let kills = 0;
       // Runs one tool as a process of its own, which makes no call once it is dead.
@@ -574,7 +662,7 @@ describe("a shop's history of alerts", () => {
         for (let turn = 0; turn < 2; turn++) await live(() => checkAt(now, { firstDay }));
         for (let turn = 0; turn < 2; turn++) await send();
       }
-      for (let turn = 0; turn < 6; turn++) await send();
+      for (let turn = 0; turn < of.extra; turn++) await send();
 
       const records = readFileSync(history(), "utf8")
         .trimEnd()
@@ -582,11 +670,15 @@ describe("a shop's history of alerts", () => {
         .map(
           (line) => JSON.parse(line) as { id: string; event: string; due: string; closes?: string },
         );
-      const days = records.slice(0, 3);
-      expect(records.map(({ event, due, closes }) => closes ?? `${event} ${due}`)).toEqual([
-        ...["alert 2026-03-08", "alert 2026-03-09", "alert 2026-03-10"],
-        ...days.map(({ id }) => id),
-        "alert 2026-03-09",
+      const days = records.slice(0, of.ago.length);
+      expect(records.map(({ event, due, closes }) => [event, due, closes])).toEqual([
+        ...of.ago.map((ago) => [
+          "alert",
+          `2026-03-${String(10 - ago).padStart(2, "0")}`,
+          undefined,
+        ]),
+        ...days.map(({ id }) => ["recovery", "2026-03-10", id]),
+        ["alert", "2026-03-09", undefined],
       ]);
       const uid = ({ id }: { id: string }) => `${stockImportSource(shop)}:${id}`;
       const name = JSON.stringify({ killedAt, side, fault });
@@ -594,7 +686,7 @@ describe("a shop's history of alerts", () => {
       const once = heard.filter((notice, n) => notice !== heard[n - 1]);
       expect(once, name).toEqual([
         ...["alerting", "ok"].flatMap((state) => days.map((day) => `${state} ${uid(day)}`)),
-        `alerting ${uid(records[6]!)}`,
+        `alerting ${uid(records.at(-1)!)}`,
       ]);
       expect(heard.length - once.length, name).toBeLessThanOrEqual(
         kills + (fault?.answer === "lost" ? 1 : 0),
@@ -604,14 +696,14 @@ describe("a shop's history of alerts", () => {
 
     const faults: Fault[] = [
       undefined,
-      ...(full ? [1, 2, 3, 4, 5, 6, 7] : [5]).flatMap((notice) =>
-        (["refused", "lost"] as const).map((answer) => ({ notice, answer })),
-      ),
+      ...(full
+        ? Array.from({ length: 2 * of.ago.length + 1 }, (_, n) => n + 1)
+        : of.middle
+      ).flatMap((notice) => (["refused", "lost"] as const).map((answer) => ({ notice, answer }))),
     ];
     for (const fault of faults) {
       const { writes } = await run(0, "before", fault);
-      // Five saves of records and seven of notices, each in four calls. Node makes more inside them.
-      expect(writes).toBeGreaterThanOrEqual(48);
+      expect(writes).toBeGreaterThanOrEqual(of.atLeast);
       if (fault && !full) continue;
       for (let killedAt = 1; killedAt <= writes; killedAt++)
         for (const side of ["before", "after"] as const)
