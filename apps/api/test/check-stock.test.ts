@@ -1192,6 +1192,103 @@ describe("records without an ID", () => {
     expect(await send(6)).toEqual({ heard: all.slice(sent - 2), good: true });
   });
 
+  // What an older version had in the file, the milliseconds after T of what it sent, how many records
+  // at the start someone deleted, and what is still open once those are back.
+  const again = [alert(), recovery(plus(300_000)), alert()];
+  const orphans = (count: number) => Array.from({ length: count }, (_, n) => recovery(plus(n + 1)));
+  const incident = [alert(plus(-600_000)), recovery(plus(-300_000)), alert()];
+  it.each<[string, Row[], number[], number, number | undefined]>([
+    ["records 5 minutes apart", incident, [-600_000, -300_000, 0], 2, 0],
+    [
+      "records 5 minutes apart, with a recovery waiting",
+      [...incident, recovery(plus(300_000))],
+      [-600_000, -300_000, 0],
+      2,
+      undefined,
+    ],
+    [
+      "the one that was sent and its recovery",
+      [...incident, recovery(plus(300_000)), alert()],
+      [-600_000, -300_000, 0],
+      4,
+      1,
+    ],
+    ["a pair that ended 2 ms later", [alert(), recovery(plus(2)), alert()], [0, 2], 2, 1],
+    ["a pair that ended 3 ms later", [alert(), recovery(plus(3)), alert()], [0, 3], 2, 1],
+    ["a pair that ended 5 minutes later", again, [0, 300_000], 2, 1],
+    ["a pair before a sent alert", [...again, recovery(plus(1))], [0, 300_000, 1], 2, undefined],
+    ["3 recoveries of nothing", [...orphans(3), ...again], [0, 300_000, 4], 5, 4],
+    ["499 recoveries of nothing", [...orphans(499), ...again], [0, 300_000, 500], 501, 500],
+    ["records 1 ms apart", [alert(), recovery(plus(1)), alert(plus(2))], [0, 1, 2], 2, 2],
+    ["records some ms apart", [alert(), recovery(plus(1)), alert(plus(5))], [0, 1, 5], 2, 5],
+  ])(
+    "closes and covers nothing by an old record that was sent when another sent one is gone: %s",
+    async (_, whole, at, gone, open) => {
+      const fails = (work: Promise<unknown>) =>
+        expect(work).rejects.toThrow("line 1 of the stock alerts can't be told from other records");
+      for (const day of ["2026-11-01", "2026-11-02"]) {
+        write(...whole.slice(gone));
+        save({ sent: at.map((ms) => plus(ms)) });
+        const before = readFileSync(progress(), "utf8");
+        expect(await adds(() => fails(heals(`${day}T12:16:00Z`)))).toEqual([]);
+        const [fresh, ...others] = await adds(() => fails(misses(`${day}T12:21:00Z`)));
+        expect(fresh).toMatchObject({ event: "alert", due: day });
+        expect(fresh).not.toHaveProperty("legacyBasis");
+        expect(others).toEqual([]);
+        expect(await adds(() => fails(misses(`${day}T12:26:00Z`)))).toEqual([]);
+        const closed = await adds(() => fails(heals(`${day}T12:31:00Z`)));
+        expect(closed.map(({ closes }) => closes)).toEqual([fresh!.id]);
+        expect(closed[0]).not.toHaveProperty("legacyBasis");
+        expect(await adds(() => fails(heals(`${day}T12:36:00Z`)))).toEqual([]);
+        expect(await send(2)).toEqual({ heard: [], good: false });
+        expect(readFileSync(progress(), "utf8")).toBe(before);
+        // The deleted lines, put back.
+        writeFileSync(history(), text(...whole.slice(0, gone)) + readFileSync(history(), "utf8"));
+        const late = await adds(() => heals(`${day}T12:41:00Z`));
+        expect(late.map(({ closes }) => closes)).toEqual(open === undefined ? [] : [plus(open)]);
+        expect((await send(6)).good).toBe(true);
+      }
+    },
+    30_000,
+  );
+
+  it("closes and covers nothing by an unsent old record either when a sent one is gone", async () => {
+    write(alert(), recovery(plus(60_000)), alert(plus(120_000)));
+    save({ sent: [T, plus(3)] });
+    const fails = (work: Promise<unknown>) =>
+      expect(work).rejects.toThrow("line 1 of the stock alerts can't be told from other records");
+    expect(await adds(() => fails(heals("2026-11-01T12:06:00Z")))).toEqual([]);
+    const [fresh] = await adds(() => fails(misses("2026-11-01T12:11:00Z")));
+    expect(fresh).toMatchObject({ event: "alert", due: "2026-11-01" });
+    const closed = await adds(() => fails(heals("2026-11-01T12:16:00Z")));
+    expect(closed.map(({ closes }) => closes)).toEqual([fresh!.id]);
+  });
+
+  it.each<[string, object]>([
+    ["only the one that is left was sent", { sent: [T] }],
+    ["only the one that is gone was sent", { sent: [plus(3)] }],
+    ["the other is no ID of an older version", { sent: [T, "x"] }],
+    ["the other is another spelling", { sent: [T, "2026-11-01T12:01:00Z"] }],
+    ["only a time was saved", { sentThrough: plus(3) }],
+  ])("closes an old record when %s", async (_, given) => {
+    write(alert());
+    save(given);
+    const closed = await adds(() => heals("2026-11-01T12:06:00Z"));
+    expect(closed.map(({ closes }) => closes)).toEqual([T]);
+  });
+
+  it("closes what it can tell when a sent record is gone, by an ID or by a basis", async () => {
+    const sent = [T, plus(3)];
+    save({ sent });
+    write(alert(T, { id: "x" }));
+    const closed = async () =>
+      (await adds(() => heals("2026-11-01T12:06:00Z"))).map(({ closes }) => closes);
+    expect(await closed()).toEqual(["x"]);
+    save({ sent, legacyBasis: basis([alert(), recovery(plus(3)), alert()], [0, 3, 1]) });
+    write(alert());
+    expect(await closed()).toEqual([plus(1)]);
+  });
+
   it("lets a record that could be any of several close nothing, and still goes by its time", async () => {
     const heal = (now: string) =>
       adds(() => expect(heals(now)).rejects.toThrow("line 2 of the stock alerts can't be told"));

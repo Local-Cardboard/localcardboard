@@ -219,20 +219,16 @@ function findAgain(readable: Line[], basis: LegacyRow[]) {
   for (const line of readable) if (!line.known) line.trouble ??= "ambiguous";
 }
 
-// Without a basis, the sender's list can still show that records are gone whose time others may
-// have had to give way to. Slots are taken one by one, so no more can lie between two records of
-// one time than there are records.
-function doubtShifted(readable: Line[], sent: string[]) {
-  const ids = new Set(readable.map(({ known }) => known?.id));
-  const gone = sent.filter((id) => !ids.has(id));
-  const times = gone.map((id) => Date.parse(id)).filter((time, n) => isoOf(time) === gone[n]);
-  const near = ({ stored, known }: Line) =>
-    stored!.id === undefined &&
-    known !== undefined &&
-    times.some((time) => Math.abs(time - known.time) <= readable.length + gone.length);
-  const doubtful = readable.filter(near);
-  if (!doubtful.some(({ known }) => sent.includes(known!.id))) return false;
-  for (const line of doubtful) {
+// Without a basis, the sender's list can still show that a record of an older version is gone, whose
+// time others may have had to give way to. If it also has a record that is left, by an ID that comes
+// from its time alone, then that ID may have been the other's. No distance between them rules it out.
+function withholdUnbound(readable: Line[], sent: string[]) {
+  const present = new Set(readable.map(({ known }) => known?.id));
+  const unbound = readable.filter(({ stored, known }) => known && stored!.id === undefined);
+  const credited = unbound.some(({ known }) => sent.includes(known!.id));
+  const gone = sent.some((id) => !present.has(id) && isoOf(Date.parse(id)) === id);
+  if (!credited || !gone) return false;
+  for (const line of unbound) {
     line.known = undefined;
     line.trouble = "ambiguous";
   }
@@ -285,7 +281,7 @@ function identify(
   }
   countThrough(readable);
   if (!basis && progress === "unreadable") return { gone: [], basis, recorded: true };
-  if (!basis && typeof progress === "object" && doubtShifted(readable, progress.sent ?? []))
+  if (!basis && typeof progress === "object" && withholdUnbound(readable, progress.sent ?? []))
     return { gone: [], basis, recorded: true };
   const now = basisOf(lines);
   const longer = now && now.length > (basis?.length ?? 0) ? now : basis;

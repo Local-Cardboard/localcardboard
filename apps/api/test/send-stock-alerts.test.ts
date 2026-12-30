@@ -760,6 +760,7 @@ describe("records without an ID", () => {
       );
       const later = { ...alert(plus(9e6)), id: "n", legacyBasis: undefined as object | undefined };
       if (known === "a later record") later.legacyBasis = evidence;
+      let refused = 0;
       for (let sent = 0; sent <= 5; sent++) {
         for (let left = 0; left < 32; left++) {
           received = [];
@@ -771,6 +772,16 @@ describe("records without an ID", () => {
             legacyBasis: known === "the progress" ? evidence : undefined,
           });
           write(...rows.filter((_, n) => left & (1 << n)), later);
+          // The list alone can't tell a record that is left from a sent one that is gone.
+          const ofSent = left & ((1 << sent) - 1);
+          if (known === "the sender's list" && ofSent && ofSent !== (1 << sent) - 1) {
+            const before = readFileSync(progressFile(), "utf8");
+            await stops();
+            expect(heard(), `${sent} sent, ${left.toString(2)} left`).toEqual([]);
+            expect(readFileSync(progressFile(), "utf8")).toBe(before);
+            refused++;
+            continue;
+          }
           await drainsWell();
           let opened: string | undefined;
           const expected = at.flatMap((id, n) => {
@@ -781,6 +792,8 @@ describe("records without an ID", () => {
           expect(heard(), `${sent} sent, ${left.toString(2)} left`).toEqual([...expected, "+n"]);
         }
       }
+      // Of the 192 ways, those with some of the sent ones left and some gone.
+      expect(refused).toBe(known === "the sender's list" ? 98 : 0);
     },
     60_000,
   );
@@ -1021,10 +1034,16 @@ describe("records without an ID", () => {
     save({ sent: [plus(60_000), plus(60_001)] });
     await stops();
     expect(heard()).toEqual(["+a"]);
-    // Records of other times never took this one's, and neither did a file that is all gone.
+    // Records of other times are gone too, and only a basis says that they never took this one's.
     received = [];
-    save({ sent: [plus(-600_000), plus(-300_000), T] });
-    write(alert(), recovery(plus(300_000)));
+    const sent = [plus(-600_000), plus(-300_000), T];
+    const cut = [alert(), recovery(plus(300_000))];
+    save({ sent });
+    write(...cut);
+    await stops();
+    expect(heard()).toEqual([]);
+    const all = [alert(sent[0]), recovery(sent[1]), ...cut];
+    save({ sent, legacyBasis: basis(all, [-600_000, -300_000, 0, 300_000]) });
     await drainsWell();
     expect(heard()).toEqual(["-" + T]);
     received = [];
@@ -1032,6 +1051,166 @@ describe("records without an ID", () => {
     write(alert(T, { id: "n" }));
     await drainsWell();
     expect(heard()).toEqual(["+n"]);
+  });
+
+  // What an older version had in a shop's file, the milliseconds after T of what it sent, how many
+  // records at the start someone deleted, and what goes out once those are back.
+  const incident = [alert(plus(-600_000)), recovery(plus(-300_000)), alert()];
+  const orphans = (count: number) => Array.from({ length: count }, (_, n) => recovery(plus(n + 1)));
+  const again = [alert(), recovery(plus(300_000)), alert()];
+  const cutBefore: [string, Row[], number[], number, string[]][] = [
+    ["records 5 minutes apart", incident, [-600_000, -300_000, 0], 2, []],
+    [
+      "records 5 minutes apart, with a recovery waiting",
+      [...incident, recovery(plus(300_000))],
+      [-600_000, -300_000, 0],
+      2,
+      ["-" + T],
+    ],
+    [
+      "the one that was sent and its recovery",
+      [...incident, recovery(plus(300_000)), alert()],
+      [-600_000, -300_000, 0],
+      4,
+      ["-" + T, "+" + plus(1)],
+    ],
+    ...[1, 2, 3, 300_000].map((ms): (typeof cutBefore)[number] => [
+      `a pair that ended ${ms} ms after its start`,
+      [alert(), recovery(plus(ms)), alert()],
+      [0, ms],
+      2,
+      ["+" + plus(ms === 1 ? 2 : 1)],
+    ]),
+    [
+      "a pair before a sent alert",
+      [...again, recovery(plus(1))],
+      [0, 300_000, 1],
+      2,
+      ["-" + plus(1)],
+    ],
+    [
+      "a pair of another day",
+      [...again.slice(0, 2), alert(T, { due: "2026-11-02" }), recovery(plus(1))],
+      [0, 300_000, 1],
+      2,
+      ["-" + plus(1)],
+    ],
+    ["3 recoveries of nothing", [...orphans(3), ...again], [0, 300_000, 4], 5, []],
+    ["499 recoveries of nothing", [...orphans(499), ...again], [0, 300_000, 500], 501, []],
+    ["records 1 ms apart", [alert(), recovery(plus(1)), alert(plus(2))], [0, 1, 2], 2, []],
+    ["records some ms apart", [alert(), recovery(plus(1)), alert(plus(5))], [0, 1, 5], 2, []],
+  ];
+  it.each(cutBefore)(
+    "stops at an old record that was sent when another sent one is gone: %s",
+    async (_, whole, at, gone, late) => {
+      const sent = at.map((ms) => plus(ms));
+      write(...whole.slice(gone));
+      const left = readFileSync(file(), "utf8");
+      save({ sent });
+      const progress = readFileSync(progressFile(), "utf8");
+      await stops();
+      expect(heard()).toEqual([]);
+      expect(printed.at(-1)).toContain(
+        "line 1 of the stock alerts can't be told from other records",
+      );
+      expect(readFileSync(progressFile(), "utf8")).toBe(progress);
+      expect(readFileSync(file(), "utf8")).toBe(left);
+      received = [];
+      write(...whole);
+      await drainsWell();
+      expect(heard()).toEqual(late);
+    },
+    30_000,
+  );
+
+  it("holds back no other shop for a sent record that is gone", async () => {
+    save({ sent: [T, plus(300_000)] });
+    write(alert());
+    append("test-midtown", { ...line("test-midtown", "alert", T), id: "m" });
+    expect(await run(360)).toBe(false);
+    expect(await run(720)).toBe(false);
+    expect(received).toMatchObject([{ alert_uid: "stock:test-midtown:m", state: "alerting" }]);
+  });
+
+  it.each<[string, number[]]>([
+    ["just after it", [0, 3]],
+    ["just before it", [0, -3]],
+    ["long before it", [-86_400_000_000, 0]],
+    ["listed first", [3, 0]],
+    ["listed twice", [0, 3, 3]],
+    ["the last there is", [0, 8_640_000_000_000_000 - Date.parse(T)]],
+  ])("stops wherever the ID of a record that is gone lies: %s", async (_, at) => {
+    write(
+      alert(plus(-60_000), { id: "a" }),
+      alert(),
+      recovery(plus(300_000)),
+      alert(T, { id: "n" }),
+    );
+    const sent = at.map((ms) => plus(ms));
+    save({ sent });
+    await stops();
+    // Only what comes before it is certain, and nothing of the rest is saved.
+    expect(heard()).toEqual(["+a"]);
+    expect(saved().sent).toEqual([...sent, "a"]);
+    expect(saved()).not.toHaveProperty("legacyBasis");
+  });
+
+  it("stops at the first old record when a later one was sent and another sent one is gone", async () => {
+    write(
+      alert(T, { id: "a" }),
+      alert(plus(-60_000)),
+      alert(plus(60_000)),
+      recovery(plus(120_000)),
+    );
+    save({ sent: [plus(60_000), plus(60_003)] });
+    await stops();
+    expect(heard()).toEqual(["+a"]);
+    expect(printed.at(-1)).toContain("line 2 of the stock alerts can't be told from other records");
+  });
+
+  it.each<[string, object, Row[], string[]]>([
+    ["only the one that is left was sent", { sent: [T] }, [], ["-" + T]],
+    ["only the one that is gone was sent", { sent: [plus(3)] }, [], ["+" + T, "-" + T]],
+    ["the other is no ID of an older version", { sent: [T, "x"] }, [], ["-" + T]],
+    ["the other is another spelling", { sent: [T, "2026-11-01T12:01:00Z"] }, [], ["-" + T]],
+    ["the other is no date", { sent: [T, "2026-02-30T12:01:00.000Z"] }, [], ["-" + T]],
+    ["only a time was saved", { sentThrough: plus(3) }, [], ["-" + T]],
+    [
+      "the other is there by its own ID",
+      { sent: [T, plus(3)] },
+      [alert(T, { id: plus(3) })],
+      ["-" + T],
+    ],
+    [
+      "one with an ID was sent",
+      { sent: ["x", plus(3)] },
+      [alert(T, { id: "x" })],
+      ["+" + T, "-" + T],
+    ],
+    [
+      "a recovery names one that is gone",
+      { sent: [T] },
+      [recovery(T, { id: "r", closes: plus(3) })],
+      ["-" + T],
+    ],
+  ])("goes on with an old record when %s", async (_, progress, more, expected) => {
+    save(progress);
+    write(alert(), recovery(plus(300_000)), ...more);
+    await drainsWell();
+    expect(heard()).toEqual(expected);
+  });
+
+  it("goes on when a sent record is gone and all have an ID, or a basis tells them apart", async () => {
+    const sent = [T, plus(3)];
+    save({ sent });
+    write(alert(T, { id: "x" }));
+    await drainsWell();
+    expect(heard()).toEqual(["+x"]);
+    received = [];
+    save({ sent, legacyBasis: basis([alert(), recovery(plus(3)), alert()], [0, 3, 1]) });
+    write(alert(), recovery(plus(300_000), { id: "r", closes: plus(1) }));
+    await drainsWell();
+    expect(heard()).toEqual(["+" + plus(1), "-" + plus(1)]);
   });
 
   // What is left of a, a closed pair and an open alert isn't what the basis says, in one part of a
