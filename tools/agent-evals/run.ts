@@ -221,7 +221,7 @@ async function prove(test: Case) {
 }
 
 function compare(labels: string[]) {
-  const sets = labels.map(saved);
+  const sets = labels.map((label) => saved(label).filter((run) => run.grades.length > 0));
   const ids = [...new Set(sets.flat().map((run) => run.id))].toSorted();
   console.log(["case".padEnd(34), ...labels.map((label) => label.padStart(16))].join(" "));
   const line = (name: string, scores: (number | null)[]) =>
@@ -238,10 +238,12 @@ function compare(labels: string[]) {
     }),
   );
   ids.forEach((id, index) => line(id, table[index]!));
+  const shared = table.filter((row) => row.every((score) => score !== null));
   line(
-    "mean",
-    labels.map((_, index) => mean(table.map((row) => row[index] ?? 0))),
+    `mean over ${shared.length} shared ${shared.length === 1 ? "case" : "cases"}`,
+    labels.map((_, index) => (shared.length > 0 ? mean(shared.map((row) => row[index]!)) : null)),
   );
+  if (shared.length === 0) process.exitCode = 1;
 }
 
 const [command, ...labels] = positionals;
