@@ -435,10 +435,38 @@ describe("a shop with several alerts open", () => {
     expect(notices()).toEqual(all.slice(0, 4));
     const tried = requests.slice(4).map(({ body }) => JSON.parse(body as string).alert_uid);
     expect(new Set(tried)).toEqual(new Set([uidOf("b")]));
+    // At minutes 4 and 5. Minute 6 is too soon after that.
+    expect(tried).toEqual([uidOf("b"), uidOf("b")]);
     answer = () => new Response("Ok.");
     await runs(9, 12);
     expect(notices()).toEqual(all);
   });
+
+  // A run each minute: the receiver refuses one notice for a while and takes it on a later try.
+  it.each([0, 1, 2, 3, 4, 5])(
+    "tries the refused notice after %i others at its times, and no other",
+    async (sent) => {
+      threeDays();
+      await runs(0, sent - 1);
+      answer = () => new Response(null, { status: 500 });
+      const tries: number[] = [];
+      for (let minute = 0; minute <= 20; minute++) {
+        const before = requests.length;
+        expect(await run((sent + minute) * 60)).toBe(true);
+        for (const { body } of requests.slice(before)) {
+          const { alert_uid, state } = JSON.parse(body as string);
+          expect([alert_uid, state]).toEqual(all[sent]);
+          tries.push(minute);
+        }
+      }
+      // After 1, 2 and 4 minutes, then every 5.
+      expect(tries).toEqual([0, 1, 3, 7, 12, 17]);
+      expect(notices()).toEqual(all.slice(0, sent));
+      answer = () => new Response("Ok.");
+      await runs(sent + 22, sent + 30);
+      expect(notices()).toEqual(all);
+    },
+  );
 
   it("closes no neighbour for a recovery whose alert was deleted, and goes on after it", async () => {
     threeDays();
@@ -621,6 +649,8 @@ describe("records without an ID", () => {
       JSON.stringify({ sentThrough: null, triedAt: null, failures: 0, ...progress }),
     );
   const saved = () => JSON.parse(readFileSync(progressFile(), "utf8"));
+  const progressBytes = () =>
+    existsSync(progressFile()) ? readFileSync(progressFile(), "utf8") : undefined;
   // As the shop owner would see it: + for an alert and - for its ok, by the ID in the alert_uid.
   const heard = () =>
     received.map(({ alert_uid, state }) => {
@@ -638,7 +668,10 @@ describe("records without an ID", () => {
     for (let idle = 0; idle < 2;) {
       if (said.length > 40) throw new Error("The sender never came to rest");
       const before = requests.length;
+      const kept = progressBytes();
       said.push(await run((minute += 6) * 60));
+      // A run that fails leaves all of it as it was, also the first one that does.
+      if (!said.at(-1)) expect(progressBytes()).toBe(kept);
       idle = requests.length === before ? idle + 1 : 0;
       expect(requests.length - before).toBeLessThanOrEqual(1);
     }
@@ -958,6 +991,15 @@ describe("records without an ID", () => {
     ["a record with an ID last", basis([...rows, recovery(T, { id: "x" })])] as const,
     ["a row twice", spoil((given) => void given.rows.push(given.rows[2]!))] as const,
     ["another order", spoil((given) => void given.rows.reverse())] as const,
+    // Each slot is right by itself.
+    [
+      "the name of a record as another's ID",
+      basis([alert(T, { id: plus(1) }), alert()], [0, 1]),
+    ] as const,
+    [
+      "the name of a record as a later one's ID",
+      basis([alert(), alert(T, { id: T }), alert()], [0, 1, 2]),
+    ] as const,
     ...["event", "source", "checkedAt", "due", "issue", "slot", "name"].map((field) =>
       inRow(1, field, undefined),
     ),
@@ -1360,8 +1402,12 @@ it("AC8 redacts connection failures and invalid addresses", async () => {
     expect(leaks()).toEqual([]);
   }
   answer = () => new Response("Ok.");
-  await run((minute += 6) * 60);
+  const lines = printed.length;
+  expect(await run((minute += 6) * 60)).toBe(true);
   expect(received).toHaveLength(1);
+  expect(printed.slice(lines)).toEqual([
+    "Stock alert for test-downtown, recorded 2026-11-01T12:01:00.000Z: delivered.",
+  ]);
   // Also not a little later.
   await delay(60);
   expect(leaks()).toEqual([]);
