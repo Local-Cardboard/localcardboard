@@ -29,7 +29,7 @@ import {
   startMoxfieldStandIn,
   type MoxfieldStandIn,
 } from "./moxfield-stand-in";
-import { fakeClock } from "./proofs/pr1167-submissions-clock";
+import { fakeClock, resetDeckLine } from "./proofs/pr1167-submissions-clock";
 import { loadPrintings, loadStock, printingId, searchLines, testShops } from "./search-fixtures";
 
 const PASTE = JSON.stringify({ list: "2 Shock\n1 Lightning Bolt\n" });
@@ -79,6 +79,11 @@ function restart() {
 }
 
 afterEach(() => {
+  // A test that times out never reaches its own finally, and one that fails can leave checks in
+  // line and the stand-in holding its reads.
+  vi.useRealTimers();
+  resetDeckLine();
+  standIn.hold().release();
   restart();
   resetSubmissionSweep();
   vi.unstubAllEnvs();
@@ -132,8 +137,8 @@ const recorded = () =>
     sql`SELECT id, recovered_at IS NOT NULL AS recovered FROM deck_submission ORDER BY claimed_at`,
   );
 
-// Holds whoever waits for it until its release. `reached` doesn't poll, as vi.waitFor moves a
-// fake clock 50 ms at each look.
+// Holds whoever waits for it until its release. `reached` fails if more than n came. It doesn't
+// poll, as vi.waitFor moves a fake clock 50 ms at each look.
 function barrier() {
   const { promise: released, resolve: release } = Promise.withResolvers<void>();
   let waiting = 0;
@@ -142,11 +147,12 @@ function barrier() {
     arrivals.get(++waiting)?.();
     return released;
   };
-  const reached = (n: number) =>
-    new Promise<void>((resolve) => {
-      if (waiting >= n) resolve();
-      else arrivals.set(n, resolve);
-    });
+  const reached = async (n: number) => {
+    if (waiting < n) await new Promise<void>((resolve) => arrivals.set(n, resolve));
+    // Lets one that started along with the last arrive too.
+    await setImmediate();
+    expect(waiting).toBe(n);
+  };
   return { wait, release, reached };
 }
 
@@ -387,7 +393,9 @@ describe("a deck link's submission ID", () => {
       const read = standIn.hold();
       const started = performance.now();
       const moxfield = { transaction: claim, update } as unknown as Db;
+      let reads = 0;
       const readStock = async (...work: Parameters<Db["transaction"]>) => {
+        reads++;
         const found = await database.db.transaction(...work);
         await stock.wait();
         return found;
@@ -403,6 +411,7 @@ describe("a deck link's submission ID", () => {
       await vi.advanceTimersByTimeAsync(4_900);
       read.release();
       await stock.reached(1);
+      expect(reads).toBe(1);
       await vi.advanceTimersByTimeAsync(4_900);
       stock.release();
       expect((await link).status).toBe(200);
