@@ -767,8 +767,11 @@ esac
     const completedJobs = file("completed-jobs.sh");
     writeFileSync(
       completedJobs,
-      `wait() {
+      `waits=0
+wait() {
   if [[ \${1:-} == -n ]]; then
+    # One wait per worker at most. Fail here if reaping stops making progress.
+    (( ++waits <= 9 )) || exit 124
     local deadline=$((SECONDS + 10))
     while [[ -n $(jobs -pr) ]]; do
       (( SECONDS < deadline )) || exit 124

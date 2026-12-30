@@ -39,7 +39,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 reap_one() {
-  local done_pid rc=0
+  local done_pid pid rc=0
   if ((BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1))); then
     wait -n -p done_pid "${!active_pids[@]}" 2>/dev/null || rc=$?
   else
@@ -49,17 +49,21 @@ reap_one() {
   # Bash can already have reported every finished job. Then wait -n returns 127
   # and leaves the -p variable unset, but wait by PID still has the exit status.
   # Older Bash lacks -p, so use the same path to find a finished worker there.
-  if [ -z "${done_pid:-}" ]; then
-    for done_pid in "${!active_pids[@]}"; do
-      kill -0 "$done_pid" 2>/dev/null || break
+  # A wrapped wait on Bash 5.2 can unset the local -p variable and expose a
+  # previous value. Only accept a tracked PID and keep the fallback PID separate.
+  if [[ -n ${done_pid:-} && -n ${active_pids[$done_pid]:-} ]]; then
+    pid=$done_pid
+  else
+    for pid in "${!active_pids[@]}"; do
+      kill -0 "$pid" 2>/dev/null || break
     done
     rc=0
-    wait "$done_pid" 2>/dev/null || rc=$?
+    wait "$pid" 2>/dev/null || rc=$?
   fi
   # shellcheck disable=SC2034 # Both callers read the status when printing results in order.
-  worker_rc["$done_pid"]=$rc
-  kill_pgroup "$done_pid"
-  unset "active_pids[$done_pid]"
+  worker_rc["$pid"]=$rc
+  kill_pgroup "$pid"
+  unset "active_pids[$pid]"
 }
 
 throttle() {
