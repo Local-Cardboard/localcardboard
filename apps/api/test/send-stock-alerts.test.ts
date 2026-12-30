@@ -325,6 +325,193 @@ describe("a shop's file", () => {
   });
 });
 
+describe("a shop with several alerts open", () => {
+  const slug = "test-downtown";
+  const file = () => join(directory, slug + ".jsonl");
+  const progress = () => join(directory, slug + ".sent.json");
+  const uidOf = (id: string) => `stock:${slug}:${id}`;
+  const day = (n: number) => `2026-11-0${n}T12:01:00.000Z`;
+  const alert = (id: string, n: number) =>
+    append(slug, { id, ...line(slug, "alert", day(n)), due: `2026-11-0${n}` });
+  const close = (id: string, closes: string, checkedAt = "2026-11-03T12:06:00.000Z") =>
+    append(slug, { id, ...line(slug, "recovery", checkedAt), closes });
+  const drop = (id: string) =>
+    writeFileSync(
+      file(),
+      readFileSync(file(), "utf8")
+        .split(/(?<=\n)/)
+        .filter((row) => !row.includes(`"id":"${id}"`))
+        .join(""),
+    );
+  const threeDays = () => {
+    for (const [n, id] of ["a", "b", "c"].entries()) alert(id, n + 1);
+    for (const id of ["a", "b", "c"]) close(`r-${id}`, id);
+  };
+  const runs = async (from: number, to: number) => {
+    for (let minute = from; minute <= to; minute++) expect(await run(minute * 60)).toBe(true);
+  };
+  const all = [
+    ...["a", "b", "c"].map((id) => [uidOf(id), "alerting"]),
+    ...["a", "b", "c"].map((id) => [uidOf(id), "ok"]),
+  ];
+
+  // Whatever was accepted before a restart, also when an earlier version accepted it.
+  it.each([0, 1, 2, 3, 4, 5, 6])(
+    "gets each recovery with its own alert, going on after %i notices",
+    async (sent) => {
+      threeDays();
+      const ids = ["a", "b", "c", "r-a", "r-b", "r-c"].slice(0, sent);
+      const saved = { sent: ids, sentThrough: null, triedAt: null, failures: 0 };
+      writeFileSync(progress(), JSON.stringify(saved));
+      await runs(0, 7);
+      expect(notices()).toEqual(all.slice(sent));
+      expect(received.filter(({ state }) => state === "ok").map(({ title }) => title)).toEqual(
+        [1, 2, 3]
+          .slice(Math.max(0, sent - 3))
+          .map((n) => `Cleared: Missed stock delivery: ${slug}, due 2026-11-0${n}`),
+      );
+      expect(JSON.stringify(received)).not.toMatch(/closes|r-a/);
+    },
+  );
+
+  it("retries a refused recovery in the middle before the next one", async () => {
+    threeDays();
+    await runs(0, 3);
+    answer = () => new Response(null, { status: 500 });
+    await runs(4, 6);
+    expect(notices()).toEqual(all.slice(0, 4));
+    const tried = requests.slice(4).map(({ body }) => JSON.parse(body as string).alert_uid);
+    expect(new Set(tried)).toEqual(new Set([uidOf("b")]));
+    answer = () => new Response("Ok.");
+    await runs(9, 12);
+    expect(notices()).toEqual(all);
+  });
+
+  it("closes no neighbour for a recovery whose alert was deleted, and goes on after it", async () => {
+    threeDays();
+    drop("b");
+    await runs(0, 7);
+    expect(notices()).toEqual(all.filter(([uid]) => uid !== uidOf("b")));
+  });
+
+  it("sends no second recovery for an alert, nor one recorded before its alert", async () => {
+    close("early", "a");
+    threeDays();
+    close("again", "a");
+    await runs(0, 8);
+    expect(notices()).toEqual(all);
+  });
+
+  // An earlier version wrote the first incident, and its progress can stop at any of its records.
+  it.each([0, 1, 2, 3])(
+    "goes on from an earlier version's history, of which it sent %i records",
+    async (sent) => {
+      const times = [1, 1, 1].map(day);
+      for (const [n, time] of times.entries())
+        append(slug, { ...line(slug, n % 2 ? "recovery" : "alert", time) });
+      const ids = [0, 1, 2].map((ms) => `2026-11-01T12:01:00.00${ms}Z`);
+      const sentThrough = sent ? ids[sent - 1] : null;
+      writeFileSync(progress(), JSON.stringify({ sentThrough, triedAt: null, failures: 0 }));
+      alert("b", 2);
+      close("r-1", ids[2]!);
+      close("r-2", "b");
+      await runs(0, 7);
+      expect(notices()).toEqual(
+        [
+          [uidOf(ids[0]!), "alerting"],
+          [uidOf(ids[0]!), "ok"],
+          [uidOf(ids[2]!), "alerting"],
+          [uidOf("b"), "alerting"],
+          [uidOf(ids[2]!), "ok"],
+          [uidOf("b"), "ok"],
+        ].slice(sent),
+      );
+    },
+  );
+
+  it.each([
+    ["a line cut short", '{"id":"x","event":"rec'],
+    ["a recovery that names no alert", JSON.stringify({ closes: null })],
+    ["a recovery that names an empty ID", JSON.stringify({ closes: "" })],
+    ["an alert that closes one", JSON.stringify({ event: "alert", issue: "missed", closes: "a" })],
+  ])("gets everything before %s, then fails the run", async (_, broken) => {
+    threeDays();
+    let text = broken;
+    if (broken.endsWith("}"))
+      text = JSON.stringify({
+        id: "x",
+        ...line(slug, "recovery", "2026-11-03T12:11:00Z"),
+        ...JSON.parse(broken),
+      });
+    appendFileSync(file(), text + "\n");
+    await runs(0, 5);
+    expect(notices()).toEqual(all);
+    expect(await run(6 * 60)).toBe(false);
+    expect(notices()).toEqual(all);
+  });
+});
+
+it("AC8 redacts connection failures and invalid addresses", async () => {
+  record("test-downtown", "alert", "2026-11-01T12:01:00Z");
+  // Says only whether it was found, so a failure can't print the address.
+  const leaks = () =>
+    [
+      ...printed,
+      ...readdirSync(directory).map((name) => name + readFileSync(join(directory, name), "utf8")),
+    ].some((text) => text.includes(secret) || text.includes("receiver.example"));
+  const failsWith = (code: unknown) => () => {
+    throw new TypeError(`fetch ${url} failed`, {
+      cause: Object.assign(new Error(`connect ${url}`), { code }),
+    });
+  };
+  let minute = 0;
+  for (const [failing, reason] of [
+    [failsWith("ECONNREFUSED"), "ECONNREFUSED"],
+    [failsWith("ENOTFOUND"), "ENOTFOUND"],
+    // A code is only text, and nothing says that it can't quote the address.
+    [failsWith(url), "request failed"],
+    [failsWith(`E_${secret}`), "request failed"],
+    [failsWith(7), "request failed"],
+    [
+      () => {
+        throw new Error(`can't reach ${url}`);
+      },
+      "request failed",
+    ],
+    [
+      () => {
+        throw url;
+      },
+      "request failed",
+    ],
+    [() => new Response(null, { status: 302, headers: { location: url } }), "HTTP 302"],
+  ] as [() => Response, string][]) {
+    answer = failing;
+    const before = requests.length;
+    expect(await run((minute += 6) * 60)).toBe(true);
+    expect(requests).toHaveLength(before + 1);
+    expect(leaks()).toBe(false);
+    expect(printed.at(-1)?.includes(`not delivered, ${reason}. Failed tries: `)).toBe(true);
+  }
+  const asked = requests.length;
+  for (const address of [
+    url.replace("https", "http"),
+    url.replace("//", `//${secret}@`),
+    url.replace("https://", ""),
+    `ftp://receiver.example/${secret}`,
+    `https://[receiver.example/${secret}`,
+    secret,
+  ]) {
+    expect(await run((minute += 6) * 60, address)).toBe(false);
+    expect(requests).toHaveLength(asked);
+    expect(leaks()).toBe(false);
+  }
+  answer = () => new Response("Ok.");
+  await run((minute += 6) * 60);
+  expect(received).toHaveLength(1);
+  expect(leaks()).toBe(false);
+});
+
 it("bounds concurrent webhook deliveries across many shops without dropping any", async () => {
   const total = 24;
   for (let i = 0; i < total; i++) {

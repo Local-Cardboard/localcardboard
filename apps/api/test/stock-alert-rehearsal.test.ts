@@ -1,0 +1,638 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { text } from "node:stream/consumers";
+import { setTimeout as delay } from "node:timers/promises";
+import { sql } from "drizzle-orm";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { connectForImport } from "@/db/import-client";
+import { loadShops } from "@/db/shops";
+import { importStockFile } from "@/lib/stock-import";
+import { API_ROOT, apiBin } from "@/tools/api-paths";
+import { checkStock } from "@/tools/check-stock";
+import { sendStockAlerts } from "@/tools/send-stock-alerts";
+import { closedPort } from "./closed-port";
+import { hasRealPostgres, resetShops } from "./db";
+import { withTestDatabase } from "./import-helpers";
+import { testShops } from "./search-fixtures";
+
+// The real check, import and sender over several simulated days, against the repo's own stand-in
+// receiver. Only the clocks given to them move. The one address any of it may reach is a port and
+// path made up here for a receiver that this file starts and stops.
+
+const RECEIVER = join(API_ROOT, "../../deploy/check/alert-receiver.mjs");
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const TIMEOUT = 90_000;
+const downtown = "test-downtown";
+const midtown = "test-midtown";
+
+const database = withTestDatabase(async (opened) => {
+  await resetShops(opened);
+  await opened.rows(sql`TRUNCATE import_run`);
+  await loadShops(opened.db, testShops);
+});
+
+interface Notice {
+  alert_uid: string;
+  title: string;
+  state: string;
+  message: string;
+}
+interface Attempt {
+  answer: string;
+  notice: Notice | null;
+}
+interface Row {
+  id: string;
+  event: string;
+  checkedAt: string;
+  due: string;
+  closes?: string;
+}
+
+let root: string;
+let history: string;
+let inbox: string;
+let printed: string[];
+// Reasons why a request must not have been made. Without the address, as a failure prints them.
+let strayed: string[];
+let receiver: { child: ChildProcess; said: Promise<string>; url: string; hidden: string[] };
+
+async function startReceiver() {
+  const port = await closedPort();
+  const path = randomBytes(16).toString("hex");
+  const url = `http://127.0.0.1:${port}/${path}/`;
+  const child = spawn(process.execPath, [RECEIVER, inbox], {
+    env: { ...process.env, LCB_ALERT_URL: url },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const said = Promise.all([text(child.stdout), text(child.stderr)]).then((parts) =>
+    parts.join(""),
+  );
+  receiver = { child, said, url, hidden: [path, `127.0.0.1:${port}`] };
+  // The line it writes in this test's own folder shows that the port is this child's.
+  const log = join(inbox, "received.jsonl");
+  while (!existsSync(log)) {
+    if (child.exitCode !== null) throw new Error("The stand-in receiver did not start");
+    await fetch(`http://127.0.0.1:${port}/`, { redirect: "manual" }).catch(() => null);
+    await delay(5);
+  }
+  rmSync(log);
+}
+
+beforeEach(async () => {
+  // An address this run inherited could be a real one.
+  vi.stubEnv("LCB_ALERT_URL", undefined);
+  root = mkdtempSync(join(tmpdir(), "stock-rehearsal-"));
+  history = join(root, "history");
+  inbox = join(root, "inbox");
+  for (const folder of [history, inbox]) mkdirSync(folder);
+  printed = [];
+  strayed = [];
+  const print = (...parts: unknown[]) => void printed.push(parts.join(" "));
+  vi.spyOn(console, "log").mockImplementation(print);
+  vi.spyOn(console, "error").mockImplementation(print);
+  await startReceiver();
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  const { child } = receiver;
+  if (child.exitCode === null && child.signalCode === null) {
+    const gone = once(child, "exit");
+    child.kill();
+    await gone;
+  }
+  rmSync(root, { recursive: true, force: true });
+  expect(strayed).toEqual([]);
+});
+
+const alive = () => receiver.child.exitCode === null && receiver.child.signalCode === null;
+const answerWith = (mode: string) => writeFileSync(join(inbox, "mode"), mode);
+
+const guardedFetch: typeof fetch = (address, init) => {
+  const problem =
+    address !== receiver.url
+      ? "a request went to another address"
+      : init?.redirect !== "manual"
+        ? "a request would follow a redirect"
+        : alive()
+          ? undefined
+          : "the receiver had stopped";
+  if (!problem) return fetch(receiver.url, init);
+  strayed.push(problem);
+  return Promise.reject(new Error(problem));
+};
+
+// Every request the receiver got, in the order it got them.
+const attempts = (): Attempt[] => {
+  const log = join(inbox, "received.jsonl");
+  if (!existsSync(log)) return [];
+  return readFileSync(log, "utf8")
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Attempt);
+};
+const accepted = () =>
+  attempts().flatMap(({ answer, notice }) =>
+    notice && (answer === "ok" || /^2\d\d$/.test(answer)) ? [notice] : [],
+  );
+const slugOf = (uid: string) => uid.split(":")[1]!;
+
+// The groups a receiver would have open per shop, worked out from what it accepted alone.
+function openGroups() {
+  const open = new Map<string, Set<string>>();
+  for (const { alert_uid: uid, state } of accepted()) {
+    const groups = open.get(slugOf(uid)) ?? new Set();
+    open.set(slugOf(uid), groups);
+    if (state === "alerting") {
+      if (groups.has(uid)) throw new Error("An alert that was already open came again");
+      groups.add(uid);
+    } else if (state !== "ok") throw new Error("A notice had an unknown state");
+    else if (!groups.delete(uid)) throw new Error("An ok came for an alert that wasn't open");
+  }
+  return Object.fromEntries([...open].map(([slug, groups]) => [slug, [...groups]]));
+}
+
+const rowsOf = (slug = downtown): Row[] => {
+  const path = join(history, `${slug}.jsonl`);
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8")
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Row);
+};
+const progressOf = (slug = downtown) =>
+  JSON.parse(readFileSync(join(history, `${slug}.sent.json`), "utf8")) as {
+    sent: string[];
+    failures: number;
+  };
+
+// 06:00 in Chicago is 12:00Z on these days, after the clocks went back.
+const at = (day: number, time: string) => new Date(`2026-11-0${day}T${time}:00.000Z`);
+
+const check = (now: Date, slug = downtown) => {
+  const settings = {
+    slug,
+    firstDay: "2026-11-02",
+    directory: history,
+    now,
+    service: () => "unavailable" as const,
+  };
+  // A session of its own, as each run of the command has.
+  return hasRealPostgres
+    ? connectForImport().withSession((db) => checkStock(db, settings))
+    : checkStock(database.db, settings);
+};
+const send = (now: Date) =>
+  sendStockAlerts({ directory: history, url: receiver.url, now, send: guardedFetch });
+
+// Runs the sender each minute until it has had nothing to do for longer than any wait, and
+// returns the time of the last run.
+async function drain(from: Date) {
+  let now = from.getTime();
+  for (let idle = 0, runs = 0; idle < 7; runs++) {
+    if (runs === 90) throw new Error("The sender never came to rest");
+    const before = attempts().length;
+    now += MINUTE;
+    expect(await send(new Date(now))).toBe(true);
+    idle = attempts().length === before ? idle + 1 : 0;
+  }
+  return new Date(now);
+}
+
+// A sender started from nothing but the files. Its output is kept with this process's own.
+async function sendFresh(now: Date) {
+  expect(alive()).toBe(true);
+  const child = spawn(
+    apiBin("tsx"),
+    ["test/stock-alert-sender-child.ts", history, now.toISOString()],
+    { cwd: API_ROOT, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  child.stdin.end(receiver.url);
+  const [stdout, stderr, [code]] = await Promise.all([
+    text(child.stdout),
+    text(child.stderr),
+    once(child, "close"),
+  ]);
+  printed.push(stdout, stderr);
+  expect(code).toBe(0);
+  expect(alive()).toBe(true);
+}
+
+// Loads a stock file dated `date` as a server whose clock says so would.
+async function importAt(date: Date, contents = "[]", slug = downtown) {
+  const path = join(root, "stock.json");
+  writeFileSync(path, contents);
+  utimesSync(path, date, date);
+  vi.useFakeTimers({ toFake: ["Date"], now: date });
+  try {
+    return (await importStockFile(database.db, slug, path)).status;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+// Only a new generation counts as a publication.
+const publish = () => {
+  const generation = randomBytes(32).toString("hex");
+  return database.rows(sql`UPDATE search_publication
+    SET published_revision = revision, generation = ${generation}`);
+};
+
+// What a shop's nth opening and its recovery should say, from its due day and times alone.
+const DUE = ["2026-11-02", "2026-11-03", "2026-11-04"];
+const alerting = (uid: string, due: string, since: Date, what = "Missed stock delivery") => ({
+  alert_uid: uid,
+  title: `${what}: ${slugOf(uid)}, due ${due}`,
+  state: "alerting",
+  message: `Open since ${since.toISOString()}.`,
+});
+const cleared = (
+  uid: string,
+  due: string,
+  since: Date,
+  until: Date,
+  what = "Missed stock delivery",
+) => ({
+  alert_uid: uid,
+  title: `Cleared: ${what}: ${slugOf(uid)}, due ${due}`,
+  state: "ok",
+  message: `Open from ${since.toISOString()} to ${until.toISOString()}.`,
+});
+const uidsOf = (slug = downtown) =>
+  rowsOf(slug)
+    .filter(({ event }) => event === "alert")
+    .map(({ id }) => `stock:${slug}:${id}`);
+const opened = [2, 3, 4].map((day) => at(day, "12:01"));
+
+// Misses the delivery on all three days, sending each day's alert that day.
+async function missThreeDays(slugs = [downtown]) {
+  for (const now of opened) {
+    for (const slug of slugs) expect((await check(now, slug)).issue).toBe("missed");
+    await drain(now);
+  }
+}
+const expectedAlerts = (slug = downtown) =>
+  uidsOf(slug).map((uid, n) => alerting(uid, DUE[n]!, opened[n]!));
+const expectedClears = (until: Date, slug = downtown) =>
+  uidsOf(slug).map((uid, n) => cleared(uid, DUE[n]!, opened[n]!, until));
+const of = (slug: string) => accepted().filter(({ alert_uid }) => slugOf(alert_uid) === slug);
+
+it(
+  "AC1 opens once on each of three missed days",
+  async () => {
+    for (const [n, now] of opened.entries()) {
+      const day = n + 2;
+      for (const time of [now, at(day, "12:06"), at(day + 1, "11:59")]) {
+        expect(await check(time)).toMatchObject({ issue: "missed", due: DUE[n] });
+        await drain(time);
+        expect(attempts()).toHaveLength(n + 1);
+      }
+    }
+    const uids = attempts().map(({ notice }) => notice!.alert_uid);
+    expect(new Set(uids).size).toBe(3);
+    expect(uids).toEqual(uidsOf());
+    expect(accepted()).toEqual(
+      uids.map((uid, n) => alerting(uid, `2026-11-0${n + 2}`, opened[n]!)),
+    );
+    expect(openGroups()).toEqual({ [downtown]: uids });
+  },
+  TIMEOUT,
+);
+
+it(
+  "AC2 closes all three after publication",
+  async () => {
+    await missThreeDays();
+    const uids = uidsOf();
+    expect(uids).toHaveLength(3);
+    expect(await importAt(at(4, "12:30"))).toBe("succeeded");
+    expect((await check(at(4, "12:31"))).issue).toBe("unconfirmed");
+    await drain(at(4, "12:31"));
+    expect(attempts()).toHaveLength(3);
+    expect(openGroups()).toEqual({ [downtown]: uids });
+
+    await publish();
+    const healthy = at(4, "12:46");
+    expect((await check(healthy)).issue).toBeNull();
+    expect((await check(at(4, "12:51"))).issue).toBeNull();
+    const rested = await drain(at(4, "12:51"));
+    const all = [...expectedAlerts(), ...expectedClears(healthy)];
+    expect(all).toHaveLength(6);
+    expect(accepted()).toEqual(all);
+    expect(openGroups()).toEqual({ [downtown]: [] });
+
+    expect((await check(at(4, "14:01"))).issue).toBeNull();
+    expect(rowsOf()).toHaveLength(6);
+    expect(rested < at(4, "14:01")).toBe(true);
+    await drain(at(4, "14:01"));
+    expect(attempts()).toHaveLength(6);
+  },
+  TIMEOUT,
+);
+
+it(
+  "AC3 preserves a single missed day",
+  async () => {
+    const since = at(2, "12:01");
+    const healthy = at(2, "12:16");
+    await check(since);
+    await check(at(2, "12:06"));
+    expect(await importAt(at(2, "12:10"))).toBe("succeeded");
+    await publish();
+    expect((await check(healthy)).issue).toBeNull();
+    const [uid] = uidsOf();
+    const alert = alerting(uid!, "2026-11-02", since);
+    expect(await send(at(2, "12:17"))).toBe(true);
+    expect(accepted()).toEqual([alert]);
+    // Too soon after the alert.
+    await send(new Date(at(2, "12:17").getTime() + 10_000));
+    expect(accepted()).toHaveLength(1);
+    await drain(at(2, "12:17"));
+    expect(attempts().map(({ notice }) => notice)).toEqual([
+      alert,
+      cleared(uid!, "2026-11-02", since, healthy),
+    ]);
+    expect(openGroups()).toEqual({ [downtown]: [] });
+  },
+  TIMEOUT,
+);
+
+it(
+  "AC4 isolates two overdue shops",
+  async () => {
+    const both = [downtown, midtown];
+    await missThreeDays(both);
+    expect(new Set(accepted().map(({ alert_uid }) => alert_uid)).size).toBe(6);
+    for (const slug of both) expect(of(slug)).toEqual(expectedAlerts(slug));
+    const recover = async (slug: string, time: string) => {
+      const healthy = at(4, time);
+      expect(await importAt(new Date(healthy.getTime() - MINUTE), "[]", slug)).toBe("succeeded");
+      await publish();
+      const found = [];
+      for (const each of both) found.push((await check(healthy, each)).issue);
+      await drain(healthy);
+      return { healthy, found };
+    };
+    const first = await recover(downtown, "13:01");
+    expect(first.found).toEqual([null, "missed"]);
+    const downtownAll = [...expectedAlerts(), ...expectedClears(first.healthy)];
+    expect(of(downtown)).toEqual(downtownAll);
+    expect(of(midtown)).toEqual(expectedAlerts(midtown));
+    expect(openGroups()).toEqual({ [downtown]: [], [midtown]: uidsOf(midtown) });
+    expect(uidsOf(midtown)).toHaveLength(3);
+
+    const second = await recover(midtown, "14:01");
+    expect(second.found).toEqual([null, null]);
+    expect(of(downtown)).toEqual(downtownAll);
+    expect(of(midtown)).toEqual([
+      ...expectedAlerts(midtown),
+      ...expectedClears(second.healthy, midtown),
+    ]);
+    expect(attempts()).toHaveLength(12);
+    expect(openGroups()).toEqual({ [downtown]: [], [midtown]: [] });
+  },
+  TIMEOUT,
+);
+
+it(
+  "AC5 drains a full day of receiver failures in order",
+  async () => {
+    await check(opened[0]!);
+    await drain(opened[0]!);
+    expect(accepted()).toHaveLength(1);
+
+    answerWith("500");
+    const down = { from: at(3, "12:00").getTime(), until: at(4, "12:10").getTime() };
+    expect(down.until - down.from).toBeGreaterThan(DAY);
+    const healthy = at(4, "12:06");
+    const tried: number[] = [];
+    for (let now = down.from; now <= down.until; now += MINUTE) {
+      if (now === opened[1]!.getTime()) await check(opened[1]!);
+      if (now === opened[2]!.getTime()) await check(opened[2]!);
+      if (now === healthy.getTime()) {
+        expect(await importAt(at(4, "12:05"))).toBe("succeeded");
+        await publish();
+        expect((await check(healthy)).issue).toBeNull();
+      }
+      const before = attempts().length;
+      expect(await send(new Date(now))).toBe(true);
+      if (attempts().length > before) tried.push(now);
+    }
+    const uids = uidsOf();
+    expect(uids).toHaveLength(3);
+    // At least every five minutes for the whole day, and nothing but the first of the queue.
+    const gaps = [down.from, ...tried, down.until].map((now, n, all) => now - (all[n - 1] ?? now));
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(5 * MINUTE);
+    const failed = attempts().slice(1);
+    expect(failed).toHaveLength(tried.length);
+    expect(new Set(failed.map(({ answer }) => answer))).toEqual(new Set(["500"]));
+    expect(new Set(failed.map(({ notice }) => JSON.stringify(notice)))).toEqual(
+      new Set([JSON.stringify(alerting(uids[1]!, DUE[1]!, opened[1]!))]),
+    );
+    expect(accepted()).toHaveLength(1);
+    const { sent, failures } = progressOf();
+    expect(failures).toBe(tried.length);
+    const pending = rowsOf().filter(({ id }) => !sent.includes(id));
+    expect(pending.map(({ event }) => event)).toEqual([
+      "alert",
+      "alert",
+      ...Array(3).fill("recovery"),
+    ]);
+
+    answerWith("ok");
+    const lastTry = tried.at(-1)!;
+    await send(new Date(lastTry + 4 * MINUTE));
+    expect(accepted()).toHaveLength(1);
+    await drain(new Date(lastTry + 4 * MINUTE));
+    expect(accepted()).toEqual([...expectedAlerts(), ...expectedClears(healthy)]);
+    expect(openGroups()).toEqual({ [downtown]: [] });
+  },
+  TIMEOUT,
+);
+
+it(
+  "AC6 resumes from durable files at every boundary",
+  async () => {
+    const minutes = (from: Date, count: number) => new Date(from.getTime() + count * MINUTE);
+    const states = () => accepted().map(({ state }) => state);
+    await check(opened[0]!);
+    await sendFresh(minutes(opened[0]!, 1));
+    expect(states()).toEqual(["alerting"]);
+    // After confirmed A.
+    await sendFresh(minutes(opened[0]!, 2));
+    await check(at(2, "12:06"));
+    expect(attempts()).toHaveLength(1);
+
+    // After refusing B.
+    answerWith("500");
+    await check(opened[1]!);
+    await sendFresh(minutes(opened[1]!, 1));
+    expect(attempts()).toHaveLength(2);
+    expect(progressOf()).toMatchObject({ sent: [rowsOf()[0]!.id], failures: 1 });
+    await sendFresh(minutes(opened[1]!, 2));
+    expect(attempts()).toHaveLength(3);
+    expect(progressOf()).toMatchObject({ sent: [rowsOf()[0]!.id], failures: 2 });
+
+    // Between days.
+    answerWith("ok");
+    await sendFresh(minutes(opened[1]!, 5));
+    expect(states()).toEqual(["alerting", "alerting"]);
+    await check(opened[2]!);
+    await sendFresh(minutes(opened[2]!, 1));
+
+    // After writing all recoveries.
+    const healthy = at(4, "12:16");
+    expect(await importAt(at(4, "12:10"))).toBe("succeeded");
+    await publish();
+    expect((await check(healthy)).issue).toBeNull();
+    const whole = rowsOf();
+    expect(whole).toHaveLength(6);
+    await check(minutes(healthy, 1));
+    expect(rowsOf()).toEqual(whole);
+
+    // After confirmed ok A. Then the middle recovery is refused.
+    await sendFresh(minutes(healthy, 2));
+    expect(accepted()).toEqual([...expectedAlerts(), expectedClears(healthy)[0]]);
+    await check(minutes(healthy, 3));
+    expect(rowsOf()).toEqual(whole);
+    answerWith("500");
+    await sendFresh(minutes(healthy, 4));
+    expect(attempts().at(-1)).toEqual({
+      at: expect.any(String),
+      answer: "500",
+      notice: expectedClears(healthy)[1],
+    });
+    const four = whole.slice(0, 4).map(({ id }) => id);
+    expect(progressOf()).toMatchObject({ sent: four, failures: 1 });
+
+    answerWith("ok");
+    await sendFresh(minutes(healthy, 6));
+    expect(progressOf()).toMatchObject({
+      sent: whole.slice(0, 5).map(({ id }) => id),
+      failures: 0,
+    });
+    await sendFresh(minutes(healthy, 7));
+    const all = [...expectedAlerts(), ...expectedClears(healthy)];
+    expect(accepted()).toEqual(all);
+    const total = attempts().length;
+    await sendFresh(minutes(healthy, 60));
+    await check(minutes(healthy, 60));
+    await drain(minutes(healthy, 60));
+    expect(attempts()).toHaveLength(total);
+    expect(accepted()).toEqual(all);
+    expect(progressOf().sent).toEqual(whole.map(({ id }) => id));
+    expect(openGroups()).toEqual({ [downtown]: [] });
+  },
+  TIMEOUT,
+);
+
+it(
+  "AC7 sends only the formatted webhook fields",
+  async () => {
+    // Every notice is refused once before it is taken.
+    const twice = async (from: Date) => {
+      answerWith("500");
+      await send(new Date(from.getTime() + MINUTE));
+      answerWith("ok");
+      await send(new Date(from.getTime() + 2 * MINUTE));
+    };
+    await check(opened[0]!);
+    await twice(opened[0]!);
+    // From the second day a rejected file is the reported cause, and the day is still missed.
+    expect(await importAt(at(3, "11:00"), "private-text")).toBe("failed");
+    for (const now of opened.slice(1)) {
+      expect((await check(now)).issue).toBe("failed-save");
+      await twice(now);
+    }
+    const healthy = at(4, "12:31");
+    expect(await importAt(at(4, "12:30"))).toBe("succeeded");
+    await publish();
+    expect((await check(healthy)).issue).toBeNull();
+    for (const n of [0, 1, 2]) await twice(new Date(healthy.getTime() + n * 5 * MINUTE));
+
+    const uids = uidsOf();
+    expect(uids).toHaveLength(3);
+    const kinds = [
+      "Missed stock delivery",
+      "Stock delivery problem (failed-save)",
+      "Stock delivery problem (failed-save)",
+    ];
+    const bodies = [
+      ...uids.map((uid, n) => alerting(uid, DUE[n]!, opened[n]!, kinds[n])),
+      ...uids.map((uid, n) => cleared(uid, DUE[n]!, opened[n]!, healthy, kinds[n])),
+    ];
+    // Whole bodies, so a field more would fail.
+    expect(attempts().map(({ answer, notice }) => [answer, notice])).toStrictEqual(
+      bodies.flatMap((body) => [
+        ["500", body],
+        ["ok", body],
+      ]),
+    );
+    expect(openGroups()).toEqual({ [downtown]: [] });
+  },
+  TIMEOUT,
+);
+
+it(
+  "AC8 keeps the receiver address out of output and files",
+  async () => {
+    // Says only whether it was found, so a failure can't print the address.
+    const leaks = () => {
+      const saved = [history, inbox].flatMap((folder) =>
+        readdirSync(folder).map((name) => name + readFileSync(join(folder, name), "utf8")),
+      );
+      const everything = [...printed, ...saved].join("\n");
+      return receiver.hidden.some((part) => everything.includes(part));
+    };
+    let now = opened[0]!;
+    const minutesLater = (count: number) => (now = new Date(now.getTime() + count * MINUTE));
+    for (const day of opened) await check(day);
+    now = opened[2]!;
+    for (const [mode, count, says] of [
+      ["ok", 1, "delivered."],
+      ["500", 1, "not delivered, HTTP 500. Failed tries: 1."],
+      ["302", 2, "not delivered, HTTP 302. Failed tries: 2."],
+      ["slow", 3, "not delivered, no answer in 10 seconds. Failed tries: 3."],
+      ["ok", 5, "delivered."],
+      ["ok", 1, "delivered."],
+    ] as const) {
+      answerWith(mode);
+      const before = attempts().length;
+      await sendFresh(minutesLater(count));
+      expect(attempts()).toHaveLength(before + 1);
+      expect(printed.join("\n").trimEnd().endsWith(says)).toBe(true);
+      expect(leaks()).toBe(false);
+    }
+    expect(attempts().map(({ answer }) => answer)).toEqual([
+      "ok",
+      "500",
+      "302",
+      "slow",
+      "ok",
+      "ok",
+    ]);
+    expect(accepted()).toEqual(expectedAlerts());
+    expect(accepted()).toHaveLength(3);
+
+    const { child, said } = receiver;
+    child.kill();
+    printed.push(await said);
+    expect(leaks()).toBe(false);
+  },
+  TIMEOUT,
+);

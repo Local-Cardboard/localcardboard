@@ -8,7 +8,12 @@ import { connectForImport } from "@/db/import-client";
 import { rows, type Db } from "@/db/query";
 import { errorMessage } from "@/lib/error-message";
 import { shopSlug } from "@/lib/shop-file";
-import { replaceFile, STOCK_ALERT_DIRECTORY, stockAlertRecord } from "@/lib/stock-alert-file";
+import {
+  pairStockAlerts,
+  replaceFile,
+  STOCK_ALERT_DIRECTORY,
+  type StockAlert,
+} from "@/lib/stock-alert-file";
 import { STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 
 type ImportService = "running" | "failed" | "unavailable";
@@ -113,6 +118,18 @@ async function readDeliveryWithService(db: Db, source: string, window: StockChec
   return { found, service };
 }
 
+// The last record, and this shop's alerts that no recovery has closed, oldest first.
+function readIncident(history: string, source: string) {
+  let last: StockAlert | undefined;
+  const open = new Set<StockAlert>();
+  for (const { record, opened } of pairStockAlerts(history)) {
+    last = record;
+    if (record.event === "alert" && record.source === source) open.add(record);
+    else if (record.event === "recovery" && opened) open.delete(opened);
+  }
+  return { last, open: [...open] };
+}
+
 export async function checkStock(db: Db, window: StockCheck) {
   const source = stockImportSource(window.slug);
   const file = join(window.directory, window.slug + ".jsonl");
@@ -130,20 +147,26 @@ export async function checkStock(db: Db, window: StockCheck) {
     const status = { source, checkedAt: now, ...times, issue };
 
     const history = existsSync(file) ? readFileSync(file, "utf8").trimEnd() : "";
-    const last = history.split("\n").at(-1);
-    const previous = last ? stockAlertRecord.parse(JSON.parse(last)) : null;
+    const { last, open } = readIncident(history, source);
     // The lock puts the checks in order, not the clock, which can be set back. A small step waits
     // for the next check, or it could undo the 6 am deadline for a moment. After a larger one, such
     // as a wrong clock put right, waiting for the last record's time would lose every alert until
     // then.
-    const setBackMs = previous ? previous.checkedAt.getTime() - now.getTime() : 0;
+    const setBackMs = last ? last.checkedAt.getTime() - now.getTime() : 0;
     if (setBackMs > 0 && setBackMs < CHECK_INTERVAL_MS) return status;
-    const wasOpen = previous?.event === "alert";
-    const incidentChanged = issue !== "publishing" && wasOpen !== (issue !== null);
-    if (incidentChanged) {
-      const event = issue ? "alert" : "recovery";
-      const record = JSON.stringify({ id: randomUUID(), event, ...status });
-      replaceFile(file, (history && history + "\n") + record + "\n");
+    if (issue === "publishing") return status;
+    // Each missed day gets an alert of its own, so acknowledging one day's can't silence the next.
+    // That goes by the day and not by the issue, as a rejected file hides that the day is missed.
+    // Any other problem gets one alert until it clears, which closes every alert at once.
+    const opens = open.length === 0 || (missed && !open.some(({ due }) => due === status.due));
+    const added = issue
+      ? opens
+        ? [{ id: randomUUID(), event: "alert", ...status }]
+        : []
+      : open.map(({ id }) => ({ id: randomUUID(), event: "recovery", ...status, closes: id }));
+    if (added.length > 0) {
+      const lines = added.map((record) => JSON.stringify(record) + "\n").join("");
+      replaceFile(file, (history && history + "\n") + lines);
     }
     return status;
   };

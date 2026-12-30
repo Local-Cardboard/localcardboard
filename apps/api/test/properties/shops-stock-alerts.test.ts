@@ -41,10 +41,12 @@ describe("a stock alert recorded on the server", () => {
       { weight: 9, arbitrary: fc.integer({ min: 1, max: 600 }) },
       { weight: 1, arbitrary: fc.integer({ min: -600, max: 0 }) },
     ),
-    // Records added before this run, each for one of the shops.
+    // What checks recorded before this run, each for one of the shops: a missed day or another
+    // problem, or a delivery, which closes every alert the shop has open.
     added: fc.array(
       fc.record({
         shop: fc.nat(2),
+        found: fc.constantFrom("missed", "missed", "missed", "failed-save", "healthy", "healthy"),
         minutes: fc.oneof(
           { weight: 3, arbitrary: fc.integer({ min: 1, max: 3 }) },
           // The clock can be set back here too, onto another record's time or before it.
@@ -75,6 +77,22 @@ describe("a stock alert recorded on the server", () => {
     outcomes: fc.tuple(outcome, outcome, outcome),
   });
 
+  type Step = typeof step extends fc.Arbitrary<infer T> ? T : never;
+  // Two shops miss three days and get their delivery. The receiver is down for one of them.
+  const threeDays = (edited: Step["edited"]): [Step[], string, boolean, [number, number][]] => {
+    const days = ["missed", "failed-save", "missed", "healthy"] as const;
+    const added = [0, 1].flatMap((shop) => days.map((found) => ({ shop, minutes: 1, found })));
+    return [
+      [
+        { seconds: 1, added, edited: null, outcomes: [200, 500, 200] },
+        { seconds: 60, added: [], edited, outcomes: [200, 500, 200] },
+      ],
+      `https://x.example/${SECRET}`,
+      false,
+      [[3, 2]],
+    ];
+  };
+
   // (#1167) Alerts stayed in a file on the server.
   it("reaches the receiver, once and in order, each recovery with its alert's ID, and never shows the address", async () => {
     await fc.assert(
@@ -95,9 +113,12 @@ describe("a stock alert recorded on the server", () => {
           interface Row {
             event: "alert" | "recovery";
             checkedAt: string;
+            due: string;
+            issue: string | null;
             text: string;
-            // An alert's alert_uid
-            uid: string;
+            id: string;
+            // The one alert that a recovery was written for. An older version named none.
+            closes?: Row;
           }
           // What each shop's file holds, every record it ever had and those the receiver accepted.
           const files = new Map<string, Row[]>();
@@ -114,40 +135,94 @@ describe("a stock alert recorded on the server", () => {
                 .map(({ text }) => `${text}\n`)
                 .join(""),
             );
-          const record = (slug: string, minutes: number, older = false) => {
-            const at = (clocks.get(slug) ?? Date.parse("2026-11-01T12:01:00Z")) + minutes * MINUTE;
-            clocks.set(slug, at);
-            // An older version's progress can't tell a newer record with the same time from its own
-            // last one, so the two never share one here.
-            const checkedAt = new Date(at + (older ? 0 : 1)).toISOString();
-            const id = older ? undefined : `id-${written.get(slug)?.length ?? 0}`;
-            const event = files.get(slug)?.at(-1)?.event === "alert" ? "recovery" : "alert";
-            const issue = event === "alert" ? "missed" : null;
-            const source = `stock:${slug}`;
-            const uid = `${source}:${id ?? checkedAt}`;
-            const text = JSON.stringify({ id, event, source, checkedAt, due: "2026-11-01", issue });
-            const row: Row = { event, checkedAt, text, uid };
-            add(files, slug, row);
-            add(written, slug, row);
+          const edited = new Set<string>();
+          const write = (slug: string, row: Omit<Row, "text">, older = false) => {
+            const { closes, id, ...fields } = row;
+            const names = { id: older ? undefined : id, closes: closes?.id };
+            const text = JSON.stringify({ ...names, source: `stock:${slug}`, ...fields });
+            const saved: Row = { ...row, text };
+            for (const map of [files, written]) add(map, slug, saved);
             save(slug);
           };
-          // What the receiver should get, in the file's order. A recovery closes the last alert
-          // before it, and gets no notice without one.
+          const tick = (slug: string, minutes: number) => {
+            const at = (clocks.get(slug) ?? Date.parse("2026-11-01T12:01:00Z")) + minutes * MINUTE;
+            clocks.set(slug, at);
+            return at;
+          };
+          // An older version had one alert open at a time.
+          const recordOlder = (slug: string) => {
+            const checkedAt = new Date(tick(slug, 1)).toISOString();
+            const alert = files.get(slug)?.at(-1)?.event !== "alert";
+            const event = alert ? "alert" : "recovery";
+            const issue = alert ? "missed" : null;
+            write(slug, { id: checkedAt, event, checkedAt, due: "2026-10-31", issue }, true);
+          };
+          // The alert that a row of the file is about, if the file still has it.
+          const alertOf = (rows: Row[], at: number) => {
+            const earlier = rows.slice(0, at).filter(({ event }) => event === "alert");
+            const { event, closes } = rows[at]!;
+            if (event === "alert") return rows[at];
+            return closes ? earlier.find(({ id }) => id === closes.id) : earlier.at(-1);
+          };
+          const stillOpen = (rows: Row[]) => {
+            const closed = rows.flatMap(({ event }, at) =>
+              event === "recovery" ? [alertOf(rows, at)] : [],
+            );
+            return rows.filter((row) => row.event === "alert" && !closed.includes(row));
+          };
+          const record = (slug: string, minutes: number, found: string) => {
+            // An older version's progress can't tell a newer record with the same time from its own
+            // last one, so the two never share one here.
+            const checkedAt = new Date(tick(slug, minutes) + 1).toISOString();
+            const nth = written.get(slug)?.length ?? 0;
+            const due = `2026-11-${String(nth + 1).padStart(2, "0")}`;
+            const open = stillOpen(files.get(slug) ?? []);
+            if (found !== "healthy")
+              write(slug, { id: `id-${nth}`, event: "alert", checkedAt, due, issue: found });
+            else
+              for (const [n, closes] of open.entries())
+                write(slug, {
+                  ...{ id: `id-${nth + n}`, event: "recovery", checkedAt, due, issue: null },
+                  closes,
+                });
+          };
+          // What the receiver should get, in the file's order. A recovery gets no notice without the
+          // alert it closes, and never closes another.
           const notices = (slug: string) =>
             files.get(slug)!.flatMap((row, at, rows) => {
-              if (row.event === "alert") return [{ row, notice: `alerting ${row.uid}` }];
-              const opened = rows.slice(0, at).findLast(({ event }) => event === "alert");
-              return opened ? [{ row, notice: `ok ${opened.uid}` }] : [];
+              const alert = alertOf(rows, at);
+              if (!alert) return [];
+              const what =
+                alert.issue === "missed"
+                  ? "Missed stock delivery"
+                  : `Stock delivery problem (${alert.issue})`;
+              const title = `${what}: ${slug}, due ${alert.due}`;
+              const opens = row === alert;
+              const notice = {
+                alert_uid: `stock:${slug}:${alert.id}`,
+                title: opens ? title : `Cleared: ${title}`,
+                state: opens ? "alerting" : "ok",
+                message: opens
+                  ? `Open since ${alert.checkedAt}.`
+                  : `Open from ${alert.checkedAt} to ${row.checkedAt}.`,
+              };
+              return [{ row, notice }];
             });
           for (const [shop, [count, sent]] of before.entries()) {
             const slug = `test-shop-${shop}`;
-            for (let n = 0; n < count; n++) record(slug, 1, true);
+            for (let n = 0; n < count; n++) recordOlder(slug);
             const passed = (files.get(slug) ?? []).slice(0, sent);
             const last = passed.at(-1);
             if (!last) continue;
             accepted.set(slug, passed);
             const progress = { sentThrough: last.checkedAt, triedAt: last.checkedAt, failures: 0 };
             writeFileSync(join(directory, `${slug}.sent.json`), JSON.stringify(progress));
+          }
+          // The groups the receiver has open. An older version's notices opened some already.
+          const opened = new Map<string, Set<string>>();
+          for (const [slug, rows] of accepted) {
+            const open = stillOpen(rows).map(({ id }) => `stock:${slug}:${id}`);
+            opened.set(slug, new Set(open));
           }
           let now = Date.parse("2026-11-01T12:30:00Z");
           const run = async (outcomes: readonly Outcome[]) => {
@@ -160,15 +235,15 @@ describe("a stock alert recorded on the server", () => {
               url,
               now: new Date(now),
               send: async (address, init) => {
-                const { alert_uid: uid, state } = JSON.parse(init!.body as string) as {
+                const notice = JSON.parse(init!.body as string) as {
                   alert_uid: string;
                   state: string;
                 };
-                const slug = uid.split(":")[1]!;
+                const slug = notice.alert_uid.split(":")[1]!;
                 asked.push(slug);
                 const had = accepted.get(slug) ?? [];
                 const next = notices(slug).find(({ row }) => !had.includes(row));
-                requests.push([address, init!.redirect, `${state} ${uid}`]);
+                requests.push([address, init!.redirect, notice]);
                 due.push([url, "manual", next?.notice]);
                 const outcome = outcomes[Number(slug.at(-1))]!;
                 if (outcome === "timeout")
@@ -178,7 +253,14 @@ describe("a stock alert recorded on the server", () => {
                     cause: Object.assign(new Error(`connect ${url}`), { code: "ECONNREFUSED" }),
                   });
                 if (outcome === "quotes the address") throw new Error(`can't reach ${url}`);
-                if (next && accepts(outcome)) add(accepted, slug, next.row);
+                if (next && accepts(outcome)) {
+                  add(accepted, slug, next.row);
+                  const groups = opened.get(slug) ?? new Set();
+                  opened.set(slug, groups);
+                  if (notice.state === "alerting") groups.add(notice.alert_uid);
+                  else requests.push([groups.delete(notice.alert_uid)]);
+                  if (notice.state === "ok") due.push([true]);
+                }
                 return new Response(null, { status: outcome });
               },
             });
@@ -188,14 +270,16 @@ describe("a stock alert recorded on the server", () => {
             expect(ran).toBe(!broken);
           };
 
-          for (const { seconds, added, edited, outcomes } of steps) {
-            for (const { shop, minutes } of added) record(`test-shop-${shop}`, minutes);
-            const slug = `test-shop-${edited?.shop}`;
-            if (edited && files.has(slug)) {
+          for (const { seconds, added, edited: edit, outcomes } of steps) {
+            for (const { shop, minutes, found } of added)
+              record(`test-shop-${shop}`, minutes, found);
+            const slug = `test-shop-${edit?.shop}`;
+            if (edit && files.has(slug)) {
               const rows = files.get(slug)!;
+              edited.add(slug);
               files.set(
                 slug,
-                rows.filter((_, at) => edited.keeps(at, rows.length)),
+                rows.filter((_, at) => edit.keeps(at, rows.length)),
               );
               save(slug);
             }
@@ -213,6 +297,11 @@ describe("a stock alert recorded on the server", () => {
             const got = accepted.get(slug) ?? [];
             for (const { row } of notices(slug)) expect(got).toContain(row);
             expect(got).toEqual(rows.filter((row) => got.includes(row)));
+            // No group stays open but those of alerts that no recovery has closed yet.
+            if (!edited.has(slug))
+              expect([...(opened.get(slug) ?? [])]).toEqual(
+                stillOpen(rows).map(({ id }) => `stock:${slug}:${id}`),
+              );
           }
           const saved = readdirSync(directory).map((name) =>
             readFileSync(join(directory, name), "utf8"),
@@ -228,7 +317,7 @@ describe("a stock alert recorded on the server", () => {
             [
               {
                 seconds: 1,
-                added: [{ shop: 0, minutes: 1 }],
+                added: [{ shop: 0, minutes: 1, found: "missed" }],
                 edited: null,
                 outcomes: [200, 200, 200],
               },
@@ -237,6 +326,9 @@ describe("a stock alert recorded on the server", () => {
             false,
             [],
           ],
+          threeDays(null),
+          // Someone deletes the middle alert, whose recovery may not close a neighbour.
+          threeDays({ shop: 0, keeps: (at: number) => at !== 1 }),
         ],
       },
     );

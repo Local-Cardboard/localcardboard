@@ -455,7 +455,8 @@ describe("after the clock is set back", () => {
     return notices;
   };
   // The alert_uid of the nth incident recorded.
-  const uid = (nth: number) => `stock:test-downtown:${events()[2 * nth - 2].id}`;
+  const uid = (nth: number) =>
+    `stock:test-downtown:${events().filter(({ event }) => event === "alert")[nth - 1].id}`;
 
   it("onto a record's own time, still sends the change", async () => {
     const at = "2026-11-01T12:01:00.000Z";
@@ -489,18 +490,37 @@ describe("after the clock is set back", () => {
     expect(await importAt("2026-12-01T12:00:00Z", file("2026-12-01T10:00:00Z"))).toBe("succeeded");
     await publish("a");
     expect((await check(downtown, "2026-12-01T12:01:00Z")).issue).toBeNull();
-    for (const day of ["02", "03"]) {
+    for (const day of ["02", "03", "04"]) {
       const delivery = file(`2026-11-${day}T10:00:00Z`);
       expect(await importAt(`2026-11-${day}T12:00:00Z`, delivery)).toBe("failed");
-      expect((await check(downtown, `2026-11-${day}T12:01:00Z`)).issue).toBe("missed");
+      for (const time of ["12:01", "12:06", "23:01"])
+        expect((await check(downtown, `2026-11-${day}T${time}:00Z`)).issue).toBe("missed");
     }
-    const alert = { event: "alert", issue: "missed", due: "2026-11-02" };
-    expect(events()).toMatchObject([alert]);
+    const alerts = ["02", "03", "04"].map((day) => ({
+      event: "alert",
+      issue: "missed",
+      due: `2026-11-${day}`,
+    }));
+    expect(events()).toMatchObject(alerts);
+    const ids = events().map(({ id }) => id);
+    expect(new Set(ids).size).toBe(3);
     // The date comes, and the next file loads again.
     expect(await importAt("2026-12-02T12:00:00Z", file("2026-12-02T10:00:00Z"))).toBe("succeeded");
     await publish("b");
     expect((await check(downtown, "2026-12-02T12:01:00Z")).issue).toBeNull();
-    expect(events()).toMatchObject([alert, { event: "recovery" }]);
+    // The days between, which no check saw, get no alert.
+    expect(events()).toMatchObject([
+      ...alerts,
+      ...ids.map((closes) => ({
+        event: "recovery",
+        closes,
+        checkedAt: "2026-12-02T12:01:00.000Z",
+      })),
+    ]);
+    expect(await sent()).toEqual([
+      ...[1, 2, 3].map((nth) => `alerting ${uid(nth)}`),
+      ...[1, 2, 3].map((nth) => `ok ${uid(nth)}`),
+    ]);
   });
 
   it("by a month, clears a rejected file dated ahead once another one loads", async () => {
@@ -541,6 +561,190 @@ describe("after the clock is set back", () => {
     expect(await sent()).toEqual([`alerting ${uid(1)}`]);
     expect(before).not.toBe(`alerting ${uid(1)}`);
   });
+});
+
+describe("a shop that stays overdue", () => {
+  const at = (time: string) => check(downtown, `2026-11-${time}:00Z`);
+  const alerts = () => events().filter(({ event }) => event === "alert");
+  const dues = () => alerts().map(({ due }) => due.slice(-2));
+  const recover = async (delivery: string) => {
+    await importStockFile(database.db, downtown, file(`2026-11-${delivery}:00Z`));
+    await publish("a");
+  };
+  const seed = (...rows: object[]) =>
+    writeFileSync(
+      join(directory, downtown + ".jsonl"),
+      rows.map((row) => JSON.stringify(row) + "\n").join(""),
+    );
+  const row = (event: "alert" | "recovery", checkedAt: string, more: object = {}) => ({
+    event,
+    source: "stock:test-downtown",
+    checkedAt,
+    due: checkedAt.slice(0, 10),
+    issue: event === "alert" ? "missed" : null,
+    ...more,
+  });
+
+  it.each([
+    ["on ordinary days", "2026-06-10T11:00:00Z", "2026-06-11T11:00:00Z", "2026-06-11"],
+    [
+      "as daylight saving time starts",
+      "2026-03-07T12:00:00Z",
+      "2026-03-08T11:00:00Z",
+      "2026-03-08",
+    ],
+    ["as daylight saving time ends", "2026-10-31T11:00:00Z", "2026-11-01T12:00:00Z", "2026-11-01"],
+  ])(
+    "alerts again from 6 am Central time %s, not a second earlier",
+    async (_, first, next, due) => {
+      const run = (time: number) =>
+        checkStock(database.db, { ...settings(), firstDay: "2026-01-01", now: new Date(time) });
+      await run(Date.parse(first));
+      const turn = Date.parse(next);
+      await run(turn - 1000);
+      expect(events()).toHaveLength(1);
+      await run(turn);
+      await run(turn + 1000);
+      expect(events()).toMatchObject([{ due: first.slice(0, 10) }, { due, issue: "missed" }]);
+      expect(events()).toHaveLength(2);
+    },
+  );
+
+  it("alerts only for the days a check saw", async () => {
+    for (const time of ["01T12:01", "03T12:01", "03T12:06"]) await at(time);
+    expect(dues()).toEqual(["01", "03"]);
+    // A clock set back onto a day that has its alert, and then onto one that has none.
+    await at("01T20:00");
+    expect(dues()).toEqual(["01", "03"]);
+    await at("02T12:01");
+    await at("03T12:11");
+    expect(dues()).toEqual(["01", "03", "02"]);
+    await recover("03T12:12");
+    await at("03T12:16");
+    expect(events().slice(3)).toMatchObject(alerts().map(({ id }) => ({ closes: id })));
+    expect(events()).toHaveLength(6);
+    // A new incident may be due on a day that an earlier one had.
+    await database.rows(sql`DELETE FROM stock_arrival`);
+    await at("03T12:30");
+    expect(dues()).toEqual(["01", "03", "02", "03"]);
+    expect(new Set(alerts().map(({ id }) => id)).size).toBe(4);
+  });
+
+  it("alerts each day even when a rejected file is the reported cause", async () => {
+    await at("01T12:01");
+    await importStockFile(database.db, downtown, file("2026-11-01T12:03:00Z", "broken"));
+    for (const time of ["01T12:06", "02T12:01", "02T12:06", "03T12:01"])
+      expect((await at(time)).issue).toBe("failed-save");
+    expect(events()).toMatchObject([
+      { due: "2026-11-01", issue: "missed" },
+      { due: "2026-11-02", issue: "failed-save" },
+      { due: "2026-11-03", issue: "failed-save" },
+    ]);
+    expect(events()).toHaveLength(3);
+  });
+
+  it.each(["failed-save", "failed-refresh", "unconfirmed"] as const)(
+    "alerts once for a delivery that is not overdue but %s, whatever day it is",
+    async (issue) => {
+      if (issue === "failed-refresh") services.set(downtownImport, "failed");
+      for (const day of ["01", "02", "03"]) {
+        await importStockFile(database.db, downtown, file(`2026-11-${day}T10:00:00Z`));
+        if (issue === "failed-save") {
+          await publish("a");
+          await importStockFile(database.db, downtown, file(`2026-11-${day}T10:30:00Z`, "broken"));
+        }
+        for (const time of ["12:01", "12:06"])
+          expect((await at(`${day}T${time}`)).issue).toBe(issue);
+        expect(events()).toMatchObject([{ event: "alert", issue, due: "2026-11-01" }]);
+      }
+      // Once the day is missed too, it gets its own.
+      expect((await at("04T12:01")).issue).not.toBeNull();
+      expect(dues()).toEqual(["01", "04"]);
+    },
+  );
+
+  it("keeps every alert open while the delivery publishes", async () => {
+    await at("01T12:01");
+    await at("02T12:01");
+    services.set(downtownImport, "running");
+    await importStockFile(database.db, downtown, file("2026-11-02T12:03:00Z"));
+    expect((await at("02T12:06")).issue).toBe("publishing");
+    expect(events()).toHaveLength(2);
+    await publish("a");
+    await at("02T12:11");
+    expect(events()).toHaveLength(4);
+  });
+
+  // Earlier versions kept one alert open for a whole incident. The oldest gave its records no ID.
+  it.each<[string, object, string]>([
+    ["an ID", { id: "old-3" }, "old-3"],
+    ["only a time", {}, "2026-11-01T12:01:00.001Z"],
+  ])("goes on from an incident an earlier version opened, with %s", async (_, id, closes) => {
+    const time = "2026-11-01T12:01:00.000Z";
+    // An earlier incident that began and ended, all but one record at the same time.
+    const older = "id" in id;
+    seed(
+      row("alert", older ? time : "2026-10-31T12:01:00.000Z", older ? { id: "old-1" } : {}),
+      row("recovery", time, older ? { id: "old-2" } : {}),
+      row("alert", time, id),
+    );
+    const before = readFileSync(join(directory, downtown + ".jsonl"), "utf8");
+    await at("01T12:06");
+    expect(events()).toHaveLength(3);
+    await at("02T12:01");
+    await recover("02T12:03");
+    await at("02T12:06");
+    expect(events().slice(3)).toMatchObject([
+      { event: "alert", due: "2026-11-02" },
+      { event: "recovery", closes },
+      { event: "recovery", closes: events()[3].id },
+    ]);
+    expect(readFileSync(join(directory, downtown + ".jsonl"), "utf8").startsWith(before)).toBe(
+      true,
+    );
+    await at("02T12:11");
+    expect(events()).toHaveLength(6);
+  });
+
+  it("closes what a recovery of an earlier version left open", async () => {
+    await at("01T12:01");
+    await at("02T12:01");
+    // An earlier version closes only the last alert.
+    seed(...events(), row("recovery", "2026-11-02T12:06:00.000Z", { id: "old" }));
+    await recover("02T12:03");
+    await at("02T12:11");
+    expect(events().slice(3)).toMatchObject([{ event: "recovery", closes: events()[0].id }]);
+    expect(events()).toHaveLength(4);
+  });
+
+  it("closes an alert whose recorded recovery names another", async () => {
+    const time = "2026-11-01T12:01:00.000Z";
+    seed(row("alert", time, { id: "a" }), row("recovery", time, { id: "r", closes: "gone" }));
+    await recover("01T12:03");
+    await at("01T12:06");
+    expect(events().slice(2)).toMatchObject([{ event: "recovery", closes: "a" }]);
+    await at("01T12:11");
+    expect(events()).toHaveLength(3);
+  });
+
+  it.runIf(hasRealPostgres)(
+    "records each day and each recovery once across concurrent checks",
+    async () => {
+      const overlap = (now: string) =>
+        Promise.all(
+          Array.from({ length: 4 }, () =>
+            connectForImport().withSession((db) => checkStock(db, settings(downtown, now))),
+          ),
+        );
+      for (const day of ["01", "02", "03"]) await overlap(`2026-11-${day}T12:01:00Z`);
+      expect(dues()).toEqual(["01", "02", "03"]);
+      expect(events()).toHaveLength(3);
+      await recover("03T12:03");
+      await overlap("2026-11-03T12:06:00Z");
+      expect(events().slice(3)).toMatchObject(alerts().map(({ id }) => ({ closes: id })));
+      expect(events()).toHaveLength(6);
+    },
+  );
 });
 
 // Some editors drop it.

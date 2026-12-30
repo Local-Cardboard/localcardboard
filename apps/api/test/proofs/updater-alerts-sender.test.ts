@@ -44,7 +44,7 @@ function replaceCall<T extends object, K extends keyof T>(module: T, name: K, ca
   };
 }
 
-/** Alerts and recoveries by turns, one a minute, as the check records them. */
+/** Alerts and recoveries by turns, one a minute, as an earlier version of the check recorded them. */
 const records = (count: number, shop = slug) =>
   Array.from({ length: count }, (_, at) => ({
     id: `id-${at}`,
@@ -54,6 +54,29 @@ const records = (count: number, shop = slug) =>
     due: "2026-11-01",
     issue: at % 2 ? null : "missed",
   }));
+/** Three missed days, then a delivery that closes all three at once, as the check records them. */
+const threeDays = () => {
+  const row = { source: `stock:${slug}`, due: "2026-11-01" };
+  const alerts = ["a", "b", "c"].map((id, at) => ({
+    ...{ ...row, id, event: "alert", issue: "missed", due: `2026-11-0${at + 1}` },
+    checkedAt: new Date(start + at * 24 * 60 * MINUTE).toISOString(),
+  }));
+  const checkedAt = new Date(start + 48 * 60 * MINUTE + 5 * MINUTE).toISOString();
+  const recoveries = alerts.map(({ id: closes }) => ({
+    ...{ ...row, id: `r-${closes}`, event: "recovery", issue: null, checkedAt, closes },
+  }));
+  return [...alerts, ...recoveries];
+};
+/** What the receiver gets for them, each recovery with its own alert's ID. */
+const THREE_DAYS = ["alerting", "ok"].flatMap((state) =>
+  ["a", "b", "c"].map((id) => `${state} stock:${slug}:${id}`),
+);
+/** What it gets for the first `count` of `records`, each recovery with the ID of the one before. */
+const byTurns = (count: number, shop = slug, older = false) =>
+  records(count, shop).map(({ event }, at, all) => {
+    const { id, checkedAt } = event === "alert" ? all[at]! : all[at - 1]!;
+    return `${event === "alert" ? "alerting" : "ok"} stock:${shop}:${older ? checkedAt : id}`;
+  });
 const historyFile = (shop = slug) => join(directory, `${shop}.jsonl`);
 const progressFile = (shop = slug) => join(directory, `${shop}.sent.json`);
 const record = (count: number, shop = slug, older = false) =>
@@ -67,7 +90,6 @@ const record = (count: number, shop = slug, older = false) =>
 interface Notice {
   alert_uid: string;
   state: "alerting" | "ok";
-  message: string;
 }
 /** One run of the sender at `now`. The receiver gets each notice, then `answer` says how it went. */
 async function send(now: number, answer = () => new Response("Ok.")) {
@@ -83,11 +105,7 @@ async function send(now: number, answer = () => new Response("Ok.")) {
   });
   return { good, received };
 }
-/** The record a notice is about. An alert's message has its own time, a recovery's also its end. */
-const placeOf = ({ state, message }: Notice) => {
-  const times = message.match(/\d{4}-[\d-]+T[\d:.]+Z/g)!;
-  return (Date.parse(times[state === "ok" ? 1 : 0]!) - start) / MINUTE;
-};
+const nameOf = ({ state, alert_uid }: Notice) => `${state} ${alert_uid}`;
 
 describe("a shop's notices", () => {
   const lost = () => {
@@ -115,7 +133,7 @@ describe("a shop's notices", () => {
     for (let order = 0; order < ends.length ** disturbed; order++) {
       record(COUNT);
       fs.rmSync(progressFile(), { force: true });
-      const heard: number[] = [];
+      const heard: string[] = [];
       for (let run = 0; run < disturbed + COUNT + 1; run++) {
         const end = ends[run < disturbed ? Math.floor(order / ends.length ** run) % 5 : 0]!;
         const restore = replaceCall(fs, "renameSync", (from, to) => {
@@ -126,13 +144,44 @@ describe("a shop's notices", () => {
         restore();
         expect(good).toBe(!(end.dies && received.length > 0));
         // A refused notice was not accepted. After a lost answer it was.
-        if (end !== ENDS.refused) heard.push(...received.map(placeOf));
+        if (end !== ENDS.refused) heard.push(...received.map(nameOf));
       }
       // Each repeat is of the notice that wasn't confirmed, never of an older one.
-      expect(heard, `order ${order}`).toEqual(heard.toSorted((a, b) => a - b));
-      expect([...new Set(heard)]).toEqual([0, 1, 2]);
+      const once = heard.filter((name, at) => name !== heard[at - 1]);
+      expect(once, `order ${order}`).toEqual(byTurns(COUNT));
     }
   }, 1_800_000);
+
+  // Every progress a run can start from, and every way that run can end: 6 x 5 = 30 cases. Each
+  // goes on with a sender started from the files alone.
+  it("reach the group of their own day, wherever a run stopped and however it ended", async () => {
+    const rename = fs.renameSync;
+    const rows = threeDays();
+    fs.writeFileSync(historyFile(), rows.map((row) => JSON.stringify(row) + "\n").join(""));
+    for (let before = 0; before < rows.length; before++) {
+      for (const [name, end] of Object.entries(ENDS)) {
+        const sent = rows.slice(0, before).map(({ id }) => id);
+        const progress = { sent, sentThrough: null, triedAt: null, failures: 0 };
+        fs.writeFileSync(progressFile(), JSON.stringify(progress));
+        const restore = replaceCall(fs, "renameSync", (from, to) => {
+          if (end.renames) rename(from, to);
+          if (end.dies) died();
+        });
+        const first = await send(start, end.answer);
+        restore();
+        const heard = first.received.map(nameOf);
+        expect(heard, name).toEqual([THREE_DAYS[before]]);
+        for (let run = 1; run <= rows.length; run++)
+          heard.push(...(await send(start + run * 5 * MINUTE)).received.map(nameOf));
+        // It comes again unless the progress says that it was accepted.
+        const again = end !== ENDS.accepted && end !== ENDS["died after saving"];
+        expect(heard, `${before} sent, ${name}`).toEqual([
+          ...(again ? [THREE_DAYS[before]] : []),
+          ...THREE_DAYS.slice(before),
+        ]);
+      }
+    }
+  });
 
   // An empty queue is what makes a missed delivery reach a phone minutes after it is found.
   // Every queue up to 20 notices, sent a minute apart to a receiver that works again after four
@@ -145,7 +194,7 @@ describe("a shop's notices", () => {
       fs.writeFileSync(progressFile(), JSON.stringify(progress));
       for (let run = 0; run <= older; run++) {
         const { received } = await send(start + run * MINUTE);
-        expect(received.map(placeOf)).toEqual([run]);
+        expect(received.map(nameOf)).toEqual([byTurns(older + 1)[run]]);
       }
       expect((await send(start + (older + 1) * MINUTE)).received).toEqual([]);
     }
@@ -181,7 +230,7 @@ describe("a shop's notices", () => {
     "carry one alert_uid from %s for an alert and its recovery, and another for each other one",
     async (_, older) => {
       const shops = [slug, "test", "test-downtown-2"];
-      const uids = new Map<string, string>();
+      const uids = new Set<string>();
       for (const shop of shops) {
         for (let count = 1; count <= 8; count++) {
           for (let sent = 0; sent < count; sent++) {
@@ -193,15 +242,12 @@ describe("a shop's notices", () => {
             const progress = JSON.stringify({ ...passed, sentThrough, triedAt: null, failures: 0 });
             fs.writeFileSync(progressFile(shop), progress);
             const { received } = await send(start + 60 * MINUTE);
-            expect(received.map(placeOf)).toEqual([sent]);
-            const incident = `${shop} ${Math.floor(sent / 2)}`;
-            expect(uids.get(incident) ?? received[0]!.alert_uid).toBe(received[0]!.alert_uid);
-            uids.set(incident, received[0]!.alert_uid);
+            expect(received.map(nameOf)).toEqual([byTurns(count, shop, older)[sent]]);
+            uids.add(received[0]!.alert_uid);
           }
         }
       }
       expect(uids.size).toBe(shops.length * 4);
-      expect(new Set(uids.values()).size).toBe(uids.size);
     },
   );
 });
