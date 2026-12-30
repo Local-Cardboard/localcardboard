@@ -911,6 +911,10 @@ describe("records without an ID", () => {
     save({ sentThrough: at[3] });
     await stops();
     expect(heard()).toEqual([]);
+    // That version may have sent the one with an ID too.
+    write(...rows.slice(0, 2), alert(at[2], { id: "x" }), "{");
+    await stops();
+    expect(heard()).toEqual([]);
     write(...rows, alert(T, { id: "x" }));
     await drainsWell();
     expect(heard()).toEqual(["+x"]);
