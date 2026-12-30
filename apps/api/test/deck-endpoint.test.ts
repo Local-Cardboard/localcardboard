@@ -626,7 +626,7 @@ describe("repeated deck submissions", () => {
       const bytes = new TextEncoder().encode("1 Shock");
       const work = async () => ({ response: Response.json({ ok: true }), late: false });
       await answerOnce(bytes, new AbortController().signal, work, {});
-      await vi.advanceTimersByTimeAsync(2_000);
+      vi.advanceTimersByTime(2_000);
       expect(keptDeckSubmissions()).toEqual({ answers: 0, bytes: 0 });
       expect(vi.getTimerCount()).toBe(0);
     } finally {
