@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { connectForImport } from "@/db/import-client";
@@ -33,6 +34,7 @@ import { testShops } from "./search-fixtures";
 // path made up here for a receiver that this file starts and stops.
 
 const RECEIVER = join(API_ROOT, "../../deploy/check/alert-receiver.mjs");
+const SENDER = fileURLToPath(new URL("./stock-alert-sender-child.ts", import.meta.url));
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const TIMEOUT = 90_000;
@@ -218,11 +220,10 @@ async function drain(from: Date) {
 // A sender started from nothing but the files. Its output is kept with this process's own.
 async function sendFresh(now: Date) {
   expect(alive()).toBe(true);
-  const child = spawn(
-    apiBin("tsx"),
-    ["test/stock-alert-sender-child.ts", history, now.toISOString()],
-    { cwd: API_ROOT, stdio: ["pipe", "pipe", "pipe"] },
-  );
+  const child = spawn(apiBin("tsx"), [SENDER, history, now.toISOString()], {
+    cwd: API_ROOT,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
   child.stdin.end(receiver.url);
   const [stdout, stderr, [code]] = await Promise.all([
     text(child.stdout),
