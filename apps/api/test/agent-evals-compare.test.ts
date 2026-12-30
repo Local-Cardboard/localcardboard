@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,6 +39,10 @@ function contents(folder: string) {
   );
 }
 
+// When each of them last changed. Writing a file's own bytes back shows here.
+const changed = (paths: string[]) =>
+  paths.map((path) => [path, statSync(path, { bigint: true }).ctimeNs]);
+
 // Checks that comparing only reads, and never starts `claude`.
 function compare(labels: string[], saved: Saved) {
   const home = mkdtempSync(join(tmpdir(), "agent-evals-compare-"));
@@ -54,6 +59,7 @@ function compare(labels: string[], saved: Saved) {
     writeFileSync(join(bin, "claude"), `#!/bin/sh\necho ran >> '${home}/claude-ran'\nexit 1\n`);
     chmodSync(join(bin, "claude"), 0o755);
     const before = contents(home);
+    const changedBefore = changed(Object.keys(before));
     const { status, signal, error, stdout, stderr } = spawnSync(
       process.execPath,
       [RUN, "compare", ...labels],
@@ -70,6 +76,7 @@ function compare(labels: string[], saved: Saved) {
     expect({ signal, error, stderr }).toEqual({ signal: null, error: undefined, stderr: "" });
     expect(stdout).not.toContain("NaN");
     expect(contents(home)).toEqual(before);
+    expect(changed(Object.keys(before))).toEqual(changedBefore);
     return { status, stdout };
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -238,6 +245,83 @@ describe("agent-evals compare", { timeout: 90_000 }, () => {
         "case-a                                          38%               0%",
         "case-b                                          99%              50%",
         "mean over 2 shared cases                        68%              25%",
+        "",
+      ].join("\n"),
+    });
+  });
+
+  it("leaves out a finished run that has no grades", () => {
+    const found = compare(["mine", "main"], {
+      "mine/case-a/1": [scored(0.9)],
+      // A whole trace, with no grades file next to it.
+      "mine/case-a/2": JSON.stringify(TRACE),
+      "main/case-a/1": [scored(0.6)],
+    });
+    expect(found).toEqual({
+      status: 0,
+      stdout: [
+        "case                                           mine             main",
+        "case-a                                          90%              60%",
+        "mean over 1 shared case                         90%              60%",
+        "",
+      ].join("\n"),
+    });
+  });
+
+  it("averages the shared case when it is not listed first", () => {
+    const found = compare(["mine", "main"], {
+      "main/case-a/1": [scored(0.2)],
+      "main/case-b/1": [scored(0.6)],
+      "mine/case-b/1": [scored(0.9)],
+    });
+    expect(found).toEqual({
+      status: 0,
+      stdout: [
+        "case                                           mine             main",
+        "case-a                                            -              20%",
+        "case-b                                          90%              60%",
+        "mean over 1 shared case                         90%              60%",
+        "",
+      ].join("\n"),
+    });
+  });
+
+  it("gives no mean when only pairs of labels share a case", () => {
+    const found = compare(["mine", "main", "third"], {
+      "mine/case-a/1": [scored(0.9)],
+      "mine/case-c/1": [scored(1)],
+      "main/case-a/1": [scored(0.6)],
+      "main/case-b/1": [scored(0.2)],
+      "third/case-b/1": [scored(0.8)],
+      "third/case-c/1": [scored(0.1)],
+    });
+    expect(found).toEqual({
+      status: 1,
+      stdout: [
+        "case                                           mine             main            third",
+        "case-a                                          90%              60%                -",
+        "case-b                                            -              20%              80%",
+        "case-c                                         100%                -              10%",
+        "mean over 0 shared cases                          -                -                -",
+        "",
+      ].join("\n"),
+    });
+  });
+
+  it("gives every run of a case the same say, unrounded", () => {
+    // A third, a third and two fifths average 35.6%. Rounded first, they would give 35%.
+    const found = compare(["mine", "main"], {
+      "mine/case-a/1": [scored(1, 1), scored(0, 2)],
+      "mine/case-a/2": [scored(1, 1), scored(0, 2)],
+      "mine/case-a/3": [scored(1, 2), scored(0, 3)],
+      "main/case-a/1": [scored(0)],
+    });
+    expect(found).toEqual({
+      status: 0,
+      stdout: [
+        "case                                           mine             main",
+        "case-a                                          36%               0%",
+        "mean over 1 shared case                         36%               0%",
         "",
       ].join("\n"),
     });
