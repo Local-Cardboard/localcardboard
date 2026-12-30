@@ -169,93 +169,9 @@ scratch_root() {
 logs=${LCB_VERIFY_LOGS:-${XDG_CACHE_HOME:-$HOME/.cache}/lcb-verify-invariants}
 mkdir -p "$logs"
 work=$(mktemp -d "$(scratch_root)/verify-invariants.XXXXXX")
-declare -A active_pids=()
-declare -A worker_rc=()
-kill_pgroup() {
-  local pgid=$1 i=0
-  kill -0 -- "-$pgid" 2>/dev/null || return 0
-  kill -TERM -- "-$pgid" 2>/dev/null || true
-  while kill -0 -- "-$pgid" 2>/dev/null && [ "$i" -lt 40 ]; do
-    sleep 0.05
-    i=$((i + 1))
-  done
-  if kill -0 -- "-$pgid" 2>/dev/null; then
-    kill -KILL -- "-$pgid" 2>/dev/null || true
-    i=0
-    while kill -0 -- "-$pgid" 2>/dev/null && [ "$i" -lt 40 ]; do
-      sleep 0.05
-      i=$((i + 1))
-    done
-  fi
-}
-# shellcheck disable=SC2329 # Invoked via EXIT trap.
-cleanup() {
-  local pid
-  for pid in "${!active_pids[@]}"; do
-    kill -TERM -- "-$pid" 2>/dev/null || true
-    pkill -P "$pid" 2>/dev/null || true
-    kill "$pid" 2>/dev/null || true
-  done
-  for pid in "${!active_pids[@]}"; do
-    kill_pgroup "$pid"
-  done
-  wait 2>/dev/null || true
-  rm -rf "$work"
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# shellcheck source=../workers.sh
+. "$here/../workers.sh"
 failed=()
-
-running=0
-reap_one() {
-  local done_pid="" rc=0
-  if ((BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1))); then
-    wait -n -p done_pid 2>/dev/null || rc=$?
-    if [ -n "$done_pid" ]; then
-      worker_rc["$done_pid"]=$rc
-      kill_pgroup "$done_pid"
-      unset "active_pids[$done_pid]"
-    elif [ "$rc" -eq 127 ]; then
-      running=0
-      return 0
-    fi
-  else
-    wait -n 2>/dev/null || true
-    local p
-    for p in "${!active_pids[@]}"; do
-      if ! kill -0 "$p" 2>/dev/null; then
-        rc=0
-        wait "$p" 2>/dev/null || rc=$?
-        worker_rc["$p"]=$rc
-        kill_pgroup "$p"
-        unset "active_pids[$p]"
-      fi
-    done
-  fi
-  running=$((running - 1))
-}
-
-throttle() {
-  local max=$1
-  while [ "$running" -ge "$max" ]; do
-    reap_one
-  done
-}
-
-wait_all() {
-  local pid rc
-  while [ "$running" -gt 0 ]; do
-    reap_one
-  done
-  for pid in "${!active_pids[@]}"; do
-    rc=0
-    wait "$pid" 2>/dev/null || rc=$?
-    worker_rc["$pid"]=$rc
-    kill_pgroup "$pid"
-    unset "active_pids[$pid]"
-  done
-}
 
 log_for() { echo "$logs/${1//[^A-Za-z0-9._-]/_}.log"; }
 pass() { echo "PASS  $1 (${2}s)"; }
@@ -287,7 +203,6 @@ if [ ${#z3[@]} -gt 0 ]; then
     idx_pids=()
     active_pids=()
     worker_rc=()
-    running=0
     for idx in "${!z3[@]}"; do
       name=${z3[$idx]}
       log=$(log_for "$name")
@@ -307,7 +222,6 @@ if [ ${#z3[@]} -gt 0 ]; then
       set +m
       idx_pids[idx]=$pid
       active_pids["$pid"]=1
-      running=$((running + 1))
     done
     wait_all
     for idx in "${!z3[@]}"; do
@@ -501,7 +415,6 @@ if [ ${#mutants[@]} -gt 0 ]; then
     idx_pids=()
     active_pids=()
     worker_rc=()
-    running=0
     for idx in "${!mutants[@]}"; do
       IFS=$'\t' read -r config property mutant old new <<<"${mutants[$idx]}"
       name=mutant/$config/$mutant
@@ -532,7 +445,6 @@ if [ ${#mutants[@]} -gt 0 ]; then
       set +m
       idx_pids[idx]=$pid
       active_pids["$pid"]=1
-      running=$((running + 1))
     done
     wait_all
     for idx in "${!mutants[@]}"; do
