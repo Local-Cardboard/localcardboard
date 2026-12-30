@@ -14,10 +14,10 @@ import {
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { text } from "node:stream/consumers";
+import { buffer } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { inspect } from "node:util";
+import { format, inspect } from "node:util";
 import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { connectForImport } from "@/db/import-client";
@@ -72,12 +72,13 @@ let root: string;
 let history: string;
 let inbox: string;
 let printed: string[];
+let outputs: Record<string, Buffer[]>;
 // Reasons why a request must not have been made. Without the address, as a failure prints them.
 let strayed: string[];
 let receiver: {
   child: ChildProcess;
   pid: number;
-  said: Promise<string>;
+  said: Promise<[Buffer, Buffer]>;
   url: string;
   hidden: string[];
 };
@@ -89,9 +90,7 @@ async function startReceiver() {
     env: { ...process.env, LCB_ALERT_URL: `http://127.0.0.1:0/${path}/` },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const said = Promise.all([text(child.stdout), text(child.stderr)]).then((parts) =>
-    parts.join(""),
-  );
+  const said = Promise.all([buffer(child.stdout), buffer(child.stderr)]);
   const pid = child.pid!;
   receiver = { child, pid, said, url: "", hidden: [path] };
   let port;
@@ -116,9 +115,8 @@ beforeEach(async () => {
   history = join(root, "history");
   inbox = join(root, "inbox");
   for (const folder of [history, inbox]) mkdirSync(folder);
-  printed = [];
   strayed = [];
-  watchOutput();
+  ({ printed, outputs } = watchOutput());
   await startReceiver();
 });
 afterEach(async () => {
@@ -126,26 +124,65 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   await stopReceiver();
+  const found = leaks();
   rmSync(root, { recursive: true, force: true });
+  expect(found).toEqual([]);
   expect(strayed).toEqual([]);
 });
 
 const alive = () => receiver.child.exitCode === null && receiver.child.signalCode === null;
 const answerWith = (mode: string) => writeFileSync(join(inbox, "mode"), mode);
 
-// Everything this process prints, whole. An address could be in any argument or part of an error.
+// Everything this process prints: each argument of a console call whole, as an address could be in
+// any of them or in a part of an error, and the bytes that reach each stream, however they are cut.
 function watchOutput() {
-  const print = (...parts: unknown[]) => {
-    const texts = parts.map((part) =>
-      typeof part === "string" ? part : inspect(part, { depth: null }),
+  const printed: string[] = [];
+  const outputs = { console: [] as Buffer[], stdout: [] as Buffer[], stderr: [] as Buffer[] };
+  const bytes = (part: ArrayBuffer | ArrayBufferView) =>
+    Buffer.from(
+      ArrayBuffer.isView(part)
+        ? new Uint8Array(part.buffer, part.byteOffset, part.byteLength)
+        : new Uint8Array(part),
     );
-    printed.push(texts.join(" "));
-    return true;
-  };
+  const whole = { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity };
   for (const method of ["log", "info", "warn", "error", "debug", "trace"] as const)
-    vi.spyOn(console, method).mockImplementation(print);
-  for (const stream of [process.stdout, process.stderr])
-    vi.spyOn(stream, "write").mockImplementation(print);
+    vi.spyOn(console, method).mockImplementation((...parts: unknown[]) => {
+      printed.push(format(...parts));
+      const texts = [format(...parts), ...parts.map((part) => inspect(part, whole))];
+      outputs.console.push(Buffer.from(texts.join("\n") + "\n"));
+      for (const part of parts)
+        if (part instanceof ArrayBuffer || ArrayBuffer.isView(part))
+          outputs.console.push(bytes(part));
+    });
+  for (const name of ["stdout", "stderr"] as const)
+    vi.spyOn(process[name], "write").mockImplementation(((
+      part: string | Uint8Array,
+      ...rest: unknown[]
+    ) => {
+      printed.push(typeof part === "string" ? part : "bytes");
+      const encoding = rest.find((one) => typeof one === "string") as BufferEncoding | undefined;
+      outputs[name].push(typeof part === "string" ? Buffer.from(part, encoding) : bytes(part));
+      const done = rest.find((one) => typeof one === "function");
+      if (done) setImmediate(done as () => void);
+      return true;
+    }) as never);
+  return { printed, outputs };
+}
+
+// Where the receiver's address turned up: in what this process, a sender or the receiver printed, or
+// in any file of the rehearsal. Names no address itself.
+function leaks() {
+  const entries = readdirSync(root, { recursive: true, withFileTypes: true });
+  const files = entries.map((entry) => {
+    const content = entry.isFile() ? readFileSync(join(entry.parentPath, entry.name)) : "";
+    return ["a file", Buffer.concat([Buffer.from(entry.name), Buffer.from(content)])] as const;
+  });
+  const places = Object.entries(outputs).map(
+    ([name, parts]) => [name, Buffer.concat(parts)] as const,
+  );
+  return [...places, ...files]
+    .filter(([, content]) => receiver.hidden.some((text) => content.includes(text)))
+    .map(([place]) => place);
 }
 
 const guardedFetch: typeof fetch = (address, init) =>
@@ -238,11 +275,13 @@ async function runFresh(now: Date) {
   });
   child.stdin.end(receiver.url);
   const [stdout, stderr, [code]] = await Promise.all([
-    text(child.stdout),
-    text(child.stderr),
+    buffer(child.stdout),
+    buffer(child.stderr),
     once(child, "close"),
   ]);
-  printed.push(stdout, stderr);
+  printed.push(stdout.toString(), stderr.toString());
+  (outputs["a sender's stdout"] ??= []).push(stdout);
+  (outputs["a sender's stderr"] ??= []).push(stderr);
   return code as number;
 }
 const sendFresh = async (now: Date) => expect(await runFresh(now)).toBe(0);
@@ -616,14 +655,6 @@ rehearse(
 rehearse(
   "AC8 keeps the receiver address out of output and files",
   async () => {
-    // Says only whether it was found, so a failure can't print the address.
-    const leaks = () => {
-      const saved = [history, inbox].flatMap((folder) =>
-        readdirSync(folder).map((name) => name + readFileSync(join(folder, name), "utf8")),
-      );
-      const everything = [...printed, ...saved].join("\n");
-      return receiver.hidden.some((part) => everything.includes(part));
-    };
     for (const day of opened) await check(day);
     let now = opened[2]!;
     const turns = [
@@ -645,7 +676,7 @@ rehearse(
         answers.push(mode);
         expect(attempts().map(({ answer }) => answer)).toEqual(answers);
         const tries = mode === "ok" ? "" : ` Failed tries: ${++failures}.`;
-        expect(leaks()).toBe(false);
+        expect(leaks()).toEqual([]);
         expect(
           printed
             .join("\n")
@@ -658,8 +689,12 @@ rehearse(
     expect(accepted()).toHaveLength(3);
 
     await stopReceiver();
-    printed.push(await receiver.said);
-    expect(leaks()).toBe(false);
+    const [stdout, stderr] = await receiver.said;
+    outputs["the receiver's stdout"] = [stdout];
+    outputs["the receiver's stderr"] = [stderr];
+    // Also not a little later.
+    await delay(60);
+    expect(leaks()).toEqual([]);
   },
   90_000,
 );

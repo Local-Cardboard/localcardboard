@@ -9,7 +9,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inspect } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
+import { format, inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendStockAlerts } from "@/tools/send-stock-alerts";
 
@@ -17,8 +18,59 @@ const secret = "0123secret";
 const url = `https://receiver.example/integrations/${secret}/`;
 const start = Date.parse("2026-11-01T12:01:30Z");
 
+// Everything this process prints: each argument of a console call whole, as an address could be in
+// any of them or in a part of an error, and the bytes that reach each stream, however they are cut.
+function watchOutput() {
+  const printed: string[] = [];
+  const outputs = { console: [] as Buffer[], stdout: [] as Buffer[], stderr: [] as Buffer[] };
+  const bytes = (part: ArrayBuffer | ArrayBufferView) =>
+    Buffer.from(
+      ArrayBuffer.isView(part)
+        ? new Uint8Array(part.buffer, part.byteOffset, part.byteLength)
+        : new Uint8Array(part),
+    );
+  const whole = { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity };
+  for (const method of ["log", "info", "warn", "error", "debug", "trace"] as const)
+    vi.spyOn(console, method).mockImplementation((...parts: unknown[]) => {
+      printed.push(format(...parts));
+      const texts = [format(...parts), ...parts.map((part) => inspect(part, whole))];
+      outputs.console.push(Buffer.from(texts.join("\n") + "\n"));
+      for (const part of parts)
+        if (part instanceof ArrayBuffer || ArrayBuffer.isView(part))
+          outputs.console.push(bytes(part));
+    });
+  for (const name of ["stdout", "stderr"] as const)
+    vi.spyOn(process[name], "write").mockImplementation(((
+      part: string | Uint8Array,
+      ...rest: unknown[]
+    ) => {
+      printed.push(typeof part === "string" ? part : "bytes");
+      const encoding = rest.find((one) => typeof one === "string") as BufferEncoding | undefined;
+      outputs[name].push(typeof part === "string" ? Buffer.from(part, encoding) : bytes(part));
+      const done = rest.find((one) => typeof one === "function");
+      if (done) setImmediate(done as () => void);
+      return true;
+    }) as never);
+  return { printed, outputs };
+}
+
+// Where an address turned up in what was printed or in the files. Names no address itself.
+function leaks() {
+  const places = Object.entries(outputs).map(
+    ([name, parts]) => [name, Buffer.concat(parts)] as const,
+  );
+  const files = readdirSync(directory).map(
+    (name) =>
+      ["a file", Buffer.concat([Buffer.from(name), readFileSync(join(directory, name))])] as const,
+  );
+  return [...places, ...files]
+    .filter(([, content]) => [secret, "receiver.example"].some((text) => content.includes(text)))
+    .map(([place]) => place);
+}
+
 let directory: string;
 let printed: string[];
+let outputs: ReturnType<typeof watchOutput>["outputs"];
 let received: { alert_uid: string; state: string; title: string; message: string }[];
 let answer: () => Response;
 let requests: RequestInit[];
@@ -26,27 +78,17 @@ let recorded: number;
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "stock-alerts-"));
-  printed = [];
   received = [];
   requests = [];
   recorded = 0;
   answer = () => new Response("Ok.");
-  // Whole, as an address could be in any argument or part of an error.
-  const print = (...parts: unknown[]) => {
-    const texts = parts.map((part) =>
-      typeof part === "string" ? part : inspect(part, { depth: null }),
-    );
-    printed.push(texts.join(" "));
-    return true;
-  };
-  for (const method of ["log", "info", "warn", "error", "debug", "trace"] as const)
-    vi.spyOn(console, method).mockImplementation(print);
-  for (const stream of [process.stdout, process.stderr])
-    vi.spyOn(stream, "write").mockImplementation(print);
+  ({ printed, outputs } = watchOutput());
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  const found = leaks();
   rmSync(directory, { recursive: true, force: true });
+  expect(found).toEqual([]);
 });
 
 // Each run starts from the files alone, as after a restart.
@@ -131,7 +173,7 @@ it.each<[string, () => Response]>([
   expect(tries).toEqual([0, 1, 3, 7, 12, 17]);
   expect(requests.every(({ signal, redirect }) => signal && redirect === "manual")).toBe(true);
   expect(printed.at(-1)).toContain(`not delivered, ${reason}. Failed tries: 6.`);
-  expect(printed.join()).not.toContain(secret);
+  expect(leaks()).toEqual([]);
 
   answer = () => new Response("Ok.");
   for (const minute of [22, 23, 24]) await run(minute * 60);
@@ -594,6 +636,7 @@ describe("records without an ID", () => {
   const drain = async () => {
     const said: boolean[] = [];
     for (let idle = 0; idle < 2;) {
+      if (said.length > 40) throw new Error("The sender never came to rest");
       const before = requests.length;
       said.push(await run((minute += 6) * 60));
       idle = requests.length === before ? idle + 1 : 0;
@@ -715,7 +758,7 @@ describe("records without an ID", () => {
         rows,
         [0, 5, 10, 15, 20].map((n) => n * 60_000),
       );
-      const later = alert(plus(9e6), { id: "n", legacyBasis: undefined as object | undefined });
+      const later = { ...alert(plus(9e6)), id: "n", legacyBasis: undefined as object | undefined };
       if (known === "a later record") later.legacyBasis = evidence;
       for (let sent = 0; sent <= 5; sent++) {
         for (let left = 0; left < 32; left++) {
@@ -895,6 +938,7 @@ describe("records without an ID", () => {
     ),
     ["another field", spoil((given) => ({ ...given, url: "x" }))] as const,
     ["the last row gone", spoil((given) => void (given.rows[2]!.id = "x"))] as const,
+    ["a record with an ID last", basis([...rows, recovery(T, { id: "x" })])] as const,
     ["a row twice", spoil((given) => void given.rows.push(given.rows[2]!))] as const,
     ["another order", spoil((given) => void given.rows.reverse())] as const,
     ...["event", "source", "checkedAt", "due", "issue", "slot", "name"].map((field) =>
@@ -1066,12 +1110,6 @@ describe("records without an ID", () => {
 
 it("AC8 redacts connection failures and invalid addresses", async () => {
   record("test-downtown", "alert", "2026-11-01T12:01:00Z");
-  // Says only whether it was found, so a failure can't print the address.
-  const leaks = () =>
-    [
-      ...printed,
-      ...readdirSync(directory).map((name) => name + readFileSync(join(directory, name), "utf8")),
-    ].some((text) => text.includes(secret) || text.includes("receiver.example"));
   const failsWith = (code: unknown) => () => {
     throw new TypeError(`fetch ${url} failed`, {
       cause: Object.assign(new Error(`connect ${url}`), { code }),
@@ -1103,7 +1141,7 @@ it("AC8 redacts connection failures and invalid addresses", async () => {
     const before = requests.length;
     expect(await run((minute += 6) * 60)).toBe(true);
     expect(requests).toHaveLength(before + 1);
-    expect(leaks()).toBe(false);
+    expect(leaks()).toEqual([]);
     expect(printed.at(-1)?.includes(`not delivered, ${reason}. Failed tries: `)).toBe(true);
   }
   const asked = requests.length;
@@ -1117,12 +1155,14 @@ it("AC8 redacts connection failures and invalid addresses", async () => {
   ]) {
     expect(await run((minute += 6) * 60, address)).toBe(false);
     expect(requests).toHaveLength(asked);
-    expect(leaks()).toBe(false);
+    expect(leaks()).toEqual([]);
   }
   answer = () => new Response("Ok.");
   await run((minute += 6) * 60);
   expect(received).toHaveLength(1);
-  expect(leaks()).toBe(false);
+  // Also not a little later.
+  await delay(60);
+  expect(leaks()).toEqual([]);
 });
 
 it("bounds concurrent webhook deliveries across many shops without dropping any", async () => {
@@ -1175,7 +1215,7 @@ it.each([
   expect(await run(0, address)).toBe(false);
   expect(requests).toEqual([]);
   expect(printed).toEqual([`LCB_ALERT_URL ${problem}. Stock alerts are waiting on this server.`]);
-  expect(printed.join()).not.toContain(secret);
+  expect(leaks()).toEqual([]);
   for (const name of readdirSync(directory))
     expect(readFileSync(join(directory, name), "utf8")).not.toContain(secret);
 });

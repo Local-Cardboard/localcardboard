@@ -812,6 +812,10 @@ describe("a shop that stays overdue", () => {
     for (const time of ["01T12:06", "01T12:11", "01T12:16"]) await at(time);
     expect(events().slice(2)).toMatchObject([{ event: "recovery", closes: "a" }]);
     expect(events()).toHaveLength(3);
+    // The later one's day has its alert.
+    damaged(alert, { ...alert, due: "2026-11-02" });
+    await at("02T13:01");
+    expect(events()).toHaveLength(2);
   });
 
   it("keeps an alert open that only another shop's recovery follows", async () => {
