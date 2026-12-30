@@ -1075,9 +1075,23 @@ describe("records without an ID", () => {
     expect(heard()).toEqual(["-" + at[0]]);
     // Two that disagree about a time leave nothing certain, but for records with an ID.
     received = [];
-    write(alert(T, { id: "a" }), was[0]!, alert(T, { id: "b", legacyBasis: basis([alert()]) }));
+    const b = alert(T, { id: "b", legacyBasis: basis([alert(plus(1))], [1]) });
+    write(alert(T, { id: "a" }), was[0]!, was[1]!, b);
     await stops();
     expect(heard()).toEqual(["+a"]);
+    received = [];
+    save({ sent: [], legacyBasis: basis(was, [0, 300_000, 600_000]) });
+    write(was[0]!, was[1]!, b);
+    await stops();
+    expect(heard()).toEqual([]);
+  });
+
+  it("gives no new record the time that a deleted one had", async () => {
+    save({ sent: [], legacyBasis: basis(rows) });
+    write(alert(), alert(T, { id: "n" }));
+    await drainsWell();
+    expect(heard()).toEqual(["+" + plus(2), "+n"]);
+    expect(saved().sentThrough).toBe(plus(3));
   });
 
   it("keeps the basis with every try, and writes nothing without one", async () => {
