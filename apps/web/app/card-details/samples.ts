@@ -1,4 +1,4 @@
-import type { CardFound, PrintingShop, StockLine } from "@localcardboard/contracts";
+import type { CardFound, PrintingShop, Ruling, StockLine } from "@localcardboard/contracts";
 import type { ShopContact } from "../../components/ui/card-modal/context";
 import type { CardReply } from "./load";
 
@@ -9,6 +9,7 @@ type Printing = CardFound["printing"];
 type Sample = {
   card: Pick<CardFound["card"], "name" | "typeLine" | "manaCost" | "oracleText"> &
     Partial<CardFound["card"]>;
+  rulings?: Ruling[];
   printings: (Pick<
     Printing,
     "setCode" | "setName" | "collectorNumber" | "releasedAt" | "rarity" | "finishes" | "artist"
@@ -132,6 +133,23 @@ const samples: Record<string, Sample> = {
       oracleText:
         "As long as you’ve discarded a card this turn, you may pay {B/R} to cast this spell.\nWhen Asmoranomardicadaistinaculdacar enters, you may search your library for a card named The Underworld Cookbook, reveal it, put it into your hand, then shuffle.\nSacrifice two Foods: Target creature deals 6 damage to itself.",
     },
+    rulings: [
+      {
+        source: "scryfall",
+        publishedAt: "2021-06-14",
+        text: "Pronunciation guide available here: https://www.youtube.com/watch?v=NrP62rgFAKQ",
+      },
+      {
+        source: "wotc",
+        publishedAt: "2021-06-18",
+        text: "Asmoranomardicadaistinaculdacar doesn't allow you to discard cards. You'll need to find another way to discard a card to allow you to cast it.",
+      },
+      {
+        source: "wotc",
+        publishedAt: "2021-06-18",
+        text: "Asmoranomardicadaistinaculdacar is pronounced just like it's spelled.",
+      },
+    ],
     printings: [
       {
         setCode: "mh2",
@@ -203,6 +221,7 @@ export function sampleCard(cardKey: string, wanted?: string): CardReply {
         ...printing,
       },
       faces: [],
+      rulings: sample.rulings ?? [],
       shops,
       coverage: { status: "partial", countedShops: 9, shopsWithArrivals: 7 },
       printings,

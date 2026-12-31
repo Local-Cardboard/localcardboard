@@ -2,7 +2,7 @@ import { Button } from "../../components/ui/button";
 import { buttonMeta } from "../../components/ui/button.meta";
 import { Cell, Component } from "./cell";
 
-const variants = ["primary", "secondary"] as const;
+const variants = ["primary", "secondary", "quiet"] as const;
 
 export function Buttons() {
   return (

@@ -19,7 +19,14 @@ const config: NextConfig = {
     // Next sends no-store by default, so browsers load the results again when a player comes back.
     // This lets the player's own browser keep them, on disk too, but no shared cache. ReloadOldResults
     // limits their age. If a page ever shows where the player is, such as distances, bring no-store back.
-    return [{ source: "/", headers: [{ key: "Cache-Control", value: "private, no-cache" }] }];
+    return [
+      { source: "/", headers: [{ key: "Cache-Control", value: "private, no-cache" }] },
+      // Card symbols almost never change. Otherwise browsers ask about each one every time.
+      {
+        source: "/card-symbols/:file",
+        headers: [{ key: "Cache-Control", value: "public, max-age=604800" }],
+      },
+    ];
   },
 };
 

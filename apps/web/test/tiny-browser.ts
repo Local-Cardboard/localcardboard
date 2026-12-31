@@ -1,9 +1,9 @@
-// The real card page and its printings strip in a browser small enough to control: React draws
+// The real card page, its printings and its card image in a browser small enough to control: React draws
 // into plain objects, time passes only when a test says so, and the test answers every request.
 import type { CardFound, StockLine } from "@localcardboard/contracts";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
-import { createElement, type ReactNode } from "react";
+import { createElement, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { onTestFinished, vi } from "vitest";
 import type { CardReply } from "../app/card-details/load";
@@ -14,25 +14,31 @@ import {
   CardProvider,
   type ModalPrinting,
 } from "../components/ui/card-modal/context";
+import { SelectedCard } from "../components/ui/card-modal/picture";
 import { Printings } from "../components/ui/card-modal/printings";
 import { sampleDetails } from "./card";
 
-// What the modal was last given. It draws the printings without the dialog around them.
+// What the modal was last given. It draws the printings and card image without the dialog around them.
 let shown: CardModalProps;
-let withStrip = false;
+let withCard = false;
 vi.mock("../components/ui/card-modal", () => ({
   CardModal: (props: CardModalProps) => {
     shown = props;
     const { details } = props;
-    if (!withStrip || !details) return null;
-    const children = createElement(Printings, { children: null });
+    if (!withCard || !details) return null;
+    const children = createElement(
+      Fragment,
+      null,
+      createElement(Printings),
+      createElement("section", null, createElement(SelectedCard)),
+    );
     return createElement(CardProvider, { ...props, details, children });
   },
 }));
 
-const SLIDE = 100;
+const TILE = 100;
 
-/** Just enough of an element for React, and of a strip whose slides are 100 pixels wide. */
+/** Just enough of an element for React, and of a row whose tiles are 100 pixels wide. */
 class Box {
   childNodes: Box[] = [];
   parentNode: Box | null = null;
@@ -42,12 +48,11 @@ class Box {
   };
   scrollLeft = 0;
   scrollTop = 0;
-  clientWidth = SLIDE;
+  clientWidth = TILE;
   clientHeight = 760;
-  offsetWidth = SLIDE;
+  offsetWidth = TILE;
   offsetHeight = 78;
   checked = false;
-  scrolledIntoView = 0;
   namespaceURI = "http://www.w3.org/1999/xhtml";
   ownerDocument: { activeElement: Box | null };
   nodeName: string;
@@ -83,8 +88,9 @@ class Box {
     return this.children[0] ?? null;
   }
   get offsetLeft() {
-    const before = Number(this.parentNode?.style.getPropertyValue("--before") || 0);
-    return (before + (this.parentNode?.children.indexOf(this) ?? 0)) * SLIDE;
+    // The space left for the tiles before the first one drawn.
+    const before = Number.parseFloat(this.parentNode?.style.getPropertyValue("--before") || "0");
+    return before + (this.parentNode?.children.indexOf(this) ?? 0) * TILE;
   }
   get textContent(): string {
     return this.nodeValue + this.childNodes.map((one) => one.textContent).join("");
@@ -132,9 +138,6 @@ class Box {
     }
     return this.all().find((one) => one.matches(selector)) ?? null;
   }
-  scrollIntoView() {
-    this.scrolledIntoView++;
-  }
   focus() {
     this.ownerDocument.activeElement = this;
   }
@@ -151,14 +154,6 @@ class Box {
 }
 
 const quiet = { addEventListener() {}, removeEventListener() {} };
-
-/** For `draw`, a screen wide enough for everything the modal shows only on one. */
-export const wideScreen = {
-  matchMedia: (query: string) => ({
-    matches: query.includes("80rem") || query.includes("64rem"),
-    ...quiet,
-  }),
-};
 
 /** Draws with the real React. `wait` lets it and every answered request finish, then `ms` pass. */
 export async function draw(content: ReactNode, globals: Record<string, unknown> = {}) {
@@ -315,24 +310,22 @@ let answerPage: Answer;
 /** One for every page, as in a browser, so what the code keeps for one is there for the next. */
 const browserFetch: Answer = (...request) => answerPage(...request);
 
-/** Opens the page at an address such as "/?card=bolt&printing=a", with the strip if asked. */
+/** Opens the page at an address such as "/?card=bolt&printing=a", with the card drawn if asked. */
 export async function openCard(
   address: string,
   {
-    strip = false,
+    card: drawCard = false,
     state = null as unknown,
-    wide = false,
     initialCard,
     initialContacts,
   }: {
-    strip?: boolean;
+    card?: boolean;
     state?: unknown;
-    wide?: boolean;
     initialCard?: Parameters<typeof OpenCard>[0]["initialCard"];
     initialContacts?: Parameters<typeof OpenCard>[0]["initialContacts"];
   } = {},
 ) {
-  withStrip = strip;
+  withCard = drawCard;
   const asked: Asked[] = [];
   /** Answers each request for the shops' contacts. */
   const contacts: ((reply: CardModalProps["contacts"]) => void)[] = [];
@@ -383,7 +376,6 @@ export async function openCard(
       location,
       history,
       fetch: browserFetch,
-      ...(wide && wideScreen),
     },
   );
   return {
@@ -395,8 +387,8 @@ export async function openCard(
     replace,
     /** What the modal shows now. */
     shown: () => shown,
-    /** The strip, whose children are its slides and then the box that loads more. */
-    strip: () => drawn.page.all().find(({ props }) => props.onScroll)!,
+    /** The large card image and what goes with it. */
+    card: () => drawn.page.all().find(({ tagName }) => tagName === "SECTION")!,
   };
 }
 

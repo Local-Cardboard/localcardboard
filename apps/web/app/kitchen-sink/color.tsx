@@ -14,6 +14,9 @@ export function Color({ colors }: { colors: Colors }) {
         {surfaces.map((surface) => (
           <div key={surface} className={`grid gap-3 border-b border-border p-4 ${surface}`}>
             <Fill name={surface.slice(3)} />
+            {surface === "bg-surface-raised" && (
+              <TextSample className="font-semibold text-content-open">Open now</TextSample>
+            )}
             <TextSample className="text-content-primary">
               Lightning Bolt is in stock at Lantern Games.
             </TextSample>

@@ -55,15 +55,6 @@ async function ask(params: Record<string, string>, signal?: AbortSignal): Promis
   return { status: "failed" };
 }
 
-/** Speculative prefetch that never marks the page incomplete on bfcache restore if dropped. */
-async function askQuiet(params: Record<string, string>, signal: AbortSignal): Promise<CardReply> {
-  const reply = await requestAgain<CardReply>(
-    `/card-details?${new URLSearchParams(params)}`,
-    signal,
-  );
-  return reply ?? { status: "failed" };
-}
-
 const summarize = ({ printing, shops }: CardDetails): ModalPrinting => ({
   scryfallId: printing.scryfallId,
   setCode: printing.setCode,
@@ -160,19 +151,10 @@ function useCardDetails(
     () => initialProblem,
   );
   const [attempt, setAttempt] = useState(0);
+  const [moreFailed, setMoreFailed] = useState(false);
   const paging = useRef(false);
   const moreStop = useRef<AbortController>(undefined);
   const asking = useRef<AbortController>(undefined);
-  /** Which way the player last stepped through the list: 1, -1, or 0 before their first step. */
-  const [way, setWay] = useState(0);
-  /** Printings loaded before the player stepped to them (in a ref so arrival triggers no re-render). */
-  const early = useRef(new Map<string, CardDetails>());
-  /** Printings whose large card image has decoded, plus any in-flight low-priority picture preload. */
-  const drawn = useRef(new Set<string>());
-  const preload = useRef<{ src: string; image: HTMLImageElement }>(undefined);
-  const coming = useRef<{ id: string; stop: AbortController; reply: Promise<CardReply> }>(
-    undefined,
-  );
   /** Printings that loaded since the player last came back to the page. */
   const fresh = useRef(new Set<string>(initialDetails ? [initialDetails.printing.scryfallId] : []));
 
@@ -180,8 +162,8 @@ function useCardDetails(
   const params = { card, mode, ...(printing && { printing }) };
 
   /** Asks for one printing's own details, without the list. */
-  const askOne = (id: string, signal: AbortSignal, quiet = false) =>
-    (quiet ? askQuiet : ask)({ card, mode, printing: id, size: "1" }, signal);
+  const askOne = (id: string, signal: AbortSignal) =>
+    ask({ card, mode, printing: id, size: "1" }, signal);
   const keep = (details: CardDetails) => {
     const id = details.printing.scryfallId;
     setFound((old) => new Map(old).set(id, details));
@@ -200,13 +182,7 @@ function useCardDetails(
   const load = useEffectEvent(async (signal: AbortSignal) => {
     // Once the list is here, another printing needs only its own details.
     const listed = printings.length > 0;
-    // It can already be on its way. If that fails, ask again, as the player never saw it fail.
-    const ahead = coming.current?.id === printing ? await coming.current?.reply : undefined;
-    if (signal.aborted) return;
-    const reply =
-      ahead?.status === "found"
-        ? ahead
-        : await (listed && printing ? askOne(printing, signal) : ask(params, signal));
+    const reply = await (listed && printing ? askOne(printing, signal) : ask(params, signal));
     if (signal.aborted) return;
     if (reply.status !== "found") {
       if (reply.status === "gone") {
@@ -266,8 +242,6 @@ function useCardDetails(
       keep(details);
     } else {
       // It's gone. Loading it again says so, and offers another.
-      coming.current = undefined;
-      early.current.delete(id);
       setLatest(undefined);
       setFound((old) => new Map([...old].filter(([one]) => one !== id)));
     }
@@ -285,97 +259,33 @@ function useCardDetails(
     };
   }, [returns, printing, loaded]);
 
-  const placeOf = (id: string | undefined) =>
-    printings.findIndex(({ scryfallId }) => scryfallId === id);
-  const beside = loaded && way !== 0 ? printings[placeOf(printing) + way]?.scryfallId : undefined;
-  const next = beside && !found.has(beside) ? beside : undefined;
-
-  const stopPreload = () => {
-    if (!preload.current) return;
-    preload.current.image.src = "";
-    preload.current = undefined;
-  };
-  /** Preloads the next printing's large card image imperatively once the current one is drawn. */
-  const syncPreload = useEffectEvent(() => {
-    const src =
-      loaded && printing && beside && drawn.current.has(printing)
-        ? early.current.get(beside)?.printing.images[0]?.urls.display
-        : undefined;
-    if (!src) {
-      stopPreload();
-      return;
-    }
-    if (preload.current?.src === src) return;
-    stopPreload();
-    const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } };
-    if (connection?.saveData) return;
-    const img = new Image();
-    img.fetchPriority = "low";
-    img.src = src;
-    preload.current = { src, image: img };
-  });
-  useEffect(() => {
-    syncPreload();
-  }, [loaded, printing, beside]);
-
-  const onPictureDrawn = useEffectEvent((id: string) => {
-    drawn.current.add(id);
-    syncPreload();
-  });
-
-  /** Loads the next printing the way the player is stepping, so another step shows it at once. */
-  const loadAhead = useEffectEvent(async (id: string) => {
-    if (early.current.has(id)) return;
-    const stop = new AbortController();
-    const reply = askOne(id, stop.signal, true);
-    coming.current = { id, stop, reply };
-    const answer = await reply;
-    if (answer.status !== "found") return;
-    fresh.current.add(id);
-    early.current.set(id, answer.details);
-    syncPreload();
-  });
-  useEffect(() => {
-    if (!next) return;
-    // Stepping quickly passes printings that are already here. Don't ask for one beside each.
-    const timer = setTimeout(() => void loadAhead(next), 80);
-    return () => clearTimeout(timer);
-  }, [next]);
-  useEffect(
-    () => () => {
-      coming.current?.stop.abort();
-      moreStop.current?.abort();
-      stopPreload();
-    },
-    [],
-  );
+  useEffect(() => () => moreStop.current?.abort(), []);
 
   const choose = (id: string | undefined) => {
     // The last request's reply could still arrive before React draws this choice, and undo it.
     asking.current?.abort();
-    if (coming.current?.id !== id) coming.current?.stop.abort();
-    const from = placeOf(printing);
-    const to = placeOf(id);
-    if (from >= 0 && to >= 0 && from !== to) setWay(Math.sign(to - from));
     setProblem(undefined);
     setPrinting(id);
     // Asks again even when this printing was already the chosen one.
     setAttempt((count) => count + 1);
     const kept = id && found.get(id);
-    const ahead = id && early.current.get(id);
     if (kept) setLatest(kept);
-    else if (ahead) keep(ahead);
   };
   const loadMore = async () => {
     if (!cursor || paging.current) return;
     paging.current = true;
+    setMoreFailed(false);
     const stop = new AbortController();
     moreStop.current = stop;
     // Leaves out the chosen printing: if an import removed it, the API would refuse the page.
     const reply = await ask({ card, mode, cursor }, stop.signal);
     paging.current = false;
     if (moreStop.current === stop) moreStop.current = undefined;
-    if (stop.signal.aborted || reply.status !== "found") return;
+    if (stop.signal.aborted) return;
+    if (reply.status !== "found") {
+      setMoreFailed(true);
+      return;
+    }
     setPrintings((old) => merge(old, reply.details.printings));
     setCursor(reply.details.nextCursor);
   };
@@ -384,9 +294,9 @@ function useCardDetails(
     printing,
     printings,
     more: cursor !== null,
+    moreFailed,
     onMore: () => void loadMore(),
     details: latest,
-    onPictureDrawn,
     status: loaded ? ("ready" as const) : (problem?.status ?? ("loading" as const)),
     message: problem?.status === "failed" ? problem.message : undefined,
     name: problem?.status === "gone" ? problem.name : undefined,

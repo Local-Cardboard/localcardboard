@@ -69,7 +69,7 @@ export async function loadCard(
       }));
 
     if (reply.ok === true && response.ok) {
-      const { card, printing, faces, shops, coverage, printings, nextCursor } = reply;
+      const { card, printing, faces, rulings, shops, coverage, printings, nextCursor } = reply;
       return {
         status: "found",
         details: {
@@ -115,6 +115,7 @@ export async function loadCard(
             flavorText: face.flavorText,
             image: face.image && resolveImage(face.image),
           })),
+          rulings,
           shops: shops.map((shop) => ({ ...shop, goPath: resolve(shop.goPath) })),
           coverage,
           printings: resolvePrintings(printings),
