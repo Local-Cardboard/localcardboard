@@ -146,7 +146,7 @@ export async function checkStock(db: Db, window: StockCheck) {
     const status = { source, checkedAt: now, ...times, issue };
 
     const history = existsSync(file) ? readFileSync(file, "utf8") : "";
-    const { lastAlert, lastCheckedAt, failure, basisFor, ...recorded } = resolveStockHistory(
+    const { closesNext, lastCheckedAt, failure, basisFor, ...recorded } = resolveStockHistory(
       history,
       () => readProgress(join(window.directory, window.slug + ".sent.json")),
     );
@@ -167,14 +167,15 @@ export async function checkStock(db: Db, window: StockCheck) {
         : []
       : open.map(({ id }) => ({ id: randomUUID(), event: "recovery", ...status, closes: id }));
     let kept = false;
-    let latest = lastAlert;
+    let copied = false;
     const added = (waits ? [] : due).flatMap((record) => {
       const closed = open.find(({ id }) => id === record.closes);
       const legacyBasis = basisFor(!kept, closed);
       kept ||= legacyBasis !== undefined;
       const saved = { ...record, legacyBasis };
-      if (!closed || closed.id === latest) return [saved];
-      latest = closed.id;
+      // Past the first copy, the last alert is always the one before.
+      if (!closed || (!copied && closesNext(closed))) return [saved];
+      copied = true;
       const { id, event, checkedAt, due, issue } = closed;
       return [{ id, event, source, checkedAt, due, issue, copy: true }, saved];
     });

@@ -799,6 +799,68 @@ describe("a shop that stays overdue", () => {
       }
   });
 
+  // A person can cut the end off the file, also between the records of one check.
+  it("closes every alert left after any cut, whichever version sends when", async () => {
+    vi.spyOn(console, "log").mockReturnValue(undefined);
+    for (const day of ["01", "02", "03"]) await at(`${day}T12:01`);
+    await recover("03T12:03");
+    await at("03T12:06");
+    const whole = shopFile().split(/(?<=\n)/);
+    // Three alerts, and each one's copy and recovery.
+    expect(whole).toHaveLength(9);
+    const path = join(directory, downtown + ".sent.json");
+    let minute = Date.parse("2027-01-01T00:00:00Z");
+    const heard: string[] = [];
+    const now = async () =>
+      void (await sendStockAlerts({
+        directory,
+        url: "http://127.0.0.1/",
+        now: new Date((minute += 360_000)),
+        send: async (_, init) => {
+          const { state, alert_uid } = JSON.parse(init!.body as string);
+          const id = alert_uid.slice("stock:test-downtown:".length);
+          heard.push(`${state === "ok" ? "recovery" : "alert"} ${id}`);
+          return new Response();
+        },
+      }));
+    const before = () => Promise.resolve(earlierSender(heard));
+    for (let left = 1; left <= 9; left++) {
+      const cut = whole.slice(0, left).join("");
+      const ids = whole.slice(0, Math.min(left, 3)).map((line) => JSON.parse(line).id);
+      for (const olderCheck of [false, true]) {
+        writeFileSync(join(directory, downtown + ".jsonl"), cut);
+        // An earlier version records a recovery if the last record is an alert, and names none.
+        if (olderCheck) {
+          if (JSON.parse(whole[left - 1]!).event !== "alert") continue;
+          const recovery = row("recovery", "2026-11-03T12:10:00.000Z", { id: "old" });
+          writeFileSync(
+            join(directory, downtown + ".jsonl"),
+            cut + JSON.stringify(recovery) + "\n",
+          );
+          rmSync(path, { force: true });
+          for (let run = 0; run < 9; run++) await before();
+        }
+        const sent = olderCheck ? readFileSync(path, "utf8") : undefined;
+        const told = heard.splice(0);
+        await at("03T12:11");
+        const file = shopFile();
+        for (let back = 0; back <= 6; back++)
+          for (let again = back; again <= 6; again++) {
+            writeFileSync(join(directory, downtown + ".jsonl"), file);
+            if (sent) writeFileSync(path, sent);
+            else rmSync(path, { force: true });
+            heard.splice(0, heard.length, ...told);
+            for (let run = 0; run < 9; run++) await (run >= back && run < again ? before() : now());
+            const label = JSON.stringify({ left, olderCheck, back, again });
+            expect(heard.toSorted(), label).toEqual(
+              ids.flatMap((id) => [`alert ${id}`, `recovery ${id}`]).toSorted(),
+            );
+          }
+        heard.length = 0;
+      }
+    }
+  });
+
   it("copies an alert only when it isn't the last one that an earlier version reads", async () => {
     const copies = () => shopFile().split('"copy":true').length - 1;
     await at("01T12:01");
