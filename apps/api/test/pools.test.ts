@@ -13,27 +13,19 @@ import { GET as search } from "@/app/api/search/route";
 import { GET as listShops } from "@/app/api/shops/route";
 import { GET as suggest } from "@/app/api/suggest/route";
 import { answerCard } from "@/db/card-endpoint";
-import { refreshCardNames } from "@/db/card-names";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
 import { readsBefore, rows } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
-import { loadShops } from "@/db/shops";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { getDatabaseUrl } from "@/lib/env";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import { createDevAssetsHandler } from "@/tools/dev-assets";
-import {
-  hasRealPostgres,
-  openTestDatabase,
-  resetScryfall,
-  resetShops,
-  type TestDatabase,
-} from "./db";
+import { hasRealPostgres, openTestDatabase, type TestDatabase } from "./db";
 import { DECK_LINK, startMoxfieldStandIn } from "./moxfield-stand-in";
-import { loadPrintings, loadStock, printingId, searchLines, testShops } from "./search-fixtures";
+import { loadShopsWithStock, printingId } from "./search-fixtures";
 
 const BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 const BOLT = printingId("Lightning Bolt", "lea");
@@ -46,13 +38,7 @@ const loggedLines: string[] = [];
 
 beforeAll(async () => {
   database = await openTestDatabase();
-  await resetShops(database);
-  await resetScryfall(database);
-  const shops = testShops.map((entry) => ({ ...entry, website: `https://${entry.slug}.example/` }));
-  await loadShops(database.db, shops);
-  await loadPrintings(database, searchLines);
-  await refreshCardNames(database.db);
-  await loadStock(database, [{ shop: "test-downtown", scryfallId: BOLT }]);
+  await loadShopsWithStock(database);
 });
 
 beforeEach(async () => {
@@ -89,10 +75,10 @@ const deckRequest = (signal?: AbortSignal, headers?: Record<string, string>) =>
   });
 const deckPost = (...request: Parameters<typeof deckRequest>) => POST(deckRequest(...request));
 
-async function waiting(on: "Lock"): Promise<number> {
+async function waitingOnLock(): Promise<number> {
   const [found] = await database.rows<{ n: number }>(
     sql`SELECT count(*)::int AS n FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = ${on}`,
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`,
   );
   return found!.n;
 }
@@ -123,7 +109,7 @@ async function whileBlocked(
     await locker.begin(async (tx) => {
       await tx`LOCK TABLE ${tx(table)} IN ACCESS EXCLUSIVE MODE`;
       pending = requests();
-      await vi.waitFor(async () => expect(await waiting("Lock")).toBeGreaterThan(0), {
+      await vi.waitFor(async () => expect(await waitingOnLock()).toBeGreaterThan(0), {
         timeout: 4_000,
       });
       await check();
@@ -152,12 +138,12 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
       "stock_line",
       () => [ask("q=bolt"), ask("q=shock")],
       async () => {
-        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+        await vi.waitFor(async () => expect(await waitingOnLock()).toBe(2));
         const printing = await ask(`id=${BOLT}`);
         expect(await printing.json()).toMatchObject({ printings: [{ scryfallId: BOLT }] });
         const byName = await ask("name=Lightning+Bolt");
         expect(await byName.json()).toMatchObject({ printings: [{ name: "Lightning Bolt" }] });
-        expect(await waiting("Lock")).toBe(2);
+        expect(await waitingOnLock()).toBe(2);
       },
     );
   });
@@ -169,15 +155,6 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
       vi.stubEnv("LCB_SEARCH_SOCKET", "");
       if (mode === "Postgres fallback") {
         vi.stubEnv("LCB_SEARCH_SOCKET", `@lcb-pools-nobody-${process.pid}`);
-        vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
-        const unavailable = await bolt();
-        expect(unavailable.status).toBe(503);
-        expect(unavailable.headers.has("Retry-After")).toBe(false);
-        expect(await unavailable.json()).toEqual({
-          ok: false,
-          refusal: "unavailable",
-          message: "The search daemon is unavailable right now. Try again later.",
-        });
         vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
         vi.spyOn(console, "warn").mockImplementation(() => {});
       }
@@ -185,7 +162,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
         "stock_line",
         () => Array.from({ length: SEARCH_LINE }, bolt),
         async () => {
-          await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+          await vi.waitFor(async () => expect(await waitingOnLock()).toBe(2));
           const start = performance.now();
           const busy = await bolt();
           expect(performance.now() - start).toBeLessThan(1_000);
@@ -217,7 +194,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
             names: expect.arrayContaining([expect.objectContaining({ name: "Lightning Bolt" })]),
           });
           await expectForwardedAndCounted("search");
-          expect(await waiting("Lock")).toBe(2);
+          expect(await waitingOnLock()).toBe(2);
         },
       );
       for (const answer of [...answers, await bolt()]) {
@@ -241,7 +218,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
       "stock_line",
       () => Array.from({ length: SEARCH_LINE + 4 }, () => bolt()),
       async () => {
-        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+        await vi.waitFor(async () => expect(await waitingOnLock()).toBe(2));
         const cancel = new AbortController();
         const queued = Array.from({ length: 480 - 4 }, () => bolt(cancel.signal));
         const over = await bolt();
@@ -254,7 +231,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
         expect(short.late).toBe(false);
         expect((await search(new Request(url + "&page=0"))).status).toBe(400);
         await expectForwardedAndCounted("search");
-        expect(await waiting("Lock")).toBe(2);
+        expect(await waitingOnLock()).toBe(2);
       },
     );
     for (const answer of [...answers, await bolt()]) {
@@ -301,7 +278,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
       "stock_line",
       () => Array.from({ length: SEARCH_LINE }, () => ask("q=bolt")),
       async () => {
-        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+        await vi.waitFor(async () => expect(await waitingOnLock()).toBe(2));
         const controller = new AbortController();
         const cancelled = ask(pages[0]!, controller.signal);
         replies = [...round(), ...round(), ...round()];
@@ -344,7 +321,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
           });
         }
         await expectForwardedAndCounted("card");
-        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(4));
+        await vi.waitFor(async () => expect(await waitingOnLock()).toBe(4));
       },
     );
     for (const answer of answers) {
@@ -400,7 +377,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
           await catalogue`LOCK TABLE card_printing IN ACCESS EXCLUSIVE MODE`;
           started = performance.now();
           pending = open();
-          await vi.waitFor(async () => expect(await waiting("Lock")).toBe(1));
+          await vi.waitFor(async () => expect(await waitingOnLock()).toBe(1));
           await catalogue`SELECT pg_sleep(0.6)`;
         });
         const response = await pending;
@@ -412,7 +389,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
           message: "The card took too long to load. Try again in a second.",
           retryAfterSeconds: 1,
         });
-        expect(await waiting("Lock")).toBe(0);
+        expect(await waitingOnLock()).toBe(0);
       });
     } finally {
       await locks.end();
@@ -447,7 +424,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
         "card_set",
         () => [deckPost(), deckPost()],
         async () => {
-          await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+          await vi.waitFor(async () => expect(await waitingOnLock()).toBe(2));
           link = answerDeck(getDb, request, { endpoint: standIn.endpoint });
           await vi.waitFor(async () => {
             expect(
@@ -490,7 +467,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
       () => Array.from({ length: LINE - 1 }, identified),
       async () => {
         // Claims share one connection of their own, so one waits in Postgres.
-        expect(await waiting("Lock")).toBe(1);
+        expect(await waitingOnLock()).toBe(1);
         const found = await search(new Request("http://127.0.0.1/api/search?q=bolt"));
         expect(await found.json()).toMatchObject({ ok: true, cards: [{ name: "Lightning Bolt" }] });
         expect((await deckPost()).status).toBe(200);
@@ -573,12 +550,12 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
       "tag",
       () => Array.from({ length: LINE }, read),
       async () => {
-        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+        await vi.waitFor(async () => expect(await waitingOnLock()).toBe(2));
         const found = await search(new Request("http://127.0.0.1/api/search?q=bolt"));
         expect(found.status).toBe(200);
         expect(await found.json()).toMatchObject({ ok: true, cards: [{ name: "Lightning Bolt" }] });
         await expectForwardedAndCounted();
-        expect(await waiting("Lock")).toBe(2);
+        expect(await waitingOnLock()).toBe(2);
       },
     );
   });
@@ -762,11 +739,9 @@ describe.runIf(hasRealPostgres)("while Postgres stops answering", () => {
   };
 
   // Each gets a second, and Postgres a quarter more to say it ran out. The sockets run on real
-  // time.
-  // Lookup and click insert share one CTE, so a full Postgres freeze on either answers 503.
+  // time. The click's statement also looks up the shop, so a freeze there answers 503.
   it.each([
     { asked: "the shop list", ask: listed, freezeAt: "AS shops", during: 503, after: 200 },
-    { asked: "a shop link", ask: visited, freezeAt: "website", during: 503, after: 302 },
     { asked: "a shop click", ask: visited, freezeAt: 'INTO "shop_click"', during: 503, after: 302 },
   ])("answers $asked in time, and as usual once Postgres does", async (asked) => {
     const relay = await relayPostgres();

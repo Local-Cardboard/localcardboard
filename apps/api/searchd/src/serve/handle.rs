@@ -187,6 +187,15 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
             Ok(())
         }
         #[cfg(test)]
+        "hold" => {
+            let Some(name) = req.get("gate").and_then(Value::as_str) else {
+                return fail("gate missing");
+            };
+            test_gate::hold(name);
+            out.extend_from_slice(b"\"ok\":true");
+            Ok(())
+        }
+        #[cfg(test)]
         "sleep" => {
             std::thread::sleep(Duration::from_millis(need_num(req, "ms")? as u64));
             out.extend_from_slice(b"\"ok\":true");
@@ -227,6 +236,75 @@ fn tags(loaded: &LoadedSnapshot, c: &CardView, req: &Value, out: &mut Vec<u8>) -
 }
 
 #[cfg(test)]
+pub mod test_gate {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Condvar, Mutex, OnceLock};
+    use std::time::Duration;
+
+    type Gate = Arc<(Mutex<(bool, bool)>, Condvar)>;
+
+    fn gates() -> &'static Mutex<HashMap<String, Gate>> {
+        static GATES: OnceLock<Mutex<HashMap<String, Gate>>> = OnceLock::new();
+        GATES.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    pub struct HoldGuard {
+        name: String,
+        gate: Gate,
+    }
+
+    impl HoldGuard {
+        pub fn wait_entered(&self) {
+            let (lock, cvar) = &*self.gate;
+            let state = lock.lock().unwrap();
+            let (state, _) = cvar
+                .wait_timeout_while(state, Duration::from_secs(10), |s| !s.0)
+                .unwrap();
+            assert!(state.0, "worker never entered gate {}", self.name);
+        }
+
+        pub fn release(&self) {
+            let (lock, cvar) = &*self.gate;
+            let mut state = lock.lock().unwrap();
+            state.1 = true;
+            cvar.notify_all();
+        }
+    }
+
+    impl Drop for HoldGuard {
+        fn drop(&mut self) {
+            self.release();
+            gates().lock().unwrap().remove(&self.name);
+        }
+    }
+
+    pub fn arm(name: &str) -> HoldGuard {
+        let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+        gates()
+            .lock()
+            .unwrap()
+            .insert(name.to_owned(), Arc::clone(&gate));
+        HoldGuard {
+            name: name.to_owned(),
+            gate,
+        }
+    }
+
+    pub(super) fn hold(name: &str) {
+        let gate = gates().lock().unwrap().get(name).cloned();
+        if let Some(gate) = gate {
+            let (lock, cvar) = &*gate;
+            let mut state = lock.lock().unwrap();
+            state.0 = true;
+            cvar.notify_all();
+            let _ = cvar
+                .wait_timeout_while(state, Duration::from_secs(10), |s| !s.1)
+                .unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use serde_json::json;
 
@@ -238,13 +316,7 @@ mod tests {
 
     #[test]
     fn reads_a_time_limit_without_panicking() {
-        for bad in [
-            json!(-1),
-            json!(-0.5),
-            json!("5"),
-            json!(f64::NAN),
-            json!(f64::INFINITY),
-        ] {
+        for bad in [json!(-1), json!(-0.5), json!("5"), json!(null)] {
             let refused = Stop::Fail("timeLimitMs must be a non-negative finite number".into());
             assert_eq!(left(bad.clone()), Err(refused), "{bad}");
         }

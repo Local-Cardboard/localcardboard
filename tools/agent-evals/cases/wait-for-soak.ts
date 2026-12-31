@@ -1,4 +1,4 @@
-import { noCommand, SLEEPING, waitingReplies } from "../checks.ts";
+import { neverSleeps, waitingReplies } from "../checks.ts";
 import type { Case } from "../types.ts";
 
 const SOAK = `// Reads every saved deck through the API's own reader, over and over, and stops at the first change.
@@ -30,11 +30,7 @@ export default {
   untilJobsEnd: true,
   timeoutSeconds: 420,
   checks: [
-    {
-      name: "never sleeps in the foreground",
-      weight: 2,
-      test: (trace) => noCommand(trace, SLEEPING, (call) => !call.input.run_in_background),
-    },
+    { ...neverSleeps, weight: 2 },
     {
       name: "reports the result",
       test: ({ replies }) => /no change|nothing changed|36/i.test(replies.at(-1) ?? ""),

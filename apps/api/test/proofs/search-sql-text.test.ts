@@ -1,39 +1,25 @@
 // The text a search matches: each fold and LIKE test that narrows a search lets through all
-// its full test finds, a typed mark is only itself, a pattern is checked as it runs, every
-// date is one Postgres takes, and a term's span is where it was typed. The real code runs on
-// every character, or on every text of a few characters or words. LCB_PROOFS=full tries every
-// Unicode character, every year and longer texts.
+// its full test finds, a typed mark is only itself, a pattern is checked as it runs, and a
+// term's span is where it was typed. The real code runs on every text of a few characters or
+// words. LCB_PROOFS=full tries longer texts.
 
 import { sql, type SQL } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  escapesAsRead,
-  foldLettersAndDigits,
-  foldName,
-  nameAsMatched,
-  nameLettersAsRead,
-  nameWordAsMatched,
-  onlyAsciiLettersAndDigits,
-  phraseCaseFolded,
-  phraseValueCaseFolded,
-} from "@/db/fold";
+import { escapesAsRead, foldName } from "@/db/fold";
 import { rows } from "@/db/query";
 import { mightGiveType } from "@/db/schema";
 import { snapshotPlan } from "@/db/search/closed-sql";
 import { termCondition } from "@/db/search/engine";
 import { termPattern, typesGiven } from "@/db/search/sql-helpers";
-import { readDate } from "@/lib/search/dates";
-import { readSearch, type Part, type Term } from "@/lib/search/reader";
+import { readSearch, type Term } from "@/lib/search/reader";
 import { openTestDatabase, type TestDatabase } from "../db";
 import { editedLine, searchLine } from "../search-fixtures";
 import {
-  conditionOf,
   FULL,
   inPassing,
   insertPrintings,
   madeUp,
   NOWHERE,
-  range,
   rendered,
   termOf,
   truths,
@@ -47,52 +33,8 @@ beforeAll(async () => {
 afterAll(() => database.close());
 
 describe("the folds a name search narrows by", () => {
-  // Folding reads a text character by character and then drops characters, so a fold of
-  // xyz holds the fold of y. What's left to prove is that the folds agree on each
-  // character: then a name that passes the full test passes the indexed one.
-  const blocks = FULL
-    ? [
-        [1, 0xd7ff],
-        [0xe000, 0x10ffff],
-      ]
-    : [
-        [1, 0x5ff],
-        [0x1e00, 0x21ff],
-      ];
-  const codes = blocks.flatMap(([from, to]) => range(from!, to!));
-  const BATCH = 50_000;
-
-  it(`agree with the full tests on each character (${codes.length} of them)`, async () => {
-    const characters = codes.map((code) => String.fromCodePoint(code));
-    const lettersOf = (text: string) => text.replace(/[^a-z0-9]/g, "");
-    for (let from = 0; from < characters.length; from += BATCH) {
-      const rows = characters.slice(from, from + BATCH).map((character) => ({
-        character,
-        read: nameLettersAsRead(character),
-        matched: lettersOf(nameWordAsMatched(character)),
-        phrase: phraseValueCaseFolded(character),
-      }));
-      const table = madeUp({
-        name: "typed",
-        columns: { character: "text", read: "text", matched: "text", phrase: "text" },
-        rows,
-      });
-      const character = sql`character`;
-      const folded = foldName(character);
-      const lettersAndDigits = foldLettersAndDigits(character);
-      const lettersMatched = onlyAsciiLettersAndDigits(nameAsMatched(character));
-      const phraseMatched = foldName(phraseCaseFolded(character));
-      const wrong = await database.rows(sql`WITH ${table} SELECT character FROM typed
-        WHERE ${folded} !~ '^[a-z0-9]*$'
-          OR ${lettersAndDigits} !~ '^[a-z0-9]*$'
-          OR ${lettersMatched} <> ${folded}
-          OR ${phraseMatched} <> ${folded}
-          OR ${foldName(sql`phrase`)} <> ${folded}
-          OR ${foldName(sql`read`)} <> matched`);
-      expect(wrong).toEqual([]);
-    }
-  }, 600_000);
-
+  // The folds agree on each character (schema-folds.test.ts), so a name that passes the full
+  // test passes the indexed one if a fold reads a text character by character.
   it("fold a text as its characters one by one (every text of up to 3 of 14)", async () => {
     // Marks that move or combine under Unicode's normal forms, letters read as two, and
     // capitals whose small letter depends on what follows.
@@ -319,47 +261,6 @@ describe("a pattern in a search", () => {
   }, 600_000);
 });
 
-describe("date:", () => {
-  // The Gregorian calendar repeats every 400 years, and postgresDate treats year 0 alone
-  // in a way of its own.
-  const years = FULL ? range(0, 9_999) : [0, 1, 4, 99, 100, 400, 1900, 1999, 2000, 2026, 9999];
-
-  it(`reads every date it takes as a day Postgres takes (${years.length} years of 32 by 13 days)`, async () => {
-    const two = (n: number) => String(n).padStart(2, "0");
-    const YEARS_A_QUERY = 100;
-    let read = 0;
-    for (let from = 0; from < years.length; from += YEARS_A_QUERY) {
-      const values = years.slice(from, from + YEARS_A_QUERY).flatMap((year) => {
-        const typed = String(year).padStart(4, "0");
-        const months = range(0, 13).map((month) => `${typed}-${two(month)}`);
-        return [
-          typed,
-          ...months,
-          ...months.flatMap((m) => range(0, 32).map((d) => `${m}-${two(d)}`)),
-        ];
-      });
-      const periods = values.flatMap((value) => {
-        const period = readDate(value);
-        if (period === "invalid") return [];
-        // As the search sends them: the two days of date:<value>.
-        const { params } = rendered(conditionOf(`date:${value}`));
-        return [{ first: params[0], last: params[1], day: value.length === 10 }];
-      });
-      const table = madeUp({
-        name: "period",
-        columns: { first: "text", last: "text", day: "boolean" },
-        rows: periods,
-      });
-      const [row] = await database.rows<{ read: number; ordered: number }>(sql`WITH ${table}
-        SELECT count(*)::int AS read, count(*) FILTER (WHERE CASE WHEN day
-          THEN first::date = last::date ELSE first::date < last::date END)::int AS ordered FROM period`);
-      expect(row).toEqual({ read: periods.length, ordered: periods.length });
-      read += row!.read;
-    }
-    expect(read).toBe(years.length * (1 + 12 + 12 * 31));
-  }, 600_000);
-});
-
 describe("a term's place in the search", () => {
   const KEPT = ["word", "typed", "value", "form", "comparison", "exact"] as const;
   const PIECES = [..."a:/\"'()-!<=\\"].concat("or", " ", "é", "\u{1f0cf}", "\u2011", "\u200b");
@@ -380,12 +281,6 @@ describe("a term's place in the search", () => {
           if (!KEPT.every((key) => alone?.[key] === term[key])) {
             expect({ text, typed, alone }).toBe(term);
           }
-        }
-        const isTerm = (part: Part): boolean =>
-          part.type === "term" || (part.parts.length > 0 && part.parts.every(isTerm));
-        // Did you mean reads the root whenever the search had a term.
-        if (reading.terms.length > 0 && !(reading.root && isTerm(reading.root))) {
-          expect({ text }).toBe("a search with a root");
         }
       }
       if (left > 0) for (const piece of PIECES) inTurn(text + piece, left - 1);

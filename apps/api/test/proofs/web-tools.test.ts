@@ -26,22 +26,13 @@ import type { CardFound } from "@localcardboard/contracts";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
 import { testShop } from "../fixtures";
 import { onLinux } from "../linux-only";
+import { stepScript } from "../properties/tools-deploy-a-selector";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 import { layoutLines, loadPrintings, loadStock, searchLines } from "../search-fixtures";
 
 const full = process.env.LCB_PROOFS === "full";
 const root = "../..";
 const linux = onLinux("proofs/web-tools.test.ts", "the dev machine's updater");
-const workflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
-
-/** The Bash that a step of ci.yml runs. */
-function stepScript(id: string): string {
-  const step = workflow.split(/^ {6}- /m).find((part) => part.includes(`        id: ${id}\n`));
-  const block = step?.match(/^ {8}run: \|\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
-  if (!block) throw new Error(`Read the ${id} step's Bash from ci.yml`);
-  return block.replace(/^ {10}/gm, "");
-}
-
 /** What the script prints, run as GitHub runs it. */
 function bash(script: string, env: Record<string, string> = {}): Buffer {
   const dir = mkdtempSync(join(tmpdir(), "lcb-web-tools-"));
@@ -75,8 +66,7 @@ describe("with a card database", () => {
 
   // Cards of one to three printings, each printing in stock or not, with pages of one to three
   // and every cursor: none, each printing and one the card doesn't have. A normal run stops at two.
-  // Stock that changes between two pages can skip a printing. Clients then start again
-  // (docs/api/cards.md).
+  // Stock that changes between two pages can skip a printing. Clients then start again.
   it("always answers a request without a cursor, and lists every printing once from there", async () => {
     let asked = 0;
     for (let count = 1; count <= (full ? 3 : 2); count++) {
@@ -481,7 +471,7 @@ describe("a check before a release", () => {
   it("skips the same documentation in CI and in the dev updater", () => {
     const skills = ".agents/skills/";
     const pieces = [
-      ..."README AGENTS CLAUDE GLOSSARY .md docs/ agents/ research/ architecture deploy/dev/ SKILL.md".split(
+      ..."README SECURITY AGENTS CLAUDE GLOSSARY .md docs/ agents/ research/ architecture deploy/dev/ SKILL.md".split(
         " ",
       ),
       ...["agents/openai.yaml", "openai", ".yaml", skills, "verify-localcardboard/", "features/"],
@@ -501,7 +491,13 @@ describe("a check before a release", () => {
     }
     for (let code = 1; code < (full ? 0x300 : 0x100); code++) {
       const letter = String.fromCodePoint(code);
-      for (const path of ["docs/agents/_.md", `${skills}_/SKILL.md`, "_README.md", "README.md_"])
+      for (const path of [
+        "docs/research/_.md",
+        "docs/agents/_.md",
+        `${skills}_/SKILL.md`,
+        "_README.md",
+        "README.md_",
+      ])
         paths.add(path.replace("_", letter));
     }
     const list = [...paths].filter((path) => !path.includes("\0"));

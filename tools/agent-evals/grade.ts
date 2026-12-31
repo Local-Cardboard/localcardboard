@@ -94,7 +94,7 @@ export async function grade(test: Case, trace: Trace, judge: string): Promise<Gr
   const grades: Grade[] = test.checks.map(({ name, weight = 1, test: check }) => {
     const verdict = check(trace);
     const { pass, why } = typeof verdict === "boolean" ? { pass: verdict, why: "" } : verdict;
-    return { name, weight, pass, score: pass ? 1 : 0, why, by: "code" };
+    return { name, weight, pass, score: pass ? 1 : 0, why };
   });
   const items = test.judge ?? [];
   if (items.length === 0) return grades;
@@ -122,7 +122,6 @@ export async function grade(test: Case, trace: Trace, judge: string): Promise<Gr
         pass: score === 1,
         score,
         why: verdict?.why ?? "no verdict",
-        by: "judge",
       };
     }),
   );

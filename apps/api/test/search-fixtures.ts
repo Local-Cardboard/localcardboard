@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import type { Condition, Finish } from "@/db/schema";
-import { cardName } from "@/db/card-names";
+import { cardName, refreshCardNames } from "@/db/card-names";
 import { rebuildFromPrintings, replaceTypes } from "@/db/scryfall";
+import { loadShops } from "@/db/shops";
 import { type ShopStockLine, writeShopStock } from "@/db/stock";
 import { createHttpClient } from "@/lib/http-client";
 import { importPrices } from "@/lib/mtgjson/import";
@@ -13,7 +14,7 @@ import { importScryfall } from "@/lib/scryfall/import";
 import { setShape, TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
 import { importTagFile } from "@/lib/scryfall/tag-import";
 import { TAG_FILES } from "@/lib/scryfall/tags";
-import type { TestDatabase } from "./db";
+import { resetScryfall, resetShops, type TestDatabase } from "./db";
 import { testShop } from "./fixtures";
 import {
   cardIdentifierLines,
@@ -166,6 +167,18 @@ export function setIdOf(code: string): string {
   const hex = Buffer.from(code).toString("hex").padStart(12, "0").slice(-12);
   return fixtureSetIds.get(code) ?? `00000000-0000-4000-a000-${hex}`;
 }
+
+// A made-up set that goes by its code, with `changes` on top.
+export const setLine = (code: string, changes: Record<string, unknown> = {}): string =>
+  JSON.stringify({
+    ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
+    id: setIdOf(code),
+    code,
+    name: code,
+    arena_code: undefined,
+    mtgo_code: undefined,
+    ...changes,
+  });
 
 // Loads a snapshot of sets and printings by running the Scryfall import through the fake
 // Scryfall, with Scryfall's type catalogs (#426): printings, sets, keywords, types and
@@ -343,6 +356,31 @@ export async function loadStock(database: TestDatabase, lines: TestStockLine[]):
   }
   return arrivedAt;
 }
+
+// Every test shop with a website of its own, the search printings, and a Lightning Bolt (LEA)
+// in stock at Downtown.
+export async function loadShopsWithStock(database: TestDatabase, shopPrice?: string) {
+  await resetShops(database);
+  await resetScryfall(database);
+  const shops = testShops.map((entry) => ({ ...entry, website: `https://${entry.slug}.example/` }));
+  await loadShops(database.db, shops);
+  await loadPrintings(database, searchLines);
+  await refreshCardNames(database.db);
+  const scryfallId = printingId("Lightning Bolt", "lea");
+  await loadStock(database, [{ shop: "test-downtown", scryfallId, shopPrice }]);
+}
+
+// One nonfoil, near mint, English copy at $1.00, with `changes` on top.
+export const stockLine = (scryfallId: string, changes: object = {}) =>
+  ({
+    scryfallId,
+    finish: "nonfoil",
+    condition: "near_mint",
+    lang: "en",
+    shopPrice: "1.00",
+    quantity: 1,
+    ...changes,
+  }) as ShopStockLine;
 
 // Marks printings missing, as the Scryfall import does when Scryfall stops listing
 // them. The full card database has none (Oct 30, 2026), so only a
@@ -669,6 +707,12 @@ function tagFileLine(tag: TestTag, tags: TestTag[], lines: string[]): string {
       [taggedColumn]: taggedId(tag.kind, target, lines),
     })),
   });
+}
+
+export function tagId(kind: TagKind, slug: string): string {
+  const found = testTags.find((tag) => tag.kind === kind && tag.slug === slug);
+  if (!found) throw new Error(`no ${kind} test tag ${slug}`);
+  return found.id;
 }
 
 // The oracle or illustration ID a test tagging names.

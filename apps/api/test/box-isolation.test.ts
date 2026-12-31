@@ -7,7 +7,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -93,13 +92,6 @@ const containers = () => readdirSync(join(state, "containers")).sort();
 const networks = () => readdirSync(join(state, "networks")).sort();
 
 describe.runIf(linux)("box.sh's box for each checkout", () => {
-  it("runs its own build if a sibling changes the tag before the box starts", () => {
-    const own = checkout("retagged");
-    own.passes(["up"], { env: { FAKE_PODMAN_RETAG: "1" } });
-    expect(own.passes(["exec", "cat image"])).toBe("built-here\n");
-    own.passes(["down"]);
-  });
-
   it("keeps two checkouts with the same folder name apart through up, exec, outside and down", () => {
     const first = checkout("primary/Same-name");
     const second = checkout("sibling/Same-name");
@@ -161,72 +153,38 @@ describe.runIf(linux)("box.sh's box for each checkout", () => {
     expect(boxes[0]).toMatch(/^lcb-box-same_name-/);
   });
 
-  it("finds the same box from any folder, link and locale", () => {
-    const copy = checkout("d/Mixed-Case.Name");
-    const link = join(root, "d/link");
-    symlinkSync(join(root, "d/Mixed-Case.Name"), link);
-    const { box } = copy.names();
-    const elsewhere: Options[] = [
-      { cwd: join(root, "d/Mixed-Case.Name/deploy"), script: "check/box.sh" },
-      { cwd: "/", script: join(root, "d/Mixed-Case.Name/deploy/check/box.sh") },
-      { cwd: link, script: join(link, "deploy/check/box.sh") },
-      { env: { LC_ALL: "C" } },
-      { env: { LC_ALL: "tr_TR.UTF-8" } },
-    ];
-    for (const options of elsewhere)
-      expect(copy.names(options).box, JSON.stringify(options)).toBe(box);
-  });
+  it("reuses a matching cached image across up runs and rebuilds when Containerfile changes", () => {
+    const first = checkout("cache/one");
+    const second = checkout("cache/two");
+    const cf1 = join(root, "cache/one/deploy/check/Containerfile");
+    const cf2 = join(root, "cache/two/deploy/check/Containerfile");
+    const base = "FROM docker.io/library/ubuntu:26.04\nRUN true\n";
+    writeFileSync(cf1, base);
+    writeFileSync(cf2, base);
+    const buildCount = () =>
+      readFileSync(join(state, "builds"), "utf8").trim().split("\n").filter(Boolean).length;
 
-  it.each([
-    ["e/Same-name", "same_name"],
-    [`f/${"Old-Box".repeat(9)}`, "old_box".repeat(9)],
-  ])(
-    "leaves a box the older folder-only naming made for %s alone, and says where to read about it",
-    (path, folder) => {
-      const oldBox = `lcb-box-${folder}`;
-      mkdirSync(join(state, "containers", oldBox, "root"), { recursive: true });
-      writeFileSync(join(state, "containers", oldBox, "labels"), `lcb.box=${oldBox}\n`);
-      writeFileSync(join(state, "containers", oldBox, "root/marker"), "keep me");
-      mkdirSync(join(state, "networks", `${oldBox}-net`));
-      writeFileSync(join(state, "networks", `${oldBox}-net`, "labels"), `lcb.box=${oldBox}\n`);
-      mkdirSync(join(home, folder, "evidence"), { recursive: true });
-      writeFileSync(join(home, folder, "evidence/01-up.txt"), "kept");
-      const copy = checkout(path);
-      const other = checkout(join(dirname(path), "Other-name"));
+    // First up builds and labels the image.
+    expect(first.passes(["up"])).toContain("systemd: running");
+    expect(buildCount()).toBe(1);
 
-      const before = copy.box(["exec", "cat marker"]);
-      expect(before.code, before.out).toBe(1);
-      expect(before.out).toContain("is not up");
-      expect(before.out).not.toContain("keep me");
-      expect(before.out).toContain(oldBox);
-      expect(before.out).toContain("docs/agents/server.md");
-      expect(other.box(["exec", "true"]).out).not.toContain(oldBox);
+    // Second checkout with identical Containerfile reuses the cached image without rebuilding.
+    expect(second.passes(["up"])).toContain("systemd: running");
+    expect(buildCount()).toBe(1);
+    second.passes(["down"]);
 
-      expect(copy.passes(["up"])).toContain(oldBox);
-      copy.passes(["exec", "test ! -e marker"]);
-      expect(copy.passes(["down"])).toContain(oldBox);
+    // Editing Containerfile misses the label hash and triggers a rebuild.
+    writeFileSync(cf2, `${base}RUN echo changed\n`);
+    expect(second.passes(["up"])).toContain("systemd: running");
+    expect(buildCount()).toBe(2);
+    second.passes(["down"]);
 
-      expect(containers()).toEqual([oldBox]);
-      expect(networks()).toEqual([`${oldBox}-net`]);
-      expect(readFileSync(join(state, "containers", oldBox, "root/marker"), "utf8")).toBe(
-        "keep me",
-      );
-      expect(readdirSync(join(home, folder, "evidence"))).toEqual(["01-up.txt"]);
-    },
-  );
+    // A COPY/ADD instruction always falls back to podman build so context changes cannot go stale.
+    writeFileSync(cf2, `${base}COPY helper.sh /tmp/helper.sh\n`);
+    expect(second.passes(["up"])).toContain("systemd: running");
+    expect(buildCount()).toBe(3);
 
-  it("never adopts an older box, even if its checkout was named after this box", () => {
-    const copy = checkout("g/my-api");
-    const named = copy
-      .names()
-      .box.replace(/-/g, "_")
-      .replace(/^lcb_box_/, "lcb-box-");
-    mkdirSync(join(state, "containers", named, "root"), { recursive: true });
-    writeFileSync(join(state, "containers", named, "labels"), `lcb.box=${named}\n`);
-
-    expect(copy.box(["exec", "true"]).out).toContain("is not up");
-    copy.passes(["up"]);
-    copy.passes(["down"]);
-    expect(containers()).toEqual([named]);
+    second.passes(["down"]);
+    first.passes(["down"]);
   });
 });

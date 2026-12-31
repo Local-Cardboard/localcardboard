@@ -2,7 +2,7 @@ import { hash } from "node:crypto";
 import { gzipLines } from "@/lib/gzip-lines";
 import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem, unstorableText } from "@/lib/parse";
-import { fastValidatePrinting, isScryfallId, printingShape, type Printing } from "./shapes";
+import { isScryfallId, printingShape, type Printing } from "./shapes";
 
 // Bump when normalization, stripping or validation rules change so stored rows are
 // re-validated and rewritten on the next run.
@@ -121,23 +121,19 @@ export function processPrintingLine(
     return { kind: "odd", odd: { line: lineNumber, problem: "not valid JSON" } };
   }
 
-  let printing =
-    !line.includes("__proto__") && !line.includes("\\u") ? fastValidatePrinting(value) : undefined;
-  if (printing === undefined) {
-    const result = printingShape.safeParse(value);
-    if (!result.success) {
-      const rawId = (value as { id?: unknown } | null)?.id;
-      return {
-        kind: "odd",
-        odd: {
-          line: lineNumber,
-          ...(isScryfallId(rawId) ? { id: rawId.toLowerCase() } : {}),
-          problem: describeProblem(result.error),
-        },
-      };
-    }
-    printing = result.data;
+  const result = printingShape.safeParse(value);
+  if (!result.success) {
+    const rawId = (value as { id?: unknown } | null)?.id;
+    return {
+      kind: "odd",
+      odd: {
+        line: lineNumber,
+        ...(isScryfallId(rawId) ? { id: rawId.toLowerCase() } : {}),
+        problem: describeProblem(result.error),
+      },
+    };
   }
+  const printing = result.data;
   const id = printing.id.toLowerCase();
   const unstorable = (problem: string): PrintingLineResult => ({
     kind: "odd",

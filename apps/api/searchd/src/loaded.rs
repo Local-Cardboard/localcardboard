@@ -25,36 +25,12 @@ use crate::query::{ones, set};
 use crate::suggest::prefixes::Prefixes;
 use crate::{Error, Result, bail, check};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct CardCounts {
-    printings: u64,
-    words: u64,
-    strings: u64,
-    tuples: u64,
-    number_tuples: u64,
-    cards: u64,
-    illustrations: u64,
-    names: u64,
-    tags: u64,
-    closed_terms: u64,
-    closed_with_nulls: u64,
-}
-
-impl CardCounts {
-    fn of(counts: &Counts) -> CardCounts {
-        CardCounts {
-            printings: counts.printings,
-            words: counts.words,
-            strings: counts.strings,
-            tuples: counts.tuples,
-            number_tuples: counts.number_tuples,
-            cards: counts.cards,
-            illustrations: counts.illustrations,
-            names: counts.names,
-            tags: counts.tags,
-            closed_terms: counts.closed_terms,
-            closed_with_nulls: counts.closed_with_nulls,
-        }
+/// The counts that a stock update leaves alone.
+fn card_counts(counts: &Counts) -> Counts {
+    Counts {
+        shops: 0,
+        lines: 0,
+        ..counts.clone()
     }
 }
 
@@ -65,7 +41,7 @@ impl CardCounts {
 pub struct CardPart {
     snapshot: Snapshot,
     card_end: u64,
-    card_counts: CardCounts,
+    card_counts: Counts,
     card_sections: BTreeMap<String, Section>,
     reusable: bool,
     min_sets: usize,
@@ -75,7 +51,6 @@ pub struct CardPart {
     pub sld: Option<i32>,
     /// The printings a search shows unless it asks for extras.
     pub shown_by_default: Vec<u64>,
-    pub art_keys: usize,
     pub arts: Arts,
     pub stat_ext: StatExtIndex,
     pub cost_index: CostIndex,
@@ -139,12 +114,6 @@ impl CardPart {
             .filter_map(|&s| usize::try_from(s).ok()?.checked_add(1))
             .max()
             .unwrap_or(0);
-        let art_keys = card
-            .p_art_key
-            .iter()
-            .filter_map(|&k| usize::try_from(k).ok()?.checked_add(1))
-            .max()
-            .unwrap_or(0);
         let cards = Cards::of(&card);
         let arts = Arts::of(&card, &cards);
         let stat_ext = StatExtIndex::of(&card);
@@ -152,7 +121,7 @@ impl CardPart {
         let perm_cost_index = CostIndex::of(&card, card.p_f_perm_cost);
         Ok(CardPart {
             card_end,
-            card_counts: CardCounts::of(&directory.counts),
+            card_counts: card_counts(&directory.counts),
             card_sections,
             reusable,
             min_sets,
@@ -163,7 +132,6 @@ impl CardPart {
             shown_by_default: (card.bits_shown.iter().zip(card.bits_extra))
                 .map(|(shown, extra)| shown & !extra)
                 .collect(),
-            art_keys,
             arts,
             stat_ext,
             cost_index,
@@ -205,7 +173,7 @@ impl CardPart {
         if !self.reusable
             || directory.card_end != self.card_end
             || directory.card_end >= file_len
-            || CardCounts::of(&directory.counts) != self.card_counts
+            || card_counts(&directory.counts) != self.card_counts
         {
             return false;
         }
@@ -970,7 +938,6 @@ impl CardPart {
             normal: _,
             sld: _,
             shown_by_default: _,
-            art_keys: _,
             arts: _,
             stat_ext: _,
             cost_index: _,
@@ -1050,194 +1017,31 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::format::{self, Counts, Generation};
+    use crate::format::Generation;
+    use crate::layout::StockSections;
     use crate::stock::index_lines;
-    use crate::testing::{TempDir, empty_sections};
+    use crate::stock_update;
+    use crate::testing::{self, TempDir, blank_sections, empty_sections};
 
-    fn write_base(path: &Path, generation: &Generation, price: i64, edhrec: i32, stock_at: i64) {
-        let (mut card, mut stock) = empty_sections();
-        card.p_sid = vec![[1; 16]];
-        card.p_card = vec![0];
-        card.p_name_rank = vec![0];
-        card.p_own_set = vec![0];
-        card.p_edhrec = vec![edhrec];
-        card.p_illus_off = vec![0, 0];
-        card.row_off = vec![0, 2];
-        card.row_json = b"{}".to_vec();
-        card.image_off = vec![0, 4];
-        card.image_json = b"null".to_vec();
-        card.bits_shown = vec![1];
-        card.bits_extra = vec![0];
-        card.bits_also_a = vec![0];
-        card.card_key = vec![[2; 16]];
-        card.card_rank = vec![0];
-        card.card_prints = vec![1];
-        card.card_paper_prints = vec![1];
-        card.card_sets = vec![1];
-        card.card_paper_sets = vec![1];
-        card.card_illustrations = vec![0];
-        card.fill_empty(crate::layout::is_printing_column, 1);
-        let mut postings = crate::postings::Builder::new(1);
-        for index in 0..11 {
-            postings.start(index);
-            let terms = match index {
-                0 => 1,
-                1 | 2 => 1 + 32 + crate::layout::COLOUR_MASKS.len(),
-                3 => 1 + 64,
-                4 => 0,
-                5 => 4,
-                6 => 36,
-                7 => 2,
-                _ => 0,
-            };
-            for _ in 0..terms {
-                postings.add(&[]);
-            }
-        }
-        let (first, place, bits, off, items) = postings.finish().unwrap();
-        card.terms_first = first;
-        card.terms_place = place;
-        card.terms_bits = bits;
-        card.terms_off = off;
-        card.terms_items = items;
-        card.stats_off = vec![0; 5];
-        card.sug_word_key_off =
-            vec![0; crate::suggest::index::buckets(&crate::suggest::index::WORD_KEY_BITS) + 1];
-        card.sug_name_key_off =
-            vec![0; crate::suggest::index::buckets(&crate::suggest::index::NAME_KEY_BITS) + 1];
-
-        stock.shop_id = vec![1];
-        stock.shop_listed = vec![1];
-        stock.shop_lat = vec![36.0];
-        stock.shop_lng = vec![-95.0];
-        stock.shop_slug_rank = vec![0];
-        stock.shop_slug_off = vec![0, 1];
-        stock.shop_slug_bytes = b"a".to_vec();
-        stock.shop_name_off = vec![0, 1];
-        stock.shop_name_bytes = b"A".to_vec();
-        stock.stock_printing = vec![0];
-        stock.stock_shop = vec![0];
-        stock.stock_finish = vec![1];
-        stock.stock_lang = vec![0];
-        stock.stock_price_cents = vec![price];
-        stock.stock_langs_off = vec![0, 2];
-        stock.stock_langs_bytes = b"en".to_vec();
-        index_lines(&mut stock, 1).unwrap();
-
-        let counts = Counts {
-            printings: 1,
-            words: 1,
-            cards: 1,
-            shops: 1,
-            lines: 1,
-            ..Counts::default()
-        };
-        let meta = serde_json::to_vec(&json!({
-            "generation": generation,
-            "builtAtMs": 1_000,
-            "stockAtMs": stock_at,
-            "hiddenTags": [],
-            "closedKeys": [],
-            "sets": { "code": ["lea"] },
-            "shops": { "slug": ["a"], "arrived": [true] },
-        }))
-        .unwrap();
-        format::write_atomically(path, |writer| {
-            card.write(writer)?;
-            writer.end_card_part()?;
-            stock.write(writer)?;
-            writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
-            Ok((generation.clone(), counts))
-        })
-        .unwrap();
-    }
-
-    fn write_stock_copy(
-        base: &Path,
-        out: &Path,
-        generation: &Generation,
-        price: i64,
-        stock_at: i64,
-        sets: Value,
-        meta_gen: &Generation,
-    ) {
-        let mut source = File::open(base).unwrap();
-        let dir = format::read_directory(&source).unwrap();
+    /// One shop with a listing of the first printing.
+    fn one_listing() -> StockSections {
         let mut stock = empty_sections().1;
         stock.shop_id = vec![1];
         stock.shop_listed = vec![1];
         stock.shop_lat = vec![36.0];
         stock.shop_lng = vec![-95.0];
         stock.shop_slug_rank = vec![0];
-        stock.shop_slug_off = vec![0, 1];
-        stock.shop_slug_bytes = b"a".to_vec();
-        stock.shop_name_off = vec![0, 1];
-        stock.shop_name_bytes = b"A".to_vec();
+        stock.shop_slug_off = vec![0; 2];
+        stock.shop_name_off = vec![0; 2];
+        stock.stock_langs_off = vec![0, 2];
+        stock.stock_langs_bytes = b"en".to_vec();
         stock.stock_printing = vec![0];
         stock.stock_shop = vec![0];
         stock.stock_finish = vec![1];
         stock.stock_lang = vec![0];
-        stock.stock_price_cents = vec![price];
-        stock.stock_langs_off = vec![0, 2];
-        stock.stock_langs_bytes = b"en".to_vec();
+        stock.stock_price_cents = vec![750];
         index_lines(&mut stock, 1).unwrap();
-        let mut counts = dir.counts.clone();
-        counts.shops = 1;
-        counts.lines = 1;
-        let meta = serde_json::to_vec(&json!({
-            "generation": meta_gen,
-            "builtAtMs": 1_000,
-            "stockAtMs": stock_at,
-            "hiddenTags": [],
-            "closedKeys": [],
-            "sets": { "code": sets },
-            "shops": { "slug": ["a"], "arrived": [true] },
-        }))
-        .unwrap();
-        format::write_atomically(out, |writer| {
-            writer.copy_card_part(&mut source, &dir)?;
-            stock.write(writer)?;
-            writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
-            Ok((generation.clone(), counts))
-        })
-        .unwrap();
-    }
-
-    #[test]
-    fn reuses_card_part_and_caches_on_stock_reload_and_falls_back_on_full_rebuild() {
-        let dir = TempDir::new();
-        let (base, restocked, rebuilt) = (
-            dir.join("base.bin"),
-            dir.join("restocked.bin"),
-            dir.join("rebuilt.bin"),
-        );
-        let (gen1, gen2, gen3) = (
-            Generation::named(1),
-            Generation::named(2),
-            Generation::named(3),
-        );
-        write_base(&base, &gen1, 500, 10, 2_000);
-        write_stock_copy(&base, &restocked, &gen2, 750, 9_000, json!(["lea"]), &gen2);
-        write_base(&rebuilt, &gen3, 900, 99, 12_000);
-
-        let before = LoadedSnapshot::open(&base).unwrap();
-        let _ = before.card_part.first_flavors.get_or_init(|| vec![42]);
-
-        let after = LoadedSnapshot::reload(&restocked, &before).unwrap();
-        assert!(after.shares_card_part_with(&before));
-        assert_eq!(after.card_part.first_flavors.get(), Some(&vec![42]));
-        assert_eq!(after.generation(), &gen2);
-        assert_eq!(after.stock_at_ms, Some(9_000));
-        assert_eq!(after.stock().stock_price_cents, &[750]);
-        assert_eq!(after.bytes(), std::fs::metadata(&restocked).unwrap().len());
-        assert!(after.meta_json().unwrap().contains(gen2.as_str()));
-
-        let full = LoadedSnapshot::reload(&rebuilt, &after).unwrap();
-        assert!(!full.shares_card_part_with(&after));
-        assert!(full.card_part.first_flavors.get().is_none());
-        assert_eq!(full.generation(), &gen3);
-        assert_eq!(full.card_view().p_edhrec, &[99]);
-        assert_eq!(full.stock().stock_price_cents, &[900]);
+        stock
     }
 
     #[test]
@@ -1247,15 +1051,31 @@ mod tests {
         let corrupt = dir.join("corrupt.bin");
         let bad_sets = dir.join("bad_sets.bin");
         let bad_gen = dir.join("bad_gen.bin");
-        let (gen1, gen2, gen3) = (
-            Generation::named(1),
-            Generation::named(2),
-            Generation::named(3),
-        );
-        write_base(&base, &gen1, 500, 10, 2_000);
-        write_stock_copy(&base, &corrupt, &gen2, 750, 9_000, json!(["lea"]), &gen2);
-        write_stock_copy(&base, &bad_sets, &gen2, 750, 9_000, json!([]), &gen2);
-        write_stock_copy(&base, &bad_gen, &gen2, 750, 9_000, json!(["lea"]), &gen3);
+        let (mut card, _) = blank_sections(1);
+        card.p_own_set = vec![0];
+        testing::write(&base, &mut card, &mut one_listing(), &Generation::named(1));
+        let directory = Snapshot::open(&base).unwrap().directory().clone();
+        let restock = |out: &Path, sets: Value, meta_generation: Generation| {
+            let meta = json!({
+                "generation": meta_generation,
+                "closedKeys": [],
+                "sets": { "code": sets },
+                "shops": { "slug": ["a"], "arrived": [true] },
+            });
+            stock_update::write(
+                out,
+                &mut File::open(&base).unwrap(),
+                &directory,
+                &one_listing(),
+                &serde_json::to_vec(&meta).unwrap(),
+                &Generation::named(2),
+                &directory.counts,
+            )
+            .unwrap();
+        };
+        restock(&corrupt, json!(["lea"]), Generation::named(2));
+        restock(&bad_sets, json!([]), Generation::named(2));
+        restock(&bad_gen, json!(["lea"]), Generation::named(3));
 
         let before = LoadedSnapshot::open(&base).unwrap();
 

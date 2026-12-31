@@ -356,4 +356,4 @@ fn from(bits: &[u64], at: usize) -> u64 {
 mod laws;
 
 #[cfg(kani)]
-mod proofs;
+pub(super) mod proofs;

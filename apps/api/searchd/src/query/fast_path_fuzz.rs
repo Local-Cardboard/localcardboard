@@ -1,4 +1,4 @@
-//! Randomized brute-force equivalence fuzz tests for PR 15 fast paths:
+//! Randomized brute-force equivalence fuzz tests for the fast paths:
 //! 1. `unique:art` (`Arts::by_name`, `count`, `one_of_each`, `lines_for_rows`, `lowest_by_art`)
 //!    vs brute-force `Sort::page` / full scans across singletons, mono-art cards, same-card
 //!    multi-art, cross-card shared arts, renamed cards, stock ties, future releases, all
@@ -13,23 +13,23 @@
 //!    accents, Kelvin/dotted-I/long-S case folding, Unicode minus, punctuation, and negations.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
 use serde_json::json;
 
 use super::arts::Arts;
 use super::eval::{eval_faces_scan, eval_op};
 use super::ops::Op;
-use super::results::{Area, Found, Pick, Prefer, lines_of};
+use super::results::{Area, Found, Pick, lines_of};
 use super::runs::Cards;
+use super::search::PREFERS;
 use super::sort::{Order, Sort};
-use super::{Clock, F, NUL, Q, T, bits, get, ones, set, tri};
+use super::{Bits, F, NUL, Q, T, bits, get, ones, set, tri};
 use crate::builder::order;
 use crate::intern::{Interner, Strings, remap};
 use crate::laws::random;
 use crate::layout::is_printing_column;
 use crate::stock::index_lines;
-use crate::testing::{blank_sections, open, put_strings};
+use crate::testing::{blank_sections, open, put_cards, put_strings, query};
 
 fn brute_count_arts(p_art_key: &[i32], printings: &[u64]) -> usize {
     let max_art = p_art_key
@@ -78,18 +78,6 @@ fn brute_one_of_each_art(
 fn fuzz_unique_art_matches_brute_force_sort_page() {
     let mut next = random(0xA17_F022);
     let mut below = |n: usize| next() as usize % n;
-    let prefers = [
-        Prefer::Best,
-        Prefer::Oldest,
-        Prefer::Newest,
-        Prefer::Promo,
-        Prefer::Default,
-        Prefer::Atypical,
-        Prefer::Ub,
-        Prefer::NotUb,
-        Prefer::UsdLow,
-        Prefer::UsdHigh,
-    ];
 
     for trial in 0..80 {
         let num_cards = 5 + below(35);
@@ -162,18 +150,12 @@ fn fuzz_unique_art_matches_brute_force_sort_page() {
         }
         let n = p_card.len();
         let (mut card, mut stock) = blank_sections(n);
-        card.card_key = (0..num_cards as u128).map(u128::to_be_bytes).collect();
-        card.card_rank = (0..num_cards as u32).collect();
+        put_cards(&mut card, num_cards);
         // Shuffle card_rank so card order isn't trivially 0..num_cards.
         for k in (1..num_cards).rev() {
             let j = below(k + 1);
             card.card_rank.swap(k, j);
         }
-        card.card_prints = vec![1; num_cards];
-        card.card_paper_prints = vec![1; num_cards];
-        card.card_sets = vec![1; num_cards];
-        card.card_paper_sets = vec![1; num_cards];
-        card.card_illustrations = vec![1; num_cards];
         card.p_card = p_card;
         card.p_name_rank = p_name_rank;
         card.p_art_key = p_art_key;
@@ -238,28 +220,26 @@ fn fuzz_unique_art_matches_brute_force_sort_page() {
             }
             let listed = if below(2) == 0 { &matching } else { &in_stock };
             let today = below(5) as i32;
-            let prefer = prefers[below(prefers.len())];
+            let prefer = PREFERS[below(PREFERS.len())].1;
             let pick = Pick {
                 c: &c,
                 prefer,
                 today,
             };
 
-            // 1. Check `count` vs brute force.
             assert_eq!(
                 arts.count(&cards, listed),
                 brute_count_arts(c.p_art_key, listed),
                 "trial {trial}: count mismatch"
             );
 
-            // 2. Check `one_of_each` set equality vs brute force.
             let mut got_set = arts.one_of_each(&cards, &pick, listed, &in_stock);
             let mut want_set = brute_one_of_each_art(c.p_art_key, &pick, listed, &in_stock);
             got_set.sort_unstable();
             want_set.sort_unstable();
             assert_eq!(got_set, want_set, "trial {trial}: one_of_each mismatch");
 
-            // 3. Check `by_name` vs `Sort::page` across multiple pages (start, middle, end, past-end).
+            // Pages at the start, middle and end, and past the end.
             let sort = Sort {
                 c: &c,
                 today,
@@ -292,7 +272,6 @@ fn fuzz_unique_art_matches_brute_force_sort_page() {
                 );
             }
 
-            // 4. Check `lines_for_rows` and `lowest_by_art` vs brute force.
             let area = Area {
                 inside: vec![true, below(2) == 0, true],
                 miles: vec![f64::NAN; shops],
@@ -421,14 +400,7 @@ fn fuzz_pow_tou_and_pt_match_scalar_evaluation() {
 
     let (_dir, loaded) = open(card, stock);
     let (c, s) = (loaded.card_view(), loaded.stock());
-    let mut q = Q::new(
-        &loaded,
-        &c,
-        &s,
-        &json!({ "today": 0 }),
-        Clock::new(Duration::from_secs(60)),
-    )
-    .unwrap();
+    let mut q = query(&loaded, &c, &s);
 
     let mut half_dom = q.zeros();
     for i in (0..n).filter(|_| below(2) == 0) {
@@ -436,6 +408,16 @@ fn fuzz_pow_tou_and_pt_match_scalar_evaluation() {
     }
     let doms = [q.all(), half_dom];
     let cmps = ["=", "!=", "<", "<=", ">", ">="];
+
+    // Power plus toughness of a printing's first face, or of its second if that has none.
+    let pt = |i: usize| {
+        let pw = pow_rows[i].as_deref().unwrap_or(&[]);
+        let tu = tou_rows[i].as_deref().unwrap_or(&[]);
+        let at = |v: &[f64], k: usize| v.get(k).copied().unwrap_or(f64::NAN);
+        let own = at(pw, 0) + at(tu, 0);
+        let first = at(pw, 1) + at(tu, 1);
+        if own.is_nan() { first } else { own }
+    };
 
     // 1. pow <cmp> tou and tou <cmp> pow
     for (side, stat) in [("pow", "tou"), ("tou", "pow"), ("pt", "mv"), ("pow", "mv")] {
@@ -450,14 +432,7 @@ fn fuzz_pow_tou_and_pt_match_scalar_evaluation() {
                     "pow" => pow_rows[i].clone().unwrap_or_default(),
                     "tou" => tou_rows[i].clone().unwrap_or_default(),
                     "mv" => mv_rows[i].clone().unwrap_or_default(),
-                    "pt" => {
-                        let pw = pow_rows[i].as_deref().unwrap_or(&[]);
-                        let tu = tou_rows[i].as_deref().unwrap_or(&[]);
-                        let at = |v: &[f64], k: usize| v.get(k).copied().unwrap_or(f64::NAN);
-                        let own = at(pw, 0) + at(tu, 0);
-                        let first = at(pw, 1) + at(tu, 1);
-                        vec![if own.is_nan() { first } else { own }]
-                    }
+                    "pt" => vec![pt(i)],
                     _ => unreachable!(),
                 }
             };
@@ -511,12 +486,7 @@ fn fuzz_pow_tou_and_pt_match_scalar_evaluation() {
                     let got = bits::both(&eval_op(&mut q, &op, dom, want).unwrap(), dom);
                     let mut expected = q.zeros();
                     for i in ones(dom) {
-                        let pw = pow_rows[i].as_deref().unwrap_or(&[]);
-                        let tu = tou_rows[i].as_deref().unwrap_or(&[]);
-                        let at = |v: &[f64], k: usize| v.get(k).copied().unwrap_or(f64::NAN);
-                        let own = at(pw, 0) + at(tu, 0);
-                        let first = at(pw, 1) + at(tu, 1);
-                        let v = if own.is_nan() { first } else { own };
+                        let v = pt(i);
                         let hit =
                             !v.is_nan() && exact.cmp_f64(v).is_some_and(|o| by.cmp.test_ord(o));
                         if tri(hit) == if want { T } else { F } {
@@ -526,6 +496,25 @@ fn fuzz_pow_tou_and_pt_match_scalar_evaluation() {
                     assert_eq!(got, expected, "pt {cmp} {num} want={want}");
                 }
             }
+        }
+    }
+}
+
+/// Checks both answers to `op` on each of `doms` against asking of one printing at a time,
+/// which always takes the direct scan path, never `CostIndex`.
+fn check_one_at_a_time(q: &mut Q, op: &Op, doms: &[Bits], label: &str) {
+    for want in [true, false] {
+        let mut expected = q.zeros();
+        for i in 0..q.n {
+            let mut one = q.zeros();
+            set(&mut one, i);
+            if get(&eval_op(q, op, &one, want).unwrap(), i) {
+                set(&mut expected, i);
+            }
+        }
+        for dom in doms {
+            let got = bits::both(&eval_op(q, op, dom, want).unwrap(), dom);
+            assert_eq!(got, bits::both(&expected, dom), "{label} want={want}");
         }
     }
 }
@@ -620,14 +609,7 @@ fn fuzz_mana_and_devotion_match_brute_force() {
 
     let (_dir, loaded) = open(card, stock);
     let (c, s) = (loaded.card_view(), loaded.stock());
-    let mut q = Q::new(
-        &loaded,
-        &c,
-        &s,
-        &json!({ "today": 0 }),
-        Clock::new(Duration::from_secs(60)),
-    )
-    .unwrap();
+    let mut q = query(&loaded, &c, &s);
 
     let mut narrow_dom = q.zeros();
     for i in 0..80 {
@@ -657,27 +639,12 @@ fn fuzz_mana_and_devotion_match_brute_force() {
             let op_json =
                 json!({ "op": "mana", "cmp": cmp, "generic": generic, "symbols": sym_json });
             let op = Op::read(&q, &op_json).unwrap();
-            for want in [true, false] {
-                // Compute brute-force oracle by evaluating each printing one-at-a-time in a
-                // 1-bit domain (which always takes the direct scan path, never CostIndex).
-                let mut expected = q.zeros();
-                for i in 0..n {
-                    let mut one = q.zeros();
-                    set(&mut one, i);
-                    let got_one = eval_op(&mut q, &op, &one, want).unwrap();
-                    if get(&got_one, i) {
-                        set(&mut expected, i);
-                    }
-                }
-                for dom in &doms {
-                    let got = bits::both(&eval_op(&mut q, &op, dom, want).unwrap(), dom);
-                    assert_eq!(
-                        got,
-                        bits::both(&expected, dom),
-                        "mana {cmp} {generic} {syms:?} want={want}"
-                    );
-                }
-            }
+            check_one_at_a_time(
+                &mut q,
+                &op,
+                &doms,
+                &format!("mana {cmp} {generic} {syms:?}"),
+            );
         }
     }
 
@@ -688,25 +655,12 @@ fn fuzz_mana_and_devotion_match_brute_force() {
                 let op_json =
                     json!({ "op": "devotion", "cmp": cmp, "colours": colours, "count": count });
                 let op = Op::read(&q, &op_json).unwrap();
-                for want in [true, false] {
-                    let mut expected = q.zeros();
-                    for i in 0..n {
-                        let mut one = q.zeros();
-                        set(&mut one, i);
-                        let got_one = eval_op(&mut q, &op, &one, want).unwrap();
-                        if get(&got_one, i) {
-                            set(&mut expected, i);
-                        }
-                    }
-                    for dom in &doms {
-                        let got = bits::both(&eval_op(&mut q, &op, dom, want).unwrap(), dom);
-                        assert_eq!(
-                            got,
-                            bits::both(&expected, dom),
-                            "devotion {colours} {cmp} {count} want={want}"
-                        );
-                    }
-                }
+                check_one_at_a_time(
+                    &mut q,
+                    &op,
+                    &doms,
+                    &format!("devotion {colours} {cmp} {count}"),
+                );
             }
         }
     }
@@ -813,14 +767,7 @@ fn fuzz_flavor_full_oracle_and_tilde_match_scan() {
 
     let (_dir, loaded) = open(card, stock);
     let (c, s) = (loaded.card_view(), loaded.stock());
-    let mut q = Q::new(
-        &loaded,
-        &c,
-        &s,
-        &json!({ "today": 0 }),
-        Clock::new(Duration::from_secs(60)),
-    )
-    .unwrap();
+    let mut q = query(&loaded, &c, &s);
 
     let mut narrow_dom = q.zeros();
     for i in 0..90 {

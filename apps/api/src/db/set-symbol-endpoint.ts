@@ -89,10 +89,7 @@ function matchesIfNoneMatch(header: string | null, etag: string): boolean {
 function symbolReply(request: Request, version: string, svg: string, current: boolean): Answer {
   const etag = `"${version}"`;
   const headers = { ...(current ? IMMUTABLE_HEADERS : NO_CACHE_HEADERS), ETag: etag };
-  if (
-    (request.method === "GET" || request.method === "HEAD") &&
-    matchesIfNoneMatch(request.headers.get("If-None-Match"), etag)
-  ) {
+  if (matchesIfNoneMatch(request.headers.get("If-None-Match"), etag)) {
     return {
       response: new Response(null, {
         status: 304,

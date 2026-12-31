@@ -37,7 +37,10 @@ const LINTS = [
   ...oxlintConfig.jsPlugins!.map(String).filter((path) => path.startsWith("./")),
 ].map((path) => path.replace("./", ""));
 
+// The files both apps take their shared types from. A change to one checks both apps.
+const SHARED_CONTRACT = ["apps/api/src/lib/contract.ts", "apps/api/src/tools/contract-types.ts"];
 const FILES = [
+  ...SHARED_CONTRACT,
   ...new Set([...FORMATS, ...LINTS]),
   ...["apps/api/package.json", "apps/api/tsconfig.json", "apps/web/package.json"],
   ...["apps/web/.gitignore", "packages/contracts/package.json", "packages/contracts/index.ts"],
@@ -57,7 +60,7 @@ const LINT_STEPS = Object.keys(scripts)
     step
       .trim()
       .replace("RAYON_NUM_THREADS=4 ", "")
-      .replace(" --threads=4 --ignore-pattern apps/web", "")
+      .replace(" --ignore-pattern apps/web", "")
       .replace(/ (?:--workspace )?'!apps\/web(?:\/\*\*)?'/, ""),
   );
 const lintStep = (tool: string) => LINT_STEPS.find((step) => step.startsWith(`${tool} `))!;
@@ -151,11 +154,6 @@ async function push(
   return { code, said: out + err, started, changed, present, web, left };
 }
 
-const SHARED_CONTRACT = new Set([
-  "apps/api/src/lib/contract.ts",
-  "apps/api/src/tools/contract-types.ts",
-]);
-
 function checkTargets(changed: string[] | "all", web: boolean) {
   if (!web) return { checkApi: true, checkWeb: false };
   if (changed === "all") return { checkApi: true, checkWeb: true };
@@ -163,7 +161,7 @@ function checkTargets(changed: string[] | "all", web: boolean) {
   let checkWeb = false;
   for (const path of changed) {
     if (isMarkdown(path)) continue;
-    if (SHARED_CONTRACT.has(path)) return { checkApi: true, checkWeb: true };
+    if (SHARED_CONTRACT.includes(path)) return { checkApi: true, checkWeb: true };
     if (path.startsWith("apps/web/")) checkWeb = true;
     else if (path.startsWith("apps/api/")) checkApi = true;
     else return { checkApi: true, checkWeb: true };
@@ -237,6 +235,7 @@ describe("the pre-push hook", { timeout: 60_000 }, () => {
       ...["apps/web/.gitignore", "docs/api/card-trip.ts", "docs/package.json.md"],
       ...[DESIGN, "docs/DESIGN.md"],
       ...["docs/package.json.mjs", "apps/api/drizzle/1/migration.sql"],
+      ...SHARED_CONTRACT,
     ].map((path): Push => ({ edits: [{ path, kind: "edited" }] }));
     const website = FILES.filter((path) => path.startsWith("apps/web/"));
     single.push(

@@ -1,5 +1,5 @@
 import fc from "fast-check";
-import { sql, TransactionRollbackError, type SQL } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
@@ -17,7 +17,9 @@ import {
 import { syntheticId } from "../scryfall-fixtures";
 import { loadPrintings, loadSets, setListLines } from "../search-fixtures";
 import { runs } from "./runs";
-import { madeUp, numberOf, onDaemon, onPostgres, type Path } from "./sql-words-a-cards";
+import { rolledBack } from "./shops-stock-helpers";
+import { LAYOUTS, madeUp, numberOf, onDaemon, onPostgres, type Path } from "./sql-words-a-cards";
+import { insertPrintings } from "./sql-words-b";
 
 // What a printing's stored columns and the is: words make of its card data, against a
 // second reading of the same rules written out here.
@@ -40,20 +42,14 @@ afterAll(async () => {
 
 // Stores a printing for each of `cards` in a transaction that is rolled back, and reads
 // them there.
-async function among<T>(cards: readonly Changes[], read: (tx: Db) => Promise<T>): Promise<T> {
-  const objects = JSON.stringify(cards.map((card, n) => madeUp(n, card)));
-  let result: T | undefined;
-  const undone = database.db.transaction(async (tx) => {
-    await tx.execute(sql`INSERT INTO card_printing (data)
-      SELECT object FROM jsonb_array_elements(${objects}::text::jsonb) AS object`);
-    result = await read(tx);
-    tx.rollback();
+const among = <T>(cards: readonly Changes[], read: (tx: Db) => Promise<T>) =>
+  rolledBack(database.db, async (tx) => {
+    await insertPrintings(
+      tx,
+      cards.map((card, n) => madeUp(n, card)),
+    );
+    return read(tx);
   });
-  await undone.catch((error: unknown) => {
-    if (!(error instanceof TransactionRollbackError)) throw error;
-  });
-  return result as T;
-}
 
 // Each printing's values, in the order of `cards`.
 const valuesOf = <T>(cards: readonly Changes[], columns: Record<string, SQL>) =>
@@ -132,13 +128,10 @@ describe("a stored printing", () => {
     ];
     const flag = fc.constantFrom(true, false, null, undefined);
     const card = fc.record(Object.fromEntries(FLAGS.map((name) => [name, flag])));
-    const columns = Object.fromEntries(FLAGS.map((name) => [name, sql.identifier(name)]));
+    const columns = Object.fromEntries(FLAGS.map((name) => [name, sql`${sql.identifier(name)}`]));
     await fc.assert(
       fc.asyncProperty(many(card), async (cards) => {
-        const stored = await valuesOf(
-          cards,
-          Object.fromEntries(Object.entries(columns).map(([name, of]) => [name, sql`${of}`])),
-        );
+        const stored = await valuesOf(cards, columns);
         expect(stored).toEqual(
           cards.map((given) =>
             Object.fromEntries(FLAGS.map((name) => [name, given[name] === true])),
@@ -207,12 +200,6 @@ describe("a stored printing", () => {
 });
 
 describe("the layout words", () => {
-  const LAYOUTS = [
-    ...["normal", "split", "flip", "transform", "modal_dfc", "meld", "leveler", "class", "case"],
-    ...["saga", "adventure", "prepare", "mutate", "prototype", "battle", "planar", "scheme"],
-    ...["vanguard", "token", "double_faced_token", "emblem", "augment", "host", "art_series"],
-    ...["reversible_card", "front_card"],
-  ];
   const TWO_SIDED = [
     ...["transform", "modal_dfc", "reversible_card", "art_series", "double_faced_token"],
   ];
@@ -455,42 +442,12 @@ describe("is:permanent", () => {
         const answers = await answersOf(cards.map(typedCard), ["is:permanent", "-is:permanent"]);
         expect(answers).toEqual(
           cards.map(({ faces }) => {
-            const lasts = faces.slice(0, faces.length).some((face) => holdsOne(face, LASTING));
+            const lasts = faces.some((face) => holdsOne(face, LASTING));
             return { "is:permanent": lasts, "-is:permanent": !lasts };
           }),
         );
       }),
       { ...runs(15), examples: [[[{ layout: "normal", faces: ["Summon — Dinosaur"] }]]] },
-    );
-  });
-
-  it("and is:spell read an old card's Summon as Creature (#87)", async () => {
-    const word = fc.oneof(
-      { weight: 3, arbitrary: capitals("Creature") },
-      { weight: 1, arbitrary: typeWord.filter((other) => !/^summon$/i.test(other)) },
-    );
-    const card = fc.record({
-      layout: spellLayout,
-      faces: fc.array(faceTypes(word), { minLength: 1, maxLength: 2 }),
-    });
-    const summons: Record<string, string> = {
-      ...{ Creature: "Summon", creature: "summon", CREATURE: "SUMMON" },
-    };
-    await fc.assert(
-      fc.asyncProperty(many(card, 20), async (cards) => {
-        const old = cards.map(({ layout, faces }) => ({
-          layout,
-          faces: faces.map((face) =>
-            face.replace(/(?<![\p{L}\p{N}_])creature(?![\p{L}\p{N}_])/giu, (as) => summons[as]!),
-          ),
-        }));
-        const answers = await answersOf([...cards, ...old].map(typedCard), [
-          "is:spell",
-          "is:permanent",
-        ]);
-        expect(answers.slice(cards.length)).toEqual(answers.slice(0, cards.length));
-      }),
-      runs(12),
     );
   });
 });
@@ -584,8 +541,7 @@ describe("is:brawler and is:duelcommander", () => {
 
 describe.skipIf(daemon.skip)("stored printings on both search paths", () => {
   const COMPONENTS = ["meld_part", "meld_result", "token"];
-  const LEGALITIES = (JSON.parse(JSON.stringify(madeUp(0, {}))) as { legalities: object })
-    .legalities;
+  const LEGALITIES = madeUp(0, {}).legalities as object;
   // Every field here that a printing may lack is left out of some of them, and so is a
   // format from the legalities.
   const maybe = <T>(value: fc.Arbitrary<T>) => fc.option(value, { nil: undefined, freq: 2 });

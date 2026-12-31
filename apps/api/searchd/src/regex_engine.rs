@@ -252,7 +252,6 @@ enum StartHint {
     StartAnchor {
         line: bool,
     },
-    EndAnchor,
     Other,
 }
 
@@ -517,6 +516,7 @@ fn translate_inner(
         groups: Vec::new(),
         backref_spans: Vec::new(),
         back_references: 0,
+        octal_past_groups: false,
         maybe_named: 0,
         unsure: false,
         around: 0,
@@ -561,9 +561,7 @@ fn translate_inner(
     }
     if ascii {
         parser.name_groups();
-        let mut twin = Translated::linear_of(parser.out);
-        twin.items = parser.items;
-        return Ok(twin);
+        return Ok(Translated::linear_of(parser.out));
     }
     // Only a pattern no linear engine runs, and only where ASCII's classes are smaller or a
     // back reference compares letters in any case, which takes a call for each otherwise.
@@ -961,25 +959,13 @@ impl LitSet {
         }
         let mut out = Vec::with_capacity(self.branches.len());
         for b in self.branches {
-            out.push(b.finish(icase)?);
-        }
-        let all_exact = out.iter().all(|b| b.exact_substr) || out.iter().all(|b| b.exact_word);
-        let mut deduped: Vec<BranchLit> = Vec::with_capacity(out.len());
-        for b in out {
-            let dup = if all_exact {
-                deduped.iter().any(|e| {
-                    e.text == b.text
-                        && e.exact_substr == b.exact_substr
-                        && e.exact_word == b.exact_word
-                })
-            } else {
-                deduped.iter().any(|e| e.text == b.text)
-            };
-            if !dup {
-                deduped.push(b);
+            let b = b.finish(icase)?;
+            // One text can be a whole word in one branch and any part of a word in another.
+            if !out.contains(&b) {
+                out.push(b);
             }
         }
-        Some(deduped)
+        Some(out)
     }
 }
 
@@ -1134,12 +1120,8 @@ impl Req {
     const MAX_DISJUNCTS: usize = 16;
 
     fn lit(bytes: Vec<u8>) -> Req {
-        if bytes.is_empty() {
-            Req::default()
-        } else {
-            Req {
-                clauses: vec![vec![bytes]],
-            }
+        Req {
+            clauses: vec![vec![bytes]],
         }
     }
 
@@ -1196,15 +1178,10 @@ impl Req {
             }
             Req { clauses }
         } else {
-            let Some(ca) = Self::best_clause(&a.clauses) else {
-                return Req::default();
-            };
-            let Some(cb) = Self::best_clause(&b.clauses) else {
-                return Req::default();
-            };
-            match merge(ca, cb) {
-                Some(m) => Req { clauses: vec![m] },
-                None => Req::default(),
+            let best = Self::best_clause(&a.clauses).zip(Self::best_clause(&b.clauses));
+            let merged = best.and_then(|(ca, cb)| merge(ca, cb));
+            Req {
+                clauses: merged.into_iter().collect(),
             }
         }
     }
@@ -1237,6 +1214,8 @@ struct Parser<'p> {
     groups: Vec<Option<Group>>,
     backref_spans: Vec<BackrefSpan>,
     back_references: usize,
+    /// Whether an escape such as `\12` is octal only because so few groups were opened.
+    octal_past_groups: bool,
     /// The latest group a back reference names that may hold nothing, by number.
     maybe_named: usize,
     /// Whether a back reference may find other text than PostgreSQL's would.
@@ -1678,7 +1657,6 @@ impl Parser<'_> {
         let src_start = self.at;
         let c = self.peek().unwrap();
         self.at += 1;
-        self.hint = StartHint::Other;
         match c {
             '(' => self.group(src_start),
             '.' => {
@@ -1696,7 +1674,6 @@ impl Parser<'_> {
             '$' => {
                 self.end_literal();
                 self.out.push_str(if self.lines { "(?m:$)" } else { r"\z" });
-                self.hint = StartHint::EndAnchor;
                 Ok((Atom::Constraint, AtomReq::None, LitAtom::Opaque, None))
             }
             '[' => {
@@ -1985,7 +1962,6 @@ impl Parser<'_> {
             'Z' => {
                 self.end_literal();
                 self.out.push_str(r"\z");
-                self.hint = StartHint::EndAnchor;
                 Ok((Atom::Constraint, AtomReq::None, LitAtom::Opaque, None))
             }
             _ => {
@@ -1993,6 +1969,7 @@ impl Parser<'_> {
                     let atom = self.back_reference(number, src_start)?;
                     return Ok((atom, AtomReq::None, LitAtom::Opaque, None));
                 }
+                self.octal_past_groups |= matches!(c, '1'..='9');
                 match char::from_u32(self.char_entry(c)?) {
                     Some(c) => {
                         self.char(c);
@@ -2068,6 +2045,10 @@ impl Parser<'_> {
     /// alternation without back references.
     fn expand_finite_groups(&self) -> Option<Translated> {
         if self.back_references == 0 || self.maybe_named > 0 || self.has_conditional_backref {
+            return None;
+        }
+        // Each copy keeps the other groups, so the count could reach such a number.
+        if self.octal_past_groups {
             return None;
         }
         let mut named_groups: Vec<(usize, &Group, &[String])> = Vec::new();
@@ -2888,9 +2869,6 @@ impl Translated {
 /// Translates a pattern as `translate` does, and keeps the result for the next search that
 /// has the same one.
 pub fn translate_cached(pattern: &str, icase: bool) -> Result<Arc<Translated>, Problem> {
-    if pattern.len() > MAX_PATTERN_BYTES {
-        return Err(COMPLEX);
-    }
     if pattern.len() > TRANSLATE_CACHE_MAX_PATTERN_BYTES {
         return translate(pattern, icase).map(Arc::new);
     }

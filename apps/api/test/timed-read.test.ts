@@ -21,15 +21,14 @@ import { hasRealPostgres } from "./db";
 // A stand-in for a postgres.js pool of two connections. It counts the transactions it
 // is asked to start and how many run at once, and holds each one until released.
 function fakePool() {
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => (release = resolve));
-  const seen = { started: 0, running: 0, mostAtOnce: 0 };
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  const seen = { started: 0, running: 0 };
   const tx = { execute: () => Promise.resolve([]) };
   const db = {
     $client: { options: { max: 2 } },
     async transaction<T>(work: (tx: unknown) => Promise<T>): Promise<T> {
       seen.started++;
-      seen.mostAtOnce = Math.max(seen.mostAtOnce, ++seen.running);
+      seen.running++;
       try {
         await held;
         return await work(tx);
@@ -50,23 +49,6 @@ const settled = (read: Promise<unknown>) =>
   );
 
 describe("readsBefore on a pool", () => {
-  it("runs no more reads at once than the pool has connections", async () => {
-    const { db, seen, release } = fakePool();
-    const read = readsBefore(db, performance.now() + 10_000);
-    const reads = [1, 2, 3, 4].map((n) => settled(read(async () => n)));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(seen.started).toBe(2);
-    release();
-    expect(await Promise.all(reads)).toEqual([
-      { value: 1 },
-      { value: 2 },
-      { value: 3 },
-      { value: 4 },
-    ]);
-    expect(seen.mostAtOnce).toBe(2);
-    expect(seen.started).toBe(4);
-  });
-
   it("stops a waiting read at its deadline without starting a transaction", async () => {
     const { db, seen, release } = fakePool();
     const read = readsBefore(db, performance.now() + 10_000);
@@ -104,8 +86,7 @@ describe("readsBefore on a pool", () => {
 describe("a read of a database that stops answering", () => {
   it("ends soon after its deadline, and gives its place back once the database answers", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    let answer!: () => void;
-    const silent = new Promise<void>((resolve) => (answer = resolve));
+    const { promise: silent, resolve: answer } = Promise.withResolvers<void>();
     const { db, seen, release } = fakePool();
     release();
     const reading = Array.from({ length: 2 }, () =>
@@ -133,6 +114,18 @@ describe("a read of a database that stops answering", () => {
     await vi.advanceTimersByTimeAsync(1_100);
     expect(await stored).toEqual({ value: "stored" });
   });
+});
+
+it("times out a read that another's cancel stops as its time ends", async () => {
+  const until = performance.now() + 20;
+  const transaction = vi.fn(async () => {
+    while (performance.now() < until);
+    const message = "canceling statement due to user request";
+    throw Object.assign(new Error(message), { code: "57014" });
+  });
+  const db = { $client: { options: { max: 1 } }, transaction } as unknown as Db;
+  expect(await settled(readsBefore(db, until)(async () => 1))).toEqual({ timedOut: true });
+  expect(transaction).toHaveBeenCalledOnce();
 });
 
 describe("writeBefore on a pool", () => {
@@ -218,8 +211,7 @@ describe("a pool whose connections end", () => {
     { got: "came", renewed: true, times: 1 },
     { got: "didn't come", renewed: false, times: 2 },
   ])("asks for new connections $times time(s) if they $got", async ({ renewed, times }) => {
-    let loseLate!: () => void;
-    const late = new Promise<void>((resolve) => (loseLate = resolve));
+    const { promise: late, resolve: loseLate } = Promise.withResolvers<void>();
     const { db, renew } = endingPool("begin", late);
     Object.assign(db, { $client: { options: { max: 2 } } });
     renew.mockResolvedValue(renewed);

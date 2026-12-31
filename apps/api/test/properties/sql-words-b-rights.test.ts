@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readCardPage } from "@/db/card-page";
 import { causeWithCode, rows, type Db } from "@/db/query";
 import { applyRulings, RULING_STAGING } from "@/db/rulings";
@@ -12,36 +12,35 @@ import {
   sweepSubmissions,
   type SubmissionAttempt,
 } from "@/lib/deck/submission-claims";
-import { openTestDatabase, resetScryfall, type TestDatabase } from "../db";
+import { resetScryfall } from "../db";
+import { withTestDatabase } from "../import-helpers";
 import { syntheticId } from "../scryfall-fixtures";
 import { runs } from "./runs";
-import { insertPrintings, oracleIdOf, printing, undone } from "./sql-words-b";
+import { rolledBack } from "./shops-stock-helpers";
+import { insertPrintings, oracleIdOf, printing } from "./sql-words-b";
 
-// The database guide lists the rights a login needs on newer tables when it doesn't own
-// them. Each list must be enough for that login's whole job, and no longer than it needs.
-
-const GUIDE = readFileSync(new URL("../../../../docs/agents/database.md", import.meta.url), "utf8");
-const API = "the API's role";
-const IMPORTER = "the role that runs the imports";
+const GRANTS = readFileSync(
+  new URL("../../../../deploy/live/upgrade-grants.sql", import.meta.url),
+  "utf8",
+);
+const API = "api_role";
+const IMPORTER = "import_role";
 
 interface Right {
   right: string;
   table: string;
 }
 
-// "grant it `SELECT` on both" means the tables the sentence before names.
-function rightsOf(role: string, tables: readonly string[]): Right[] {
-  const sentences = GUIDE.replace(/\s+/g, " ").split(/(?<=\.) /);
-  return sentences.flatMap((sentence, k) => {
-    if (!sentence.toLowerCase().includes(role.toLowerCase())) return [];
-    const before = [...(sentences[k - 1] ?? "").matchAll(/`(\w+)`/g)].map(([, name]) => name!);
-    return [...sentence.matchAll(/`([A-Z]+(?:, [A-Z]+)*)` on (?:`(\w+)`|both)/g)].flatMap(
-      ([, list, named]) =>
-        (named ? [named] : before)
-          .filter((table) => tables.includes(table))
-          .flatMap((table) => list!.split(", ").map((right) => ({ right, table }))),
-    );
-  });
+function rightsOf(role: typeof API | typeof IMPORTER, tables: readonly string[]): Right[] {
+  const rules = /^GRANT ([A-Z, ]+) ON ([a-z_, ]+) TO :"(\w+)";$/gm;
+  return [...GRANTS.matchAll(rules)].flatMap(([, rights, names, login]) =>
+    login === role
+      ? names!
+          .split(", ")
+          .filter((name) => tables.includes(name))
+          .flatMap((table) => rights!.split(", ").map((right) => ({ right, table })))
+      : [],
+  );
 }
 
 // Roles belong to the whole server, so a login that owns nothing is an existing role with
@@ -62,40 +61,28 @@ async function grant(db: Db, tables: readonly string[], rights: readonly Right[]
   }
 }
 
-let database: TestDatabase;
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
+const database = withTestDatabase();
 beforeEach(() => resetScryfall(database));
-afterAll(() => database.close());
 
-describe("the rights the database guide gives the API on deck_submission (#1167)", () => {
+describe("the rights the upgrade grants give the API on deck_submission (#1167)", () => {
   const TABLES = ["deck_submission"];
   const rights = rightsOf(API, TABLES);
   const ids = [1, 2, 3].map((n) => syntheticId(0x6_0000 + n));
 
   type Step = { do: "claim" | "recover" | "release" | "expire" | "sweep"; id: number };
   const everyStep: Step[] = [
-    ...[
-      { do: "claim", id: 0 },
-      { do: "claim", id: 0 },
-      { do: "recover", id: 0 },
-    ],
-    ...[
-      { do: "release", id: 0 },
-      { do: "claim", id: 1 },
-      { do: "release", id: 1 },
-    ],
-    ...[
-      { do: "claim", id: 2 },
-      { do: "expire", id: 2 },
-      { do: "claim", id: 2 },
-    ],
-    ...[
-      { do: "expire", id: 2 },
-      { do: "sweep", id: 0 },
-    ],
-  ] as Step[];
+    { do: "claim", id: 0 },
+    { do: "claim", id: 0 },
+    { do: "recover", id: 0 },
+    { do: "release", id: 0 },
+    { do: "claim", id: 1 },
+    { do: "release", id: 1 },
+    { do: "claim", id: 2 },
+    { do: "expire", id: 2 },
+    { do: "claim", id: 2 },
+    { do: "expire", id: 2 },
+    { do: "sweep", id: 0 },
+  ];
 
   // What each step answers, by the rules alone: an ID starts once, and once more to recover
   // it, until it's a day old.
@@ -263,7 +250,7 @@ async function insertSets(tx: Db): Promise<void> {
     SELECT value FROM jsonb_array_elements(${JSON.stringify(sets)}::text::jsonb)`);
 }
 
-describe("the rights the database guide gives the API on card_rulings and set_symbol (#1167)", () => {
+describe("the rights the upgrade grants give the API on card_rulings and set_symbol (#1167)", () => {
   const rights = rightsOf(API, TABLES);
   const readPages = (db: Db) =>
     Promise.all(
@@ -291,7 +278,7 @@ describe("the rights the database guide gives the API on card_rulings and set_sy
   it("are enough to answer every card, with rulings and a set symbol or without", async () => {
     await fc.assert(
       fc.asyncProperty(someRulings, someSymbols, async (rulings, symbols) => {
-        await undone(database.db, async (tx) => {
+        await rolledBack(database.db, async (tx) => {
           await insertCards(tx);
           await hold(tx, rulings, symbols);
           const pages = await asLogin(tx, rights, readPages);
@@ -313,7 +300,7 @@ describe("the rights the database guide gives the API on card_rulings and set_sy
   it("are each needed", async () => {
     expect(rights.length).toBeGreaterThan(0);
     for (const left of rights) {
-      await undone(database.db, async (tx) => {
+      await rolledBack(database.db, async (tx) => {
         await insertCards(tx);
         const answered = asLogin(tx, without(rights, left), readPages);
         expect(await answered.then(() => false, refused), `without ${nameOf(left)}`).toBe(true);
@@ -322,7 +309,7 @@ describe("the rights the database guide gives the API on card_rulings and set_sy
   });
 });
 
-describe("the rights the database guide gives the role that runs the imports (#1167)", () => {
+describe("the rights the upgrade grants give the role that runs the imports (#1167)", () => {
   const rights = rightsOf(IMPORTER, TABLES);
 
   /** Saves a rulings file and new symbols, as the two imports do. */
@@ -349,7 +336,7 @@ describe("the rights the database guide gives the role that runs the imports (#1
       fc.asyncProperty(
         ...[someRulings, someSymbols, someRulings, someSymbols],
         async (rulingsBefore, symbolsBefore, rulings, symbols) => {
-          await undone(database.db, async (tx) => {
+          await rolledBack(database.db, async (tx) => {
             await insertSets(tx);
             await hold(tx, rulingsBefore, symbolsBefore);
             await asLogin(tx, rights, importBoth(rulings, symbols));
@@ -383,7 +370,7 @@ describe("the rights the database guide gives the role that runs the imports (#1
       { aaa: "<svg>2</svg>", bbb: "<svg/>" },
     );
     for (const left of rights) {
-      await undone(database.db, async (tx) => {
+      await rolledBack(database.db, async (tx) => {
         await insertSets(tx);
         await hold(tx, { 1: ["It can't."], 3: ["Once."] }, { aaa: "<svg>1</svg>" });
         const saved = asLogin(tx, without(rights, left), work);

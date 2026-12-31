@@ -28,7 +28,7 @@ import {
 } from "./search-fixtures";
 
 // A condition that is null for a printing or copy finds it neither way
-// (docs/agents/search-words.md, "Otherwise never null"), as -is:meldpart (#546),
+// otherwise never null, as -is:meldpart (#546),
 // -oracleid:/-is:related (#568) and back-only flavour names (#664) did.
 
 function uniqueLines(lines: string[]): string[] {
@@ -184,15 +184,16 @@ describe("negation coverage", () => {
 });
 
 describe("a search term and its negation", () => {
-  searchData({
+  const data = searchData({
     sets: setListLines,
     printings: fixtures,
     tags: testTags,
     control: "Lightning Bolt",
   });
 
-  beforeEach(async () => {
-    await loadShops(database.db, testShops);
+  // Load prices as part of the base fixture layer so watchDatabaseWrites doesn't see card_price
+  // writes in beforeEach and re-import Scryfall + tags before every test.
+  data.also(async () => {
     await loadPrices(database, [
       { scryfallId: printingId("Shock"), finish: "nonfoil", price: "1.00" },
       { scryfallId: printingId("Boltwing Marauder"), finish: "nonfoil", price: "3.00" },
@@ -201,33 +202,50 @@ describe("a search term and its negation", () => {
     ]);
   });
 
+  beforeEach(async () => {
+    await loadShops(database.db, testShops);
+  });
+
+  async function findBrokenPartitions(
+    terms: readonly string[],
+    expected: readonly string[],
+    options?: { includeUnstocked?: boolean; expectNoWarnings?: boolean },
+  ): Promise<string[]> {
+    const want = expected.join("\n");
+    const broken: string[] = [];
+    const batchSize = 8;
+    for (let i = 0; i < terms.length; i += batchSize) {
+      const slice = terms.slice(i, i + batchSize);
+      const pairs = await Promise.all(
+        slice.map(async (text) => {
+          const [yes, no] = await Promise.all([
+            everyPrinting(text, options),
+            everyPrinting(`-${text}`, options),
+          ]);
+          return { text, found: [...yes, ...no] };
+        }),
+      );
+      for (const { text, found } of pairs) {
+        if (found.sort().join("\n") !== want) broken.push(text);
+      }
+    }
+    return broken;
+  }
+
   it("together find every printing once for every listed value", async () => {
     const every = await everyPrinting("-is:contentwarning");
-    const broken: string[] = [];
-    for (const text of listedTerms) {
-      const found = [...(await everyPrinting(text)), ...(await everyPrinting(`-${text}`))];
-      if (found.sort().join("\n") !== every.join("\n")) broken.push(text);
-    }
-    expect(broken).toEqual([]);
+    expect(await findBrokenPartitions(listedTerms, every)).toEqual([]);
   }, 60_000);
 
   it("together find every printing once for every free-value and comparable search word", async () => {
     const every = await everyPrinting("-is:contentwarning", { expectNoWarnings: true });
-    const broken: string[] = [];
     const probes = [
       ...Object.entries(FREE_WORD_PROBES)
         .filter(([word]) => !NEEDS_COPY_WORDS.has(word))
         .flatMap(([, terms]) => terms),
       ...Object.values(COMPARABLE_LISTED_PROBES).flat(),
     ];
-    for (const text of probes) {
-      const found = [
-        ...(await everyPrinting(text, { expectNoWarnings: true })),
-        ...(await everyPrinting(`-${text}`, { expectNoWarnings: true })),
-      ];
-      if (found.sort().join("\n") !== every.join("\n")) broken.push(text);
-    }
-    expect(broken).toEqual([]);
+    expect(await findBrokenPartitions(probes, every, { expectNoWarnings: true })).toEqual([]);
   }, 60_000);
 
   it("matches nothing unstocked for words that need a copy, negated or not", async () => {
@@ -255,14 +273,8 @@ describe("a search term and its negation", () => {
     const stocked = { includeUnstocked: false, expectNoWarnings: true };
     const everyStocked = await everyPrinting("-is:contentwarning", stocked);
     expect(everyStocked).toHaveLength(6);
-    const broken: string[] = [];
-    for (const text of Object.values(COPY_WORD_PROBES).flat()) {
-      const found = [
-        ...(await everyPrinting(text, stocked)),
-        ...(await everyPrinting(`-${text}`, stocked)),
-      ];
-      if (found.sort().join("\n") !== everyStocked.join("\n")) broken.push(text);
-    }
-    expect(broken).toEqual([]);
+    expect(
+      await findBrokenPartitions(Object.values(COPY_WORD_PROBES).flat(), everyStocked, stocked),
+    ).toEqual([]);
   });
 });

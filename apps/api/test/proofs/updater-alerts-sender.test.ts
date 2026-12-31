@@ -14,6 +14,7 @@ import { shopSlug } from "@/lib/shop-file";
 import { replaceFile } from "@/lib/stock-alert-file";
 import { systemdImportService } from "@/tools/check-stock";
 import { sendStockAlerts } from "@/tools/send-stock-alerts";
+import { textsOf } from "./search-text-cases";
 
 const full = process.env.LCB_PROOFS === "full";
 const MINUTE = 60_000;
@@ -209,13 +210,7 @@ describe("the files of a shop's alerts", () => {
   // Every slug of up to 4 characters from a, 0 and the hyphen, each with every file that the two
   // tools make for it.
   it("are read as a history only when they are that shop's", async () => {
-    const letters = ["a", "0", "-"];
-    let words = [""];
-    const slugs: string[] = [];
-    for (let length = 1; length <= 4; length++) {
-      words = words.flatMap((word) => letters.map((letter) => word + letter));
-      slugs.push(...words.filter((word) => shopSlug.test(word)));
-    }
+    const slugs = textsOf(["a", "0", "-"], 4).filter((text) => shopSlug.test(text));
     expect(slugs).toHaveLength(50);
     for (const shop of slugs) {
       record(1, shop);
@@ -232,9 +227,7 @@ describe("the files of a shop's alerts", () => {
     expect(from.toSorted()).toEqual(slugs.toSorted());
   });
 
-  it("take the same names in the check as in the shop list", () => {
-    const source = fs.readFileSync("src/tools/check-stock.ts", "utf8");
-    expect(source).toContain(`.regex(/${shopSlug.source}/)`);
+  it("have no dot in their names", () => {
     // A dot would let one shop's progress pass for another shop's history.
     const between = Array.from({ length: 128 }, (_, code) => String.fromCharCode(code)).filter(
       (one) => shopSlug.test(`a${one}a`),

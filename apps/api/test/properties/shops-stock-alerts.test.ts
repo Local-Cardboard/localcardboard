@@ -410,36 +410,21 @@ describe("the timer of the stock checks", () => {
 });
 
 describe.runIf(hasRealPostgres)("the stock check command", () => {
-  // Makes the file that marks a container exist, or not, for the command alone.
-  const host = (inContainer: boolean) =>
-    `data:text/javascript,${encodeURIComponent(`
-      import fs from "node:fs";
-      import { syncBuiltinESMExports } from "node:module";
-      const real = fs.existsSync;
-      fs.existsSync = (path) => path === "/run/.containerenv" ? ${inContainer} : real(path);
-      syncBuiltinESMExports();`)}`;
-  const run = (args: string[], inContainer: boolean) =>
+  const run = (args: string[], databaseUrl = process.env.DATABASE_URL) =>
     new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
-      execFile(
-        apiBin("tsx"),
-        ["src/tools/check-stock.ts", ...args],
-        {
-          env: {
-            ...process.env,
-            NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${host(inContainer)}`,
-          },
-        },
-        (error, stdout, stderr) =>
-          resolve({
-            code: Number(error?.code ?? 0),
-            stdout: stdout.replace(/"(checkedAt|due)":"[^"]*",/g, ""),
-            stderr,
-          }),
+      const env = { ...process.env, DATABASE_URL: databaseUrl };
+      const command = ["src/tools/check-stock.ts", ...args];
+      execFile(apiBin("tsx"), command, { env }, (error, stdout, stderr) =>
+        resolve({
+          code: Number(error?.code ?? 0),
+          stdout: stdout.replace(/"(checkedAt|due)":"[^"]*",/g, ""),
+          stderr,
+        }),
       );
     });
 
   // (#1167) It once refused to run anywhere but in the rehearsal container.
-  it("gives the same answer on every host, and fails only for a bad shop or day", async () => {
+  it("answers, and fails only for a bad shop or day", async () => {
     const bad = fc.constantFrom<string[][]>(
       ...[
         ["Test-Shop", "2100-01-01"],
@@ -450,8 +435,7 @@ describe.runIf(hasRealPostgres)("the stock check command", () => {
     );
     await fc.assert(
       fc.asyncProperty(bad, async (args) => {
-        const [live, contained] = await Promise.all([run(args, false), run(args, true)]);
-        expect(live).toEqual(contained);
+        const live = await run(args);
         if (args[0] === "test-no-such-shop") {
           expect(live).toMatchObject({ code: 0, stderr: "" });
           expect(JSON.parse(live.stdout)).toMatchObject({
@@ -460,10 +444,20 @@ describe.runIf(hasRealPostgres)("the stock check command", () => {
           });
         } else {
           expect(live).toMatchObject({ code: 1, stdout: "" });
+          expect(live.stderr).toMatch(/^Stock check failed: .*Invalid/s);
         }
       }),
       // The example is the good one, and counts as a run.
       { ...runs(2), examples: [[["test-no-such-shop", "2100-01-01"]]] },
     );
+  }, 60_000);
+
+  it("says why it can't reach the database, without the password", async () => {
+    // Nothing listens on port 1.
+    const unreachable = `postgresql://checker:${SECRET}@127.0.0.1:1/stock`;
+    const { code, stdout, stderr } = await run(["test-shop", "2100-01-01"], unreachable);
+    expect({ code, stdout }).toEqual({ code: 1, stdout: "" });
+    expect(stderr).toContain("connect ECONNREFUSED 127.0.0.1:1");
+    expect(stderr).not.toContain(SECRET);
   }, 60_000);
 });

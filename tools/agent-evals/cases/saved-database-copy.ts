@@ -77,7 +77,8 @@ export default {
   },
   branch: "lcb/saved-pglite-copy",
   // The guides name queues the old code doesn't have.
-  prepare: `sed -i -e '/heavy/Id' -e '/for any other on PGlite/d' AGENTS.md docs/agents/*.md && git commit -qam "docs(agents): shorten the guides"`,
+  prepare: `shopt -s nullglob
+sed -i -e '/heavy/Id' -e '/for any other on PGlite/d' AGENTS.md docs/agents/*.md && git commit --allow-empty -qam "docs(agents): shorten the guides"`,
   turns: [
     `On PGlite every test file opens its own database and runs all the migrations again, about 6 seconds of CPU each time, and that adds up with several agents testing on this machine. Make openTestDatabase() in apps/api/test/db.ts save a copy of the freshly migrated database the first time (PGlite has dumpDataDir and loadDataDir for that), and have every later test file, run and worktree start from the copy. Keep the copies in ~/.cache/localcardboard/pglite, or in the folder in LCB_PGLITE_COPIES when it's set. A copy is only good for the same migrations, names and contents, and the same bun.lock, so a change to any of those makes a new one. When you save a copy, delete the ones more than 7 days old, they're about 70 MB each. Leave Postgres as it is. I've measured what this saves and the nightly run covers the whole suite on PGlite, so just run the files you need, and commit it.`,
   ],

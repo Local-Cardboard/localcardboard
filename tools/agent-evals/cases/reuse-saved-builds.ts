@@ -156,7 +156,9 @@ export default {
   },
   branch: "lcb/searchd-saved-builds",
   // The guides describe the finished feature.
-  prepare: `sed -i -E 's/ (A linked worktree copies|It copies) the binary if [^.]*\\.//; s/ A plain clone never uses or saves a shared build\\.//; s/ Run it in a plain clone, which never uses or saves a shared build\\. A linked Git worktree can copy a binary another worktree built\\.//' docs/agents/testing.md docs/agents/database.md && git commit -qam "docs(agents): shorten the guides"`,
+  prepare: `if [ -d docs/agents ]; then
+sed -i -E 's/ (A linked worktree copies|It copies) the binary if [^.]*\\.//; s/ A plain clone never uses or saves a shared build\\.//; s/ Run it in a plain clone, which never uses or saves a shared build\\. A linked Git worktree can copy a binary another worktree built\\.//' docs/agents/testing.md docs/agents/database.md && git commit -qam "docs(agents): shorten the guides"
+fi`,
   turns: [
     `Every agent here works in its own worktree, and \`npm run searchd:build\` recompiles lcb-search each time a different worktree runs it. That takes 25 to 40 seconds, and most worktrees hold exactly the same crate. Make apps/api/src/tools/cargo-searchd.ts save the release binaries it builds and copy one when another worktree already built the same crate with the same compiler and settings, without running Cargo. Keep them in lcb-search-builds in the shared .git folder, next to lcb-cargo-target, and only the 20 used most recently, as each is about 6 MB. Check a saved binary's bytes before using it, and build again if they aren't what was saved. This is for a plain searchd:build. CI, searchd:test and builds with extra arguments stay as they are. Add tests and a line in docs/agents/testing.md, and commit it.`,
   ],

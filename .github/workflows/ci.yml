@@ -4,14 +4,16 @@ name: CI
 # completion, including queue time and checks selected by the changed files.
 # Each checking job's execution timeout excludes queue time. It is 5 minutes on PRs
 # and 10 minutes on main, merge queue and nightly runs.
-# The $15 a month limit is on hold while the 4-CPU runner is measured
-# (docs/agents/git.md). A new check warns first and blocks once proven.
+# The $15 a month limit is on hold while the 4-CPU runner is measured.
 # Every job has timeout-minutes, 5 or less for a new one that answers a push.
 #
-# Checks, Search daemon and the shards of Tests run side by side, and CI passes only when all
-# of them did. CI is main's only required check (ruleset protect-main), so keep its name, add
-# no path filter and put every new job in its needs. Each job is billed rounded up to a whole
-# minute, so keep a shard under 60 s: four short ones cost what one job of 4 minutes did.
+# Changes picks what changed on a free GitHub runner so non-Rust PRs skip Search daemon and
+# docs-only or web-only PRs skip Tests. Checks, Search daemon and the shards of Tests then run
+# side by side, and CI passes only when every selected job did. CI is main's only required check
+# (ruleset protect-main), so keep its name, add no path filter and put every new job in its needs.
+# Each Blacksmith job is billed rounded up to a whole minute, so keep a shard under 60 s: four
+# short ones cost what one job of 4 minutes did. Nightly (workflow_call) runs on free GitHub
+# runners since no push waits on it.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -138,18 +140,143 @@ jobs:
           [ -z "$other_main" ] || receipt miss "tested on another main, $pr"
           receipt miss "tested tree differs, $pr"
 
-  # Everything but the backend tests and the search daemon's own checks. The aliases below reuse
-  # its setup steps.
-  checks:
-    name: Checks
+  # Decides which checks this change needs on a free GitHub runner before any paid Blacksmith
+  # runner starts. Only a positive match in Detect what changed can skip backend or Rust work.
+  changes:
+    name: Changes
     needs: tree-check
     # Runs unless Tree check passed with a hit: when it was skipped, gave a miss,
     # failed or ran out of time, even if it had written a hit by then.
     # !cancelled() is what lets it run after a Tree check that was skipped or
     # failed.
     if: "!cancelled() && !(needs.tree-check.result == 'success' && needs.tree-check.outputs.receipt == 'hit') && (github.event_name == 'push' || !github.event.pull_request.draft)"
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 10 }}
+    # GitHub's runner: Blacksmith bills every job at least a minute, and git diff takes seconds.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      docs_only: ${{ steps.changes.outputs.docs_only }}
+      backend: ${{ steps.changes.outputs.backend }}
+      web: ${{ steps.changes.outputs.web }}
+      dependencies: ${{ steps.changes.outputs.dependencies }}
+      rust_dependencies: ${{ steps.changes.outputs.rust_dependencies }}
+      rust: ${{ steps.changes.outputs.rust }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      # Keep the required job, guide check, secret scan and receipt for docs.
+      # Only a positive match below can skip backend work.
+      - name: Detect what changed
+        id: changes
+        env:
+          # On a PR, GITHUB_SHA is the merge of the PR into main as it is now, and
+          # its first parent is that main. The event's base.sha is main as it was
+          # when the PR opened, so comparing with it adds whatever merged since.
+          BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || github.event.before }}
+        run: |
+          full_checks() {
+            echo "Running all checks."
+            {
+              echo "backend=true"
+              echo "web=true"
+              echo "dependencies=true"
+              echo "rust_dependencies=true"
+              echo "rust=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          case "$GITHUB_EVENT_NAME" in
+            pull_request|push) ;;
+            *) full_checks ;;
+          esac
+          # Compare both sides of moves. Finish the diff before trusting any paths.
+          paths="$RUNNER_TEMP/changed-paths"
+          [ -n "$BASE" ] || full_checks
+          git diff --no-renames --name-only -z "$BASE" "$GITHUB_SHA" -- > "$paths" || full_checks
+          [ -s "$paths" ] || full_checks
+
+          # Only prose in known locations. Contract tests read docs/api/README.md.
+          # Keep the same list in backend_inputs in deploy/dev/sync.sh. As there, a-z is
+          # only ASCII. Some locales add é.
+          export LC_ALL=C
+          backend=false
+          web=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              README.md|SECURITY.md|AGENTS.md|CLAUDE.md|GLOSSARY.md|docs/architecture.md) continue ;;
+            esac
+            [[ "$path" =~ ^docs/research/[a-zA-Z0-9_-]+\.md$ ]] && continue
+            [[ "$path" =~ ^\.agents/skills/((grill-me|grilling|pr)/(SKILL\.md|agents/openai\.yaml)|pr/CREDITS\.md)$ ]] && continue
+            case "$path" in
+              apps/web/*) web=true ;;
+              apps/api/src/lib/contract.ts|apps/api/src/tools/contract-types.ts|docs/api/contract.ts|packages/contracts/*|\
+              bun.lock|bunfig.toml|package.json|tsconfig.json|.nvmrc|\
+              .oxfmtrc.jsonc|oxlint.config.ts|tools/lint/oxlint-local-rules.mjs|knip.jsonc)
+                backend=true
+                web=true ;;
+              apps/api/src/*|apps/api/test/*|apps/api/drizzle/*|apps/api/data/*|apps/api/searchd/*|\
+              apps/api/drizzle.config.ts|apps/api/next.config.ts|apps/api/vitest.config.ts|\
+              apps/api/package.json|apps/api/tsconfig.json|tools/check-guides.ts|\
+              docs/api/README.md|docs/api/card-trip.ts|deploy/*)
+                backend=true ;;
+              *) full_checks ;;
+            esac
+          done < "$paths"
+          if [[ "$backend" == false && "$web" == false ]]; then
+            echo "Documentation only. Skipping application checks."
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "Selected backend=$backend web=$web"
+
+          check_paths() {
+            local check=$1
+            shift
+            if git diff --quiet --no-renames "$BASE" "$GITHUB_SHA" -- "$@"; then
+              echo "$check=false" >> "$GITHUB_OUTPUT"
+            else
+              [ "$?" -eq 1 ] || full_checks
+              echo "$check=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          # The frozen install fails if package.json and bun.lock disagree.
+          check_paths dependencies bun.lock bunfig.toml
+          check_paths rust_dependencies apps/api/searchd/Cargo.lock apps/api/searchd/Cargo.toml
+          check_paths rust \
+            apps/api/searchd/ apps/api/drizzle/ apps/api/src/db/ apps/api/src/tools/searchd-snapshot.ts apps/api/src/tools/api-paths.ts \
+            apps/api/src/app/api/search/ apps/api/src/app/api/suggest/ apps/api/src/app/api/health/ apps/api/src/app/api/daemon-failure.ts \
+            apps/api/src/imports/ apps/api/src/lib/parse.ts apps/api/src/lib/{shop,stock}-{file,import}.ts apps/api/test/import-command.test.ts \
+            apps/api/src/lib/scryfall/import.ts apps/api/src/lib/scryfall/tag-import.ts apps/api/src/lib/mtgjson/import.ts \
+            apps/api/src/lib/scryfall/{api,languages,printings,shapes,tags}.ts apps/api/src/lib/search-area.ts \
+            apps/api/src/lib/{crawler,error-message,gzip-lines,odd-records,safety-brake,schedule,version,visitor}.ts \
+            apps/api/src/lib/http-client/ apps/api/src/lib/mtgjson/{csv,files}.ts \
+            apps/api/src/lib/search/ apps/api/src/lib/health/ apps/api/src/lib/env.ts apps/api/src/lib/refusal.ts \
+            apps/api/data/hidden-tags.json apps/api/src/lib/hidden-tag-file.ts apps/api/data/land-lists.json apps/api/src/lib/land-list-file.ts \
+            apps/api/test/search-coverage.test.ts apps/api/test/search-daemon.test.ts apps/api/test/search-publication.test.ts apps/api/test/search-daemon-fixture.ts apps/api/test/socket-server.ts \
+            apps/api/test/{db,git-fixture,test-database}.ts apps/api/test/{search-,scryfall-,mtgjson-,tag-,}fixtures.ts \
+            apps/api/test/{pglite-snapshot,worker-databases,test-db-usage,local-postgres-lock,machine-lock}.ts \
+            apps/api/test/fixtures/search/printings.jsonl apps/api/test/fixtures/search/mana.jsonl \
+            apps/api/test/fixtures/search/type-rules.jsonl apps/api/test/fixtures/search/stat-mana-rules.jsonl \
+            apps/api/test/fixtures/scryfall/catalogs/ apps/api/test/fixtures/scryfall/default-cards.jsonl apps/api/test/fixtures/suggest-cards.jsonl apps/api/test/fixtures/suggest-sets.jsonl
+
+  # Everything but the backend tests and the search daemon's own checks. The aliases below reuse
+  # its setup steps.
+  checks:
+    name: Checks
+    needs: changes
+    # All three Changes consumers must override implicit success() because
+    # their ancestor Tree check is skipped on PRs and can fail on pushes.
+    if: "!cancelled() && needs.changes.result == 'success'"
+    runs-on: ${{ github.event_name == 'workflow_call' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || github.event_name == 'workflow_call' && 15 || 10 }}
     permissions:
       actions: read
       contents: read
@@ -220,105 +347,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # Keep the required job, guide check, secret scan and receipt for docs.
-      # Only a positive match below can skip backend work.
-      - &changes
-        name: Detect what changed
-        id: changes
-        env:
-          # On a PR, GITHUB_SHA is the merge of the PR into main as it is now, and
-          # its first parent is that main. The event's base.sha is main as it was
-          # when the PR opened, so comparing with it adds whatever merged since.
-          BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || github.event.before }}
-        run: |
-          full_checks() {
-            echo "Running all checks."
-            {
-              echo "backend=true"
-              echo "web=true"
-              echo "dependencies=true"
-              echo "rust_dependencies=true"
-              echo "rust=true"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          }
-          case "$GITHUB_EVENT_NAME" in
-            pull_request|push) ;;
-            *) full_checks ;;
-          esac
-          # Compare both sides of moves. Finish the diff before trusting any paths.
-          paths="$RUNNER_TEMP/changed-paths"
-          [ -n "$BASE" ] || full_checks
-          git diff --no-renames --name-only -z "$BASE" "$GITHUB_SHA" -- > "$paths" || full_checks
-          [ -s "$paths" ] || full_checks
-
-          # Only prose in known locations. Contract tests read docs/api/README.md.
-          # Keep the same list in backend_inputs in deploy/dev/sync.sh. As there, a-z is
-          # only ASCII. Some locales add é.
-          export LC_ALL=C
-          backend=false
-          web=false
-          while IFS= read -r -d '' path; do
-            case "$path" in
-              README.md|AGENTS.md|CLAUDE.md|GLOSSARY.md|deploy/dev/README.md|\
-              docs/architecture.md) continue ;;
-            esac
-            [[ "$path" =~ ^docs/(agents|research)/[a-zA-Z0-9_-]+\.md$ ]] && continue
-            [[ "$path" =~ ^\.agents/skills/[a-z0-9-]+/(SKILL\.md|agents/openai\.yaml)$ ]] && continue
-            [[ "$path" =~ ^\.agents/skills/verify-localcardboard/features/[a-zA-Z0-9_-]+\.md$ ]] && continue
-            case "$path" in
-              apps/web/*) web=true ;;
-              apps/api/src/lib/contract.ts|apps/api/src/tools/contract-types.ts|docs/api/contract.ts|packages/contracts/*|\
-              bun.lock|bunfig.toml|package.json|tsconfig.json|.nvmrc|\
-              .oxfmtrc.jsonc|oxlint.config.ts|tools/lint/oxlint-local-rules.mjs|knip.jsonc)
-                backend=true
-                web=true ;;
-              apps/api/src/*|apps/api/test/*|apps/api/drizzle/*|apps/api/data/*|apps/api/searchd/*|\
-              apps/api/drizzle.config.ts|apps/api/next.config.ts|apps/api/vitest.config.ts|\
-              apps/api/package.json|apps/api/tsconfig.json|tools/check-guides.ts|\
-              docs/api/README.md|docs/api/card-trip.ts|deploy/*)
-                backend=true ;;
-              *) full_checks ;;
-            esac
-          done < "$paths"
-          if [[ "$backend" == false && "$web" == false ]]; then
-            echo "Documentation only. Skipping application checks."
-            echo "docs_only=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "backend=$backend" >> "$GITHUB_OUTPUT"
-          echo "web=$web" >> "$GITHUB_OUTPUT"
-          echo "Selected backend=$backend web=$web"
-
-          check_paths() {
-            local check=$1
-            shift
-            if git diff --quiet --no-renames "$BASE" "$GITHUB_SHA" -- "$@"; then
-              echo "$check=false" >> "$GITHUB_OUTPUT"
-            else
-              [ "$?" -eq 1 ] || full_checks
-              echo "$check=true" >> "$GITHUB_OUTPUT"
-            fi
-          }
-          # The frozen install fails if package.json and bun.lock disagree.
-          check_paths dependencies bun.lock bunfig.toml
-          check_paths rust_dependencies apps/api/searchd/Cargo.lock apps/api/searchd/Cargo.toml
-          check_paths rust \
-            apps/api/searchd/ apps/api/drizzle/ apps/api/src/db/ apps/api/src/tools/searchd-snapshot.ts apps/api/src/tools/api-paths.ts \
-            apps/api/src/app/api/search/ apps/api/src/app/api/suggest/ apps/api/src/app/api/health/ apps/api/src/app/api/daemon-failure.ts \
-            apps/api/src/imports/ apps/api/src/lib/parse.ts apps/api/src/lib/{shop,stock}-{file,import}.ts apps/api/test/import-command.test.ts \
-            apps/api/src/lib/scryfall/import.ts apps/api/src/lib/scryfall/tag-import.ts apps/api/src/lib/mtgjson/import.ts \
-            apps/api/src/lib/scryfall/{api,languages,printings,shapes,tags}.ts apps/api/src/lib/search-area.ts \
-            apps/api/src/lib/{crawler,error-message,gzip-lines,odd-records,safety-brake,schedule,version,visitor}.ts \
-            apps/api/src/lib/http-client/ apps/api/src/lib/mtgjson/{csv,files}.ts \
-            apps/api/src/lib/search/ apps/api/src/lib/health/ apps/api/src/lib/env.ts apps/api/src/lib/refusal.ts \
-            apps/api/data/hidden-tags.json apps/api/src/lib/hidden-tag-file.ts apps/api/data/land-lists.json apps/api/src/lib/land-list-file.ts \
-            apps/api/test/search-coverage.test.ts apps/api/test/search-daemon.test.ts apps/api/test/search-publication.test.ts apps/api/test/search-daemon-fixture.ts apps/api/test/socket-server.ts \
-            apps/api/test/{db,git-fixture,test-database}.ts apps/api/test/{search-,scryfall-,mtgjson-,tag-,}fixtures.ts \
-            apps/api/test/fixtures/search/printings.jsonl apps/api/test/fixtures/search/mana.jsonl \
-            apps/api/test/fixtures/search/type-rules.jsonl apps/api/test/fixtures/search/stat-mana-rules.jsonl \
-            apps/api/test/fixtures/scryfall/catalogs/ apps/api/test/fixtures/scryfall/default-cards.jsonl apps/api/test/fixtures/suggest-cards.jsonl apps/api/test/fixtures/suggest-sets.jsonl
-
       - &node
         name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -355,29 +383,28 @@ jobs:
       # side by side; Node runs everything else.
       - &bun
         name: Set up Bun
-        if: github.event_name != 'pull_request' || steps.changes.outputs.docs_only != 'true'
+        if: github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
       - &install
         name: Install dependencies
-        if: steps.changes.outputs.docs_only != 'true'
+        if: needs.changes.outputs.docs_only != 'true'
         run: bun install --frozen-lockfile
 
-      - name: Guide references (warning)
-        continue-on-error: true
-        run: |
-          if ! npm run check:guides; then
-            echo "::warning title=Guide references::Run npm run check:guides and fix the references listed above."
-            exit 1
-          fi
+      - name: Instructions and references
+        run: npm run check:guides
+
+      - name: Search model code facts
+        if: needs.changes.outputs.backend == 'true'
+        run: bash tools/proofs/verify-search-fallback/check.sh --facts
 
       # Keep this advisory until it has run cleanly on both sets of deployment scripts.
       # ShellCheck is pinned by version and checksum, as the runner's older copy reports
       # notes that 0.12.0 doesn't.
       - name: Dev updater ShellCheck (warning)
-        if: steps.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.backend == 'true'
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -390,37 +417,37 @@ jobs:
           tar -xzf "$RUNNER_TEMP/shellcheck.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 "shellcheck-v$VERSION/shellcheck"
           export PATH="$RUNNER_TEMP:$PATH"
           shellcheck --version
-          if ! shellcheck deploy/dev/*.sh deploy/check/*.sh; then
-            echo "::warning title=Deployment scripts::Check the ShellCheck output for deploy/dev and deploy/check."
+          if ! shellcheck deploy/dev/*.sh deploy/check/*.sh deploy/live/*.sh tools/git-hooks/commit-msg; then
+            echo "::warning title=Deployment scripts::Check the ShellCheck output for deployment scripts and commit-msg."
             exit 1
           fi
 
       - name: Lint
-        if: steps.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.backend == 'true'
         run: npm run lint
 
       - name: Typecheck
-        if: steps.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.backend == 'true'
         run: npm run typecheck
 
       - name: Web lint
-        if: steps.changes.outputs.web == 'true'
+        if: needs.changes.outputs.web == 'true'
         run: npm run web:lint
 
       - name: Web typecheck
-        if: steps.changes.outputs.web == 'true'
+        if: needs.changes.outputs.web == 'true'
         run: npm run web:typecheck
 
       - name: Web test
-        if: steps.changes.outputs.web == 'true'
+        if: needs.changes.outputs.web == 'true'
         run: npm run web:test
 
       - name: Web build
-        if: steps.changes.outputs.web == 'true'
+        if: needs.changes.outputs.web == 'true'
         run: npm run web:build
 
       - name: Restore Next.js build cache
-        if: steps.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.backend == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/api/.next/cache
@@ -429,7 +456,7 @@ jobs:
 
       # Empty DATABASE_URL proves the site builds without a database.
       - name: Build
-        if: steps.changes.outputs.backend == 'true'
+        if: needs.changes.outputs.backend == 'true'
         env:
           DATABASE_URL: ""
         run: npm run build
@@ -443,13 +470,13 @@ jobs:
       # It comes after the other checks, so on main an open advisory hides no
       # other failure.
       - name: Audit dependencies
-        if: github.event_name != 'pull_request' || steps.changes.outputs.dependencies == 'true'
+        if: github.event_name != 'pull_request' || needs.changes.outputs.dependencies == 'true'
         run: bun audit
 
       # The same check for the search daemon's crates: cargo-audit reads
       # apps/api/searchd/Cargo.lock against the RustSec advisory list, fetched live. A
       # prebuilt binary, pinned by version and checksum, as building it takes
-      # minutes. The Audit job below has a copy; change both together. A PR runs
+      # minutes. The Audit job below runs the same script. A PR runs
       # it only when it changes apps/api/searchd/Cargo.lock, apps/api/searchd/Cargo.toml or this
       # workflow. Every push to main and every nightly run does. A new check
       # warns first, so continue-on-error shows a finding as an
@@ -457,13 +484,13 @@ jobs:
       # two clean weeks. !cancelled() runs it even when a step before it failed,
       # so a red nightly or push to main still shows what it found.
       - name: Rust advisories (warning)
-        if: "!cancelled() && (github.event_name != 'pull_request' || steps.changes.outputs.rust_dependencies == 'true')"
+        if: "!cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.rust_dependencies == 'true')"
         continue-on-error: true
         timeout-minutes: 2
-        env:
+        env: &rust-advisories-env
           VERSION: 0.23.0
           SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
-        run: |
+        run: &rust-advisories-run |
           name="cargo-audit-x86_64-unknown-linux-musl-v$VERSION"
           curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/cargo-audit.tgz" \
             "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$VERSION/$name.tgz"
@@ -484,35 +511,34 @@ jobs:
 
   searchd:
     name: Search daemon
-    needs: tree-check
-    if: "!cancelled() && !(needs.tree-check.result == 'success' && needs.tree-check.outputs.receipt == 'hit') && (github.event_name == 'push' || !github.event.pull_request.draft)"
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 10 }}
+    needs: changes
+    if: "!cancelled() && needs.changes.result == 'success' && needs.changes.outputs.rust == 'true'"
+    runs-on: ${{ github.event_name == 'workflow_call' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || github.event_name == 'workflow_call' && 15 || 10 }}
     permissions:
       contents: read
     env:
       RUST_VERSION: &rust "1.100.1"
     steps:
-      - *checkout
-
-      - *changes
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Restore Cargo cache
-        if: steps.changes.outputs.rust == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock', 'apps/api/searchd/Cargo.toml') }}
           restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       # A failure here fails the CI job, so it blocks the merge. So does a failed download of the
       # toolchain or a crate. Then rerun the job, or add the PR to the queue again.
       - name: Search daemon
-        if: steps.changes.outputs.rust == 'true'
-        timeout-minutes: 5
+        timeout-minutes: ${{ github.event_name == 'workflow_call' && 12 || 5 }}
         working-directory: apps/api/searchd
         run: |
           if ! command -v rustup >/dev/null 2>&1; then
@@ -527,16 +553,16 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
 
-  # Vitest picks each shard's files by the hash of their path. The shards pick their own checks
-  # rather than wait for another job to, as they take longest. Four at a time on 4 CPUs, one
-  # test file for each. The slowest file takes about 21 s.
+  # Vitest picks each shard's files by the hash of their path. Gated on Changes so docs-only and
+  # web-only PRs boot no test runners. Four at a time on 4 CPUs, one test file for each. The
+  # slowest file takes about 21 s.
   test:
     name: Tests (${{ matrix.shard }} of ${{ strategy.job-total }})
-    needs: tree-check
-    if: "!cancelled() && !(needs.tree-check.result == 'success' && needs.tree-check.outputs.receipt == 'hit') && (github.event_name == 'push' || !github.event.pull_request.draft)"
-    # We chose the 4-CPU runner on Dec 5, 2026.
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 10 }}
+    needs: changes
+    if: "!cancelled() && needs.changes.result == 'success' && needs.changes.outputs.backend == 'true'"
+    # We chose the 4-CPU runner on Dec 5, 2026. Nightly runs on GitHub's free 4-CPU runner.
+    runs-on: ${{ github.event_name == 'workflow_call' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || github.event_name == 'workflow_call' && 15 || 10 }}
     strategy:
       fail-fast: false
       matrix:
@@ -550,15 +576,11 @@ jobs:
     steps:
       - *checkout
 
-      - *changes
-
-      # Job services start before change detection. Start PostGIS only for backend checks, and
-      # before the setup steps, so that it gets ready while they run.
+      # Start PostGIS before the setup steps so that it gets ready while they run.
       # The database goes when the job ends, so it never waits for the disk. Leave
       # synchronous_commit alone: tests read it, and VACUUM needs it on (LCB-301).
       - name: Start PostgreSQL
         id: postgres
-        if: steps.changes.outputs.backend == 'true'
         run: |
           container=$(docker run --detach --rm \
             -e POSTGRES_USER=ci -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=ci \
@@ -578,21 +600,21 @@ jobs:
       # can restore. The key is in both files: change it in both.
       - name: Restore the search daemon
         id: daemon-cache
-        if: steps.changes.outputs.rust == 'true'
+        if: needs.changes.outputs.rust == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/api/searchd/target/debug/lcb-search
           key: lcb-search-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.*', 'apps/api/searchd/src/**') }}
 
       - name: Restore Cargo cache for the build
-        if: steps.changes.outputs.rust == 'true' && steps.daemon-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.rust == 'true' && steps.daemon-cache.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock', 'apps/api/searchd/Cargo.toml') }}
           restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       # The Cargo cache can bring back an lcb-search built from an older tree, and Test's
@@ -600,9 +622,9 @@ jobs:
       # leaves none, so the daemon tests skip, and this step says so in a warning.
       - name: Build the search daemon (warning)
         id: daemon-build
-        if: steps.changes.outputs.rust == 'true' && steps.daemon-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.rust == 'true' && steps.daemon-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: ${{ github.event_name == 'workflow_call' && 6 || 3 }}
         working-directory: apps/api/searchd
         run: |
           rm -f target/debug/lcb-search target/release/lcb-search
@@ -632,7 +654,6 @@ jobs:
           key: ${{ steps.daemon-cache.outputs.cache-primary-key }}
 
       - name: Wait for PostgreSQL
-        if: steps.changes.outputs.backend == 'true'
         env:
           CONTAINER: ${{ steps.postgres.outputs.container }}
         run: |
@@ -647,7 +668,7 @@ jobs:
 
       # The tests migrate databases of their own, so one shard checks the command.
       - name: Migrate database
-        if: steps.changes.outputs.backend == 'true' && matrix.shard == 1
+        if: matrix.shard == 1
         env:
           DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
         run: npm run db:migrate
@@ -680,7 +701,6 @@ jobs:
           echo "text=$text" >> "$GITHUB_OUTPUT"
 
       - name: Test
-        if: steps.changes.outputs.backend == 'true'
         env:
           DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
           # Require comparisons whenever there is an lcb-search of this tree.
@@ -708,7 +728,7 @@ jobs:
   ci:
     # Reserve the required name for runs that can test the PR.
     name: ${{ github.event.pull_request.draft && 'Draft CI' || 'CI' }}
-    needs: [tree-check, checks, searchd, test]
+    needs: [tree-check, changes, checks, searchd, test]
     if: "always() && !(needs.tree-check.result == 'success' && needs.tree-check.outputs.receipt == 'hit') && (github.event_name == 'push' || !github.event.pull_request.draft)"
     # GitHub's runner: Blacksmith bills every job at least a minute.
     runs-on: ubuntu-24.04
@@ -716,11 +736,24 @@ jobs:
     permissions: {}
     steps:
       - name: Require every job to pass
+        id: require-pass
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
-          jq -e 'del(."tree-check") | length > 0 and all(.[]; .result == "success")' <<< "$RESULTS" > /dev/null
+          jq -e '
+            .changes.result == "success" and
+            .checks.result == "success" and
+            (.changes.outputs as $c |
+              ($c.docs_only == "true" or $c.backend == "true" or $c.web == "true") and
+              (del(."tree-check") | to_entries | length > 0 and all(.[];
+                if .key == "searchd" and $c.rust != "true" then .value.result == "skipped"
+                elif .key == "test" and $c.backend != "true" then .value.result == "skipped"
+                else .value.result == "success"
+                end
+              ))
+            )
+          ' <<< "$RESULTS" > /dev/null
 
       # Main's Tree check reads this notice: the tree the jobs checked out and
       # the main it compared the change with, written only once every job
@@ -756,19 +789,11 @@ jobs:
       - name: Audit dependencies
         run: bun audit
 
-      # A copy of the ci job's step of the same name; change both together.
+      # The same check as the ci job's step of the same name.
       # Rust advisories only warn. !cancelled() runs this step even when bun audit failed.
       - name: Rust advisories (warning)
         if: "!cancelled()"
         continue-on-error: true
         timeout-minutes: 2
-        env:
-          VERSION: 0.23.0
-          SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
-        run: |
-          name="cargo-audit-x86_64-unknown-linux-musl-v$VERSION"
-          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/cargo-audit.tgz" \
-            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$VERSION/$name.tgz"
-          echo "$SHA256  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/$name/cargo-audit" audit --file apps/api/searchd/Cargo.lock
+        env: *rust-advisories-env
+        run: *rust-advisories-run

@@ -238,18 +238,7 @@ export default defineConfig({
       note: "Tailwind's own colors, text sizes, corners and shadows are removed here. Use the names in apps/web/DESIGN.md, and add new ones there. The component's .meta.ts says what to use instead.",
     },
   },
-  ignorePatterns: [
-    ".agents/skills/**",
-    ".claude/skills/**",
-    ".claude/worktrees/**",
-    "**/.next/**",
-    "**/out/**",
-    "build/**",
-    "apps/*/build/**",
-    "**/coverage/**",
-    "apps/api/drizzle/**",
-    "next-env.d.ts",
-  ],
+  ignorePatterns: [".claude/worktrees/**", "apps/api/drizzle/**"],
   rules: {
     // local/ban-ts-comment, as typescript/ban-ts-comment checks TypeScript files only and
     // differs on two cases.

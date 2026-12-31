@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isTimedOut, readsBefore, readSnapshot, rows, writeBefore, type Db } from "@/db/query";
 import { search, type SearchResult } from "@/db/search/engine";
 import { hasRealPostgres, resetScryfall, resetTags } from "../db";
+import { rolledBack } from "./shops-stock-helpers";
 import {
   copyOf,
   emptyCatalogue,
@@ -11,7 +12,6 @@ import {
   madePrinting,
   pictureIdOf,
   printingIdOf,
-  undone,
 } from "./sql-results-catalogue";
 import { databaseRuns } from "./sql-results-model";
 
@@ -49,7 +49,7 @@ describe("a timed read or write in a caller's transaction", () => {
         fc.constantFrom("0.3", "0.6", "0.8", "1"),
         fc.array(step, { minLength: 1, maxLength: 6 }),
         async (timeout, jit, threshold, steps) => {
-          await undone(here.database, async (tx) => {
+          await rolledBack(here.database.db, async (tx) => {
             await tx.execute(sql`CREATE TEMPORARY TABLE written (n int) ON COMMIT DROP`);
             await tx.execute(sql`SELECT set_config('statement_timeout', ${timeout}, true),
               set_config('jit', ${jit}, true),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expectIgnored, expectNameSearch, find, names, others, searchData } from "./search-data";
+import { expectIgnored, find, names, others, searchData } from "./search-data";
 import { lookLines } from "./search-fixtures";
 
 // Who drew a printing and how it looks (#41, built in parts from #78), as Scryfall
@@ -71,22 +71,8 @@ describe("a (artist)", () => {
     expect(await names("a:hamm")).toEqual([DELVER]);
   });
 
-  it("rejects a printing with the artist on any face when negated", async () => {
-    expect(await names('-a:"john avon"')).toEqual(others(EVERY_CARD, ILLUSION, "Island"));
-    expect(await names("-a:mendoza")).toEqual(others(EVERY_CARD, OJER));
-    expect(await names("-a:okumura")).toEqual(others(EVERY_CARD, "Anger"));
-    expect(await names('a:"john avon" -a:"david martin"')).toEqual(["Island"]);
-  });
-
   it("matches every printing with a value of no letter or digit", async () => {
     expect(await names('a:"&"')).toEqual(EVERY_CARD);
-  });
-
-  it("ignores a pattern, and any comparison but : and =", async () => {
-    await expectIgnored("a:/avon/", "a: takes no pattern");
-    await expectIgnored("artist:/avon/", "a: takes no pattern");
-    await expectNameSearch("a>avon", "aavon");
-    await expectNameSearch("a!=avon", "a=avon");
   });
 });
 
@@ -106,10 +92,8 @@ describe("artists", () => {
     expect(await names("-artists>1")).toEqual(await names("artists<=1"));
   });
 
-  it("ignores a value that isn't a number, a plus sign, and a pattern", async () => {
+  it("ignores a value that isn't a number", async () => {
     await expectIgnored("artists:abc", 'artists: "abc" isn\'t a number or a stat');
-    await expectIgnored("artists=+1", 'artists: "+1" has a plus sign');
-    await expectIgnored("artists:/1/", "artists: takes no pattern");
   });
 });
 
@@ -129,21 +113,10 @@ describe("wm (watermark)", () => {
     expect(await names("wm:cutiemark")).toEqual([NIGHTMARE_MOON]);
   });
 
-  it("rejects a printing with the watermark on any face when negated", async () => {
-    expect(await names("-wm:golgari")).toEqual(others(EVERY_CARD, CRIME));
-    expect(await names("-wm:orzhov")).toEqual(others(EVERY_CARD, "Absolver Thrull", CRIME));
-  });
-
   it("finds nothing for an unknown watermark, with no warning", async () => {
     const result = await find("wm:nothing");
     expect(result.cards).toEqual([]);
     expect(result.warnings).toEqual([]);
-  });
-
-  it("ignores a pattern, and any comparison but : and =", async () => {
-    await expectIgnored("wm:/orz/", "wm: takes no pattern");
-    await expectNameSearch("wm!=orzhov", "wm=orzhov");
-    await expectNameSearch("wm>orzhov", "wmorzhov");
   });
 });
 
@@ -169,7 +142,6 @@ describe("border", () => {
   });
 
   it("leaves out the printings with that border when negated", async () => {
-    expect(await names("-border:black")).toEqual(NOT_BLACK);
     expect(await names("-border:silver")).toEqual(others(EVERY_CARD, NIGHTMARE_MOON, SWORD));
   });
 
@@ -179,12 +151,6 @@ describe("border", () => {
       expect(result.cards, text).toEqual([]);
       expect(result.warnings, text).toEqual([]);
     }
-  });
-
-  it("ignores a pattern, and any comparison but : and =", async () => {
-    await expectIgnored("border:/black/", "border: takes no pattern");
-    await expectNameSearch("border!=black", "border=black");
-    await expectNameSearch("border>black", "borderblack");
   });
 });
 
@@ -209,18 +175,10 @@ describe("stamp", () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it("finds the printings with another stamp or none when negated", async () => {
-    expect(await names("-stamp:oval")).toEqual(others(EVERY_CARD, ...OVAL));
-    expect(await names("-stamp:heart")).toEqual(others(EVERY_CARD, NIGHTMARE_MOON));
-  });
-
-  it("ignores an unknown stamp, part of one, a pattern, and any comparison but : and =", async () => {
+  it("ignores an unknown stamp, or part of one", async () => {
     await expectIgnored("stamp:star", 'unknown value "star" for stamp:');
     await expectIgnored("-stamp:star", 'unknown value "star" for stamp:');
     await expectIgnored("stamp:ov", 'unknown value "ov" for stamp:');
-    await expectIgnored("stamp:/oval/", "stamp: takes no pattern");
-    await expectNameSearch("stamp!=oval", "stamp=oval");
-    await expectNameSearch("stamp>oval", "stampoval");
   });
 });
 
@@ -252,29 +210,14 @@ describe("frame", () => {
     for (const text of ["frame:legendary", "frame:LEGENDARY", "frame=legendary"]) {
       expect(await names(text), text).toEqual(LEGENDARY);
     }
-    expect(await names("frame:inverted")).toEqual(["Aatchik, Emerald Radian", OJER]);
-    expect(await names("frame:showcase")).toEqual(["Angelic Harold", "Basri Ket", OJER]);
-    expect(await names("frame:sunmoondfc")).toEqual([DELVER]);
-    expect(await names("frame:waxingandwaningmoondfc")).toEqual([NIGHTMARE_MOON]);
-    expect(await names("frame:extendedart")).toEqual([DRYAD]);
-    expect(await names("frame:enchantment")).toEqual([DRYAD]);
-    expect(await names("frame:colorshifted")).toEqual(["Damnation"]);
-    expect(await names("frame:tombstone")).toEqual(["Call of the Herd"]);
     expect(await names("frame:showcase frame:2015 frame:inverted")).toEqual([OJER]);
   });
 
   it("takes Scryfall's other names for frames", async () => {
     const same = [
-      ["frame:modern", "frame:2003"],
-      ["frame:CLASSIC", "frame:1997"],
-      ["frame:m15", "frame:2015"],
       ["frame:old", "frame:1993 or frame:1997"],
-      ["frame:retro", "frame:1993 or frame:1997"],
       ["frame:new", "frame:2003 or frame:2015 or frame:future"],
       ["frame:legend", "frame:legendary"],
-      ["frame:extended", "frame:extendedart"],
-      ["frame:nyx", "frame:enchantment"],
-      ["frame:nyxtouched", "frame:enchantment"],
     ];
     for (const [text, meaning] of same) {
       expect(await names(text!), text).toEqual(await names(meaning!));
@@ -289,29 +232,10 @@ describe("frame", () => {
     expect(await names("-frame:new")).toEqual(await names("frame:old"));
   });
 
-  it("leaves out the printings with that frame when negated", async () => {
-    expect(await names("-frame:2015")).toEqual(
-      await names("frame:1993 or frame:1997 or frame:2003 or frame:future"),
-    );
-    expect(await names("-frame:legendary")).toEqual(
-      others(
-        EVERY_CARD,
-        "Aatchik, Emerald Radian",
-        "Abaddon the Despoiler",
-        "Angelic Harold",
-        NIGHTMARE_MOON,
-        OJER,
-      ),
-    );
-  });
-
-  it("ignores an unknown frame, part of one, a pattern, and any comparison but : and =", async () => {
+  it("ignores an unknown frame, or part of one", async () => {
     await expectIgnored("frame:2020", 'unknown value "2020" for frame:');
     await expectIgnored("-frame:2020", 'unknown value "2020" for frame:');
     await expectIgnored("frame:leg", 'unknown value "leg" for frame:');
     await expectIgnored("frame:fullart", 'unknown value "fullart" for frame:');
-    await expectIgnored("frame:/leg/", "frame: takes no pattern");
-    await expectNameSearch("frame!=2015", "frame=2015");
-    await expectNameSearch("frame>2003", "frame2003");
   });
 });

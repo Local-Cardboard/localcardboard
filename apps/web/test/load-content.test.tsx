@@ -67,12 +67,10 @@ it("never reloads without a connection, and shows the card when trying again wor
 
 it("defers loading the modal content chunk until user intent instead of on module import", async () => {
   file.here = false;
-  vi.stubGlobal("window", {});
-  const { preloadContent } = await import("../components/ui/card-modal/load-content");
+  const { loadContent } = await import("../components/ui/card-modal/load-content");
   expect(file.loads).toBe(0);
   // Concurrent intent calls share a single in-flight import.
-  preloadContent();
-  preloadContent();
+  void loadContent();
+  void loadContent();
   await vi.waitFor(() => expect(file.loads).toBe(1));
-  vi.unstubAllGlobals();
 });

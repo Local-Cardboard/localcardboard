@@ -1,8 +1,7 @@
 # `npm run side-by-side` compares counts. `npm run bench:search` uses these searches too.
 # Write one label per line, then any options (--extras, --unique prints), then the query.
 # Start each ticket's block with a blank line and a # comment naming the ticket.
-# Counts alone can't check order: or prefer:. Compare printing IDs across all pages
-# as described in docs/agents/search-words.md#measuring-against-scryfall.
+# Counts alone can't check order: or prefer:. Compare printing IDs across all pages.
 
 # #148 (15a): colour identity, creature types and function tags.
 q01 id<=bg t:pest

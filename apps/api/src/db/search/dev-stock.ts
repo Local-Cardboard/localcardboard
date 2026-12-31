@@ -7,6 +7,7 @@ import { type Db, rows } from "@/db/query";
 import { cardPrinting, type Finish, finishes, shop } from "@/db/schema";
 import { MADE_UP_SOURCE, type ShopStockLine, writeShopStock } from "@/db/stock";
 import { errorMessage } from "@/lib/error-message";
+import { inList } from "./sql-helpers";
 
 // postgres.js resolves the socket path before opening its first connection.
 export function developmentDatabaseProblem(socketPath: string | false): string | null {
@@ -41,10 +42,6 @@ async function pickMadeUpStock(db: Db): Promise<Map<string, ShopStockLine[]>> {
   const finish = sql`(${cardPrinting.finishes}->>0)`;
   const pick = sql`hashtext(${shop.slug} || ${cardPrinting.scryfallId}::text)`;
   const market = joinableFinishMarketPrice(cardPrinting, finish);
-  const finishList = sql.join(
-    finishes.map((name) => sql`${name}`),
-    sql`, `,
-  );
   const picked = await rows<{
     slug: string;
     scryfall_id: string;
@@ -63,7 +60,7 @@ async function pickMadeUpStock(db: Db): Promise<Map<string, ShopStockLine[]>> {
       LEFT JOIN ${market.prices}
       -- A stock choice, not shown-printings.ts's rule: stock may sit on content-warning printings.
       WHERE ${shop.listed} AND ${cardPrinting.missingSince} IS NULL
-        AND ${finish} IN (${finishList})
+        AND ${finish} IN (${inList([...finishes])})
         AND ${pick} % 20 = 0`,
   );
   const byShop = new Map<string, ShopStockLine[]>();

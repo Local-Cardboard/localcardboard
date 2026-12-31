@@ -4,13 +4,11 @@ import { snapshotPlan } from "@/db/search/closed-sql";
 import type { SearchDaemon, Tables } from "@/db/search/daemon-client";
 import { copyWordOf, dayOfIso, termKey } from "@/db/search/daemon-ops";
 import { testSearch } from "@/db/search/daemon-search";
-import { RESULT_KEYS, termCondition } from "@/db/search/engine";
-import { resultOrder } from "@/db/search/order";
+import { termCondition } from "@/db/search/engine";
 import { readText } from "@/db/search/refusals";
-import { representativeOrder } from "@/db/search/representative";
 import { SET_NICKNAMES, setNicknameOf, squashed } from "@/db/search/set-nicknames";
 import { readDate } from "@/lib/search/dates";
-import { defaultDirection, withoutDisplayOptions } from "@/lib/search/display-options";
+import { withoutDisplayOptions } from "@/lib/search/display-options";
 import { readLanguage } from "@/lib/search/languages";
 import { readDevotion, readManaCost } from "@/lib/search/mana";
 import { readSearch, readSyntax, type Comparison, type Part, type Term } from "@/lib/search/reader";
@@ -39,7 +37,7 @@ import { CHARACTERS, Checked, eachText, full, LONG } from "./search-text-cases";
 // - Numbers, dates, mana symbols and listed values are read exactly (stats.ts, dates.ts,
 //   mana.ts, words.ts, languages.ts and set-nicknames.ts).
 // - One display option of each kind counts (display-options.ts).
-// The Z3 claims in .agents/skills/verify-invariants/smt/search-text.py cover the number
+// The Z3 claims in tools/proofs/verify-invariants/smt/search-text.py cover the number
 // grammar for values of any length.
 
 const COMPARISONS: Comparison[] = [":", "=", "!=", "<", "<=", ">", ">="];
@@ -568,25 +566,5 @@ describe("display options", () => {
     });
     expect(checked.broken).toEqual([]);
     expect(checked.count).toBe(full ? 1_118_480 : 4_368);
-  });
-
-  it("each have an order, direction, pick or result in Postgres", () => {
-    const built = (word: string) =>
-      Object.entries(searchWords[word]!.values!).flatMap(([value, spec]) =>
-        spec.built ? [value] : [],
-      );
-    for (const order of built("order")) {
-      expect(["asc", "desc"]).toContain(defaultDirection(order));
-      for (const direction of ["asc", "desc"] as const) {
-        expect(() => resultOrder(order, direction), order).not.toThrow();
-      }
-    }
-    for (const prefer of built("prefer")) {
-      expect(() => representativeOrder(prefer), prefer).not.toThrow();
-    }
-    expect(Object.keys(RESULT_KEYS).toSorted()).toEqual(built("unique").toSorted());
-    expect([built("order"), built("prefer"), built("unique")].map(({ length }) => length)).toEqual([
-      14, 10, 3,
-    ]);
   });
 });

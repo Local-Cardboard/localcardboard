@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 import { gitFixtureEnv } from "./git-fixture";
 import { changeOf, thisChange, type RepoComparison } from "./pr-change";
+import { temporaryFolder } from "./temporary-folder";
 
 // A new CARD_NAME_INDEX_VERSION needs db:migrate to build the index again. The dev updater asks for
 // that only when the drizzle folder changes (deploy/dev/sync.sh), so without a migration the new
@@ -23,11 +23,8 @@ function isMissingMigration(comparison: RepoComparison): boolean {
   return !changedFiles.some((path) => /^drizzle\/[^/]+\/migration\.sql$/.test(path));
 }
 
-it("finds a new version of the card-name index that comes without a migration", ({
-  onTestFinished,
-}) => {
-  const cwd = mkdtempSync(join(tmpdir(), "lcb-name-index-"));
-  onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+it("finds a new version of the card-name index that comes without a migration", () => {
+  const cwd = temporaryFolder("lcb-name-index-");
   const env = gitFixtureEnv();
   const git = (...args: string[]) => execFileSync("git", args, { cwd, env });
   const write = (path: string, text: string) => {

@@ -1,14 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { stepScript } from "./properties/tools-deploy-a-selector";
+import { temporaryFolder } from "./temporary-folder";
 
-const workflow = readFileSync("../../.github/workflows/ci.yml", "utf8");
-const step = workflow.split(/^ {6}- /m).find((part) => /^ {8}id: main-status$/m.test(part));
-const block = step?.match(/^ {8}run: \|\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
-if (!block) throw new Error("Read the main-status step's Bash from .github/workflows/ci.yml");
-const script = block.replace(/^ {10}/gm, "");
+const script = stepScript("main-status");
 
 const sha = "a".repeat(40);
 const newer = "b".repeat(40);
@@ -32,11 +29,10 @@ function report({
   last = ref(sha),
   runs = JSON.stringify({ workflow_runs: [run] }),
 } = {}) {
-  const cwd = mkdtempSync(join(tmpdir(), "lcb-main-status-"));
-  try {
-    writeFileSync(
-      join(cwd, "gh"),
-      `#!/bin/bash
+  const cwd = temporaryFolder("lcb-main-status-");
+  writeFileSync(
+    join(cwd, "gh"),
+    `#!/bin/bash
 set -eu
 [[ "$1" == api ]]
 case "$2" in
@@ -48,30 +44,28 @@ case "$2" in
   *) exit 1 ;;
 esac
 `,
-      { mode: 0o700 },
-    );
-    const result = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
-      cwd,
-      encoding: "utf8",
-      env: {
-        NODE_ENV: "test",
-        PATH: `${cwd}:/usr/bin:/bin`,
-        GITHUB_REPOSITORY: "example/api",
-        GITHUB_SERVER_URL: "https://github.com",
-        GITHUB_STEP_SUMMARY: "summary",
-        FIRST: first,
-        LAST: last,
-        RUNS: runs,
-      },
-    });
-    expect(result.status).toBe(0);
-    expect(result.stderr).toBe("");
-    const summary = readFileSync(join(cwd, "summary"), "utf8");
-    expect(result.stdout + summary).not.toContain("DO-NOT-PRINT");
-    return { annotation: result.stdout, summary };
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-  }
+    { mode: 0o700 },
+  );
+  const result = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      HOME: cwd,
+      NODE_ENV: "test",
+      PATH: `${cwd}:/usr/bin:/bin`,
+      GITHUB_REPOSITORY: "example/api",
+      GITHUB_SERVER_URL: "https://github.com",
+      GITHUB_STEP_SUMMARY: "summary",
+      FIRST: first,
+      LAST: last,
+      RUNS: runs,
+    },
+  });
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe("");
+  const summary = readFileSync(join(cwd, "summary"), "utf8");
+  expect(result.stdout + summary).not.toContain("DO-NOT-PRINT");
+  return { annotation: result.stdout, summary };
 }
 
 it.each([

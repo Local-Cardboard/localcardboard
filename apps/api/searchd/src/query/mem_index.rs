@@ -12,9 +12,10 @@ use std::sync::OnceLock;
 
 use memchr::memmem;
 
+use super::eval::without;
 use super::ops::{Against, By, Cmp, colour_bit};
 use super::texts::{Texts, Trigrams};
-use super::{Bits, bits, ones, set};
+use super::{Bits, ones, set};
 use crate::intern::pool;
 use crate::layout::CardView;
 use crate::loaded;
@@ -193,7 +194,7 @@ impl StatExtIndex {
         if want {
             matched
         } else {
-            Cow::Owned(without_bits(dom, &matched))
+            Cow::Owned(without(dom, &matched))
         }
     }
 
@@ -229,14 +230,14 @@ impl StatExtIndex {
             Cmp::Gt => at_least(up_to),
             Cmp::Lt => {
                 if below < values.len() {
-                    Cow::Owned(without_bits(&self.has_pt, &at_least(below)))
+                    Cow::Owned(without(&self.has_pt, &at_least(below)))
                 } else {
                     Cow::Borrowed(&self.has_pt)
                 }
             }
             Cmp::Le => {
                 if up_to < values.len() {
-                    Cow::Owned(without_bits(&self.has_pt, &at_least(up_to)))
+                    Cow::Owned(without(&self.has_pt, &at_least(up_to)))
                 } else {
                     Cow::Borrowed(&self.has_pt)
                 }
@@ -244,7 +245,7 @@ impl StatExtIndex {
             Cmp::Eq => {
                 if below < up_to {
                     if up_to < values.len() {
-                        Cow::Owned(without_bits(&at_least(below), &at_least(up_to)))
+                        Cow::Owned(without(&at_least(below), &at_least(up_to)))
                     } else {
                         at_least(below)
                     }
@@ -255,11 +256,11 @@ impl StatExtIndex {
             Cmp::Ne => {
                 if below < up_to {
                     let eq = if up_to < values.len() {
-                        Cow::Owned(without_bits(&at_least(below), &at_least(up_to)))
+                        Cow::Owned(without(&at_least(below), &at_least(up_to)))
                     } else {
                         at_least(below)
                     };
-                    Cow::Owned(without_bits(&self.has_pt, &eq))
+                    Cow::Owned(without(&self.has_pt, &eq))
                 } else {
                     Cow::Borrowed(&self.has_pt)
                 }
@@ -268,7 +269,7 @@ impl StatExtIndex {
         Some(if want {
             matched
         } else {
-            Cow::Owned(without_bits(dom, &matched))
+            Cow::Owned(without(dom, &matched))
         })
     }
 }
@@ -878,10 +879,4 @@ fn build_tilde_meta(c: &CardView, base_col: &[i32], tilde_col: &[i32]) -> TildeM
 
 fn or_bits(a: &[u64], b: &[u64]) -> Bits {
     a.iter().zip(b).map(|(x, y)| x | y).collect()
-}
-
-fn without_bits(rows: &[u64], others: &[u64]) -> Bits {
-    let mut out = rows.to_vec();
-    bits::and_not(&mut out, others);
-    out
 }

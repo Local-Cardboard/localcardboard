@@ -5,17 +5,13 @@
       "entry": [
         "docs/api/card-trip.ts!",
         ".github/dev-sync-alert.ts!",
-        "tools/{check-guides,foreground-wait-hook,install-git-hooks,linear-skill-hook}.ts!",
+        "tools/{check-guides,foreground-wait-hook,install-git-hooks,collaboration-hook}.ts!",
         // The runner imports every file in cases.
         "tools/agent-evals/{run,mock-mcp,cases/*}.ts!",
         "deploy/dev/check.mjs!",
         "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load,idle-post,alert-receiver}.mjs!",
       ],
-      "project": [
-        "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!",
-        "!.agents/skills/**",
-        "!.agents/skills/**!",
-      ],
+      "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!"],
     },
     "apps/api": {
       // Include commands run by scripts and hooks in production checks too.
@@ -60,12 +56,8 @@
     "apps/web/scripts/ds-validate.ts": ["binaries"],
     // Oxlint loads these rules by path (oxlint.config.ts).
     "apps/web/scripts/ds-rules.ts": ["exports"],
-    // db:migrate runs the Drizzle Kit CLI, which is installed as a dev dependency.
-    "apps/api/src/db/migrate.ts": ["binaries"],
     // The types for the .mjs tools, which TypeScript finds by name: their callers
     // import the .mjs, so Knip sees neither the file nor its exports used.
     "apps/api/src/tools/{call,card-database-tests}.d.mts": ["files", "exports"],
-    // The generated contract a client copies: each type is there for the client to import.
-    "docs/api/contract.ts": ["types"],
   },
 }

@@ -496,7 +496,9 @@ describe("quote marks", () => {
 describe("a quoted value after a comparison (LCB-168)", () => {
   const body = fc
     .record({
-      quote: fc.constantFrom('"', '"', '"', "'", "“", "‘"),
+      quote: fc.constantFrom('"', '"', '"', "'", "“", "”", "‘", "’"),
+      // Which mark of the same kind closes it.
+      shut: fc.nat(2),
       first: fc.constantFrom("", "ire", "gob", "e"),
       words: fc.array(
         fc.tuple(
@@ -524,13 +526,14 @@ describe("a quoted value after a comparison (LCB-168)", () => {
         ...["", " t:phoenix", " mv>1 or c:r", " pow>1", ' o:"a b"', ' o:"a b', ' "a b'],
       ),
     })
-    .map(({ quote, first, words, closing, at, more }) => {
+    .map(({ quote, shut, first, words, closing, at, more }) => {
+      const close = (/["“”]/.test(quote) ? '"“”' : "'‘’").charAt(shut);
       const pieces = [first, ...words.map((word) => word.join(""))];
       const place = at % pieces.length;
       const closed = pieces.map((piece, i) => {
         if (i !== place || closing === "none") return piece;
-        if (closing === "alone") return `${piece} ${quote}`;
-        return closing === "in" ? `${piece}${quote}zz` : `${piece}${quote}`;
+        if (closing === "alone") return `${piece} ${close}`;
+        return closing === "in" ? `${piece}${close}zz` : `${piece}${close}`;
       });
       return {
         quote,

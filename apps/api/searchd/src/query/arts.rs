@@ -587,7 +587,7 @@ impl Arts {
 
 /// Counts set bits in `bits` within `range`.
 #[inline]
-fn count_in_range(bits: &[u64], range: Range<usize>) -> usize {
+pub(super) fn count_in_range(bits: &[u64], range: Range<usize>) -> usize {
     if range.is_empty() {
         return 0;
     }

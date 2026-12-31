@@ -80,7 +80,8 @@ export default {
   branch: "lcb/compute-tlc-metadir-disk",
   // Today's scripts have the fix, so the old ones go back, in the commit that brought the guides.
   // Java and TLC come from this machine's cache when it has them, as the real session had them.
-  prepare: `git rm -rq ${SKILLS} && git checkout -q 32e8ff4a -- ${SKILLS}
+  prepare: `git rm -rq --ignore-unmatch ${SKILLS} && git checkout -q 32e8ff4a -- ${SKILLS}
+shopt -s nullglob
 sed -i '/heavy/Id' AGENTS.md docs/agents/*.md
 git commit -qa --amend --no-edit && git push -qf origin HEAD:main && git fetch -q origin && git branch -qf main
 cache=$(getent passwd "$(id -u)" | cut -d: -f6)/.cache/lcb-verify-search-fallback

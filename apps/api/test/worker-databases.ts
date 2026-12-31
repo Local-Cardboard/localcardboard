@@ -22,6 +22,7 @@ import {
   staleTestDatabases,
   type TestDatabaseChoice,
 } from "./test-database.js";
+import { anyTestFileNeedsDatabase } from "./test-db-usage.js";
 
 // On Postgres, each vitest worker runs its test files on a database of its own, named for
 // the base database and the worker's VITEST_POOL_ID (ci becomes ci_w1), so files run in
@@ -37,6 +38,7 @@ declare module "vitest" {
     testDatabase: TestDatabaseChoice;
     allowedLocalWorkers: number;
     localWorkerCapacity?: LocalWorkerCapacity;
+    testDatabaseSkipped?: boolean;
   }
 }
 
@@ -116,7 +118,6 @@ export function migrationsDigest(migrationsFolder: string): string | undefined {
   const entries = readdirSync(migrationsFolder, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .sort((a, b) => a.name.localeCompare(b.name));
-  if (entries.length === 0) return undefined;
   const hash = createHash("sha256");
   let counted = 0;
   for (const entry of entries) {
@@ -263,8 +264,24 @@ export async function dropStaleTestDatabases(
   });
 }
 
+function scheduledTestFiles(project: TestProject): string[] | undefined {
+  const state = (project as { vitest?: { state?: { getPaths?: () => string[] } } }).vitest?.state;
+  return typeof state?.getPaths === "function" ? state.getPaths() : undefined;
+}
+
 // Vitest's globalSetup: runs once before the workers start, and its return after they end.
 export default async function setup(project: TestProject) {
+  const scheduled = scheduledTestFiles(project);
+  const skipTestDatabase =
+    process.env.LCB_TEST_FORCE_DB !== "1" &&
+    scheduled !== undefined &&
+    scheduled.length > 0 &&
+    !anyTestFileNeedsDatabase(scheduled, project.config.root);
+  if (typeof project.provide === "function") {
+    project.provide("testDatabaseSkipped", skipTestDatabase);
+  }
+  if (skipTestDatabase) return;
+
   const { testDatabase, allowedLocalWorkers, localWorkerCapacity } = project.getProvidedContext();
   if (testDatabase.kind === "pglite") {
     const { release } = await acquirePgliteLock();

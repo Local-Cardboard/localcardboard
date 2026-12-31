@@ -1,4 +1,4 @@
-# The player API on the live server. Install and rehearse it with docs/agents/server.md#the-live-services.
+# The player API on the live server. Installed by deploy/live/services.sh.
 [Unit]
 Description=Local Cardboard player API
 After=network.target postgresql.service lcb-searchd.service

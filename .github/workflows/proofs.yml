@@ -1,10 +1,10 @@
 name: Proofs
 
-# The verify-invariants skill's proofs at the full bounds they claim, once a day on main.
+# The invariant proofs at the full bounds they claim, once a day on main.
 # CI runs the tests among them at smaller bounds, and none of the Z3, TLA+ or Kani checks.
 #
-# Apart from Nightly, whose flex job can wait most of a day to start and hold back the next
-# run. Only its schedule starts it, for the reason nightly.yml gives. Its runs are all on main,
+# Separate from Nightly so a rerun or failure in one doesn't hold back the other.
+# Only its schedule starts it, for the reason nightly.yml gives. Its runs are all on main,
 # so none can hold up a merge.
 #
 # GitHub's runners, as they cost nothing for a public repository and have 4 CPUs and 16 GB.
@@ -52,23 +52,27 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     steps:
-      - name: Check out source
+      - &checkout
+        name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set up Node.js
+      - &node
+        name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
           check-latest: true
 
-      - name: Set up Bun
+      - &bun
+        name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
-      - name: Install dependencies
+      - &install
+        name: Install dependencies
         run: bun install --frozen-lockfile
 
       - name: Restore Cargo cache
@@ -78,7 +82,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: proofs-api-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          key: proofs-api-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock', 'apps/api/searchd/Cargo.toml') }}
           restore-keys: proofs-api-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       - name: Build the search daemon
@@ -105,24 +109,13 @@ jobs:
     # 39 s.
     timeout-minutes: 10
     steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          check-latest: true
+      - *node
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
+      - *bun
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - *install
 
       - name: Prove
         timeout-minutes: 5
@@ -148,10 +141,7 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: Restore Cargo cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -160,7 +150,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: proofs-searchd-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          key: proofs-searchd-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock', 'apps/api/searchd/Cargo.toml') }}
           restore-keys: proofs-searchd-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       - name: Prove
@@ -195,25 +185,14 @@ jobs:
     # 22 s.
     timeout-minutes: 10
     steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       # Some scripts compare their translation with the real code.
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          check-latest: true
+      - *node
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
+      - *bun
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - *install
 
       - name: Install Z3
         run: |
@@ -222,30 +201,35 @@ jobs:
 
       - name: Prove
         timeout-minutes: 5
-        run: Z3PY="$RUNNER_TEMP/z3/bin/python" bash .agents/skills/verify-invariants/check.sh z3/
+        run: Z3PY="$RUNNER_TEMP/z3/bin/python" bash tools/proofs/verify-invariants/check.sh z3/
 
   tla:
     name: TLA+ (${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
-    # 21 and 14 min.
+    # Check the models took 13m17s on shard 1 and 23m50s on shard 2 (Dec 28, 2026), so keep
+    # the search publication and fallback check on the shorter shard 1.
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2]
     steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: Install Java and TLC
-        run: bash .agents/skills/verify-search-fallback/check.sh --install
+        run: bash tools/proofs/verify-search-fallback/check.sh --install
+
+      - name: Check search publication and fallback
+        if: matrix.shard == 1
+        timeout-minutes: 30
+        run: |
+          bash tools/proofs/verify-search-fallback/check.sh
+          bash tools/proofs/verify-search-fallback/check.sh --mutants
 
       # The models and their mutants: both have .cfg in their names, and nothing else does.
       - name: Check the models
         timeout-minutes: 65
-        run: bash .agents/skills/verify-invariants/check.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }} .cfg
+        run: bash tools/proofs/verify-invariants/check.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }} .cfg
 
   kani:
     name: Kani (${{ matrix.shard }} of ${{ strategy.job-total }})
@@ -260,10 +244,7 @@ jobs:
       KANI_VERSION: 0.69.0
       KANI_SHA256: 1e1085ea784c153027bc0160b37fc530efbebad31751158f2a8063684de23e35
     steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: Restore Cargo cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -272,7 +253,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: proofs-kani-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.KANI_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          key: proofs-kani-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.KANI_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock', 'apps/api/searchd/Cargo.toml') }}
           restore-keys: proofs-kani-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.KANI_VERSION }}-
 
       # Setup would download the bundle itself, but checks no checksum.
@@ -287,4 +268,4 @@ jobs:
 
       - name: Prove
         timeout-minutes: 50
-        run: bash .agents/skills/verify-invariants/check.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }} kani/
+        run: bash tools/proofs/verify-invariants/check.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }} kani/

@@ -19,7 +19,8 @@ import { readPastedDeck } from "@/lib/deck/read-paste";
 import { processPrintingLine } from "@/lib/scryfall/printings";
 import { inContract } from "../contract-check";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
-import { testShop } from "../fixtures";
+import { deckOf, testShop } from "../fixtures";
+import { rolledBack } from "../properties/shops-stock-helpers";
 import { syntheticId } from "../scryfall-fixtures";
 import {
   criteriaLines,
@@ -92,29 +93,11 @@ afterAll(async () => {
   await database.close();
 });
 
-// What `work` writes is undone.
-async function undone(work: (tx: Db) => Promise<void>) {
-  const finished = new Error("finished");
-  await database.db
-    .transaction(async (tx) => {
-      await work(tx);
-      throw finished;
-    })
-    .catch((error: unknown) => {
-      if (error !== finished) throw error;
-    });
-}
-
 const entry = (name: string, more: Partial<DeckEntry> = {}): DeckEntry => ({
   section: "main",
   quantity: 1,
   name,
   ...more,
-});
-const deckOf = (entries: DeckEntry[]): DeckList => ({
-  source: { kind: "paste" },
-  entries,
-  leftOut: [],
 });
 
 async function checked(db: Db, deck: DeckList, options: DeckCheckOptions = {}) {
@@ -169,7 +152,7 @@ describe("the card found for each entry", () => {
     const decks = full
       ? [...lists(all, 3), ...SHAPES.flatMap((shape) => [...lists(shape, 4)])]
       : [...SHAPES, all].map((some) => [...some, ...some.toReversed()]);
-    await undone(async (tx) => {
+    await rolledBack(database.db, async (tx) => {
       // Compiling the statement would take longer than running it.
       await tx.execute(sql`SET LOCAL jit = off`);
       for (const deck of decks) {
@@ -324,7 +307,7 @@ describe("the card found for each entry", () => {
     const decks = printings.filter(
       ({ key }) => !BASICS.some((_, at) => jsonLine(landLines[at]!).oracle_id === key),
     );
-    await undone(async (tx) => {
+    await rolledBack(database.db, async (tx) => {
       const some = decks.slice(0, 900);
       for (let from = 0; from < some.length; from += 300) {
         await stock(
@@ -352,7 +335,7 @@ describe("basic lands", () => {
       { card: entry("Not A Card"), basic: false },
     ];
     const decks = full ? [...lists(options, 3)] : [options, options.toReversed()];
-    await undone(async (tx) => {
+    await rolledBack(database.db, async (tx) => {
       const stocked = [...landLines, snowForest, searchLine("Shock")];
       await stock(
         tx,
@@ -405,7 +388,7 @@ describe("the shops ranked", () => {
           [1, 0, 1],
           [0, 2, 0],
         ]) {
-      await undone(async (tx) => {
+      await rolledBack(database.db, async (tx) => {
         await stock(
           tx,
           SHOPS.flatMap((slug, at) =>
@@ -449,7 +432,7 @@ describe("a deck check's reply", () => {
       "4 The Superlatorium",
     ];
     let decks = 0;
-    await undone(async (tx) => {
+    await rolledBack(database.db, async (tx) => {
       await stock(tx, [{ slug: "test-c", scryfallId: printingId("Shock") }]);
       const repeated = Array.from({ length: 1_000 }, () => "1 Shock");
       for (const lines of [...(full ? lists(LINES, 4) : [[], LINES]), repeated]) {

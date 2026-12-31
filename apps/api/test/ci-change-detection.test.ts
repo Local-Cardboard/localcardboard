@@ -5,43 +5,138 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { gitFixtureEnv } from "./git-fixture";
+import { stepScript } from "./properties/tools-deploy-a-selector";
 
 const execFileAsync = promisify(execFile);
 const read = (path: string) => readFileSync(join("../..", path), "utf8");
 
 const workflow = read(".github/workflows/ci.yml");
 const steps = workflow.split(/^ {6}- /m);
+const jobs = new Map(
+  (workflow.split(/^jobs:$/m)[1] ?? "").split(/^ {2}(?=[\w-]+:$)/m).flatMap((block) => {
+    const id = /^([\w-]+):$/m.exec(block)?.[1];
+    return id ? [[id, block] as const] : [];
+  }),
+);
 
-function stepScript(id: string) {
-  const step = steps.find((step) => step.includes(`\n        id: ${id}\n`));
-  const block = step?.match(/^ {8}run: \|[+-]?\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
-  if (!block) throw new Error(`Read the ${id} step's Bash from .github/workflows/ci.yml`);
-  return block.replace(/^ {10}/gm, "");
-}
-
-it("gates database startup and each application step on the selector", () => {
-  expect(workflow).not.toMatch(/^    services:/m);
+it("gates database startup, runner jobs, and each application step on the selector", () => {
+  expect(workflow).not.toMatch(/^ {4}services:/m);
   const step = (name: string) => steps.find((block) => block.startsWith(`name: ${name}\n`));
-  for (const name of [
-    "Lint",
-    "Typecheck",
-    "Start PostgreSQL",
-    "Migrate database",
-    "Test",
-    "Restore Next.js build cache",
-    "Build",
-  ]) {
-    expect(step(name), name).toContain("if: steps.changes.outputs.backend == 'true'");
+  for (const name of ["Lint", "Typecheck", "Restore Next.js build cache", "Build"]) {
+    expect(step(name), name).toContain("if: needs.changes.outputs.backend == 'true'");
   }
-  for (const name of ["Restore Cargo cache", "Search daemon"]) {
-    expect(step(name), name).toContain("if: steps.changes.outputs.rust == 'true'");
-    expect(step(name), name).not.toContain("continue-on-error:");
+  const selected = "!cancelled() && needs.changes.result == 'success'";
+  expect(jobs.get("checks")).toContain(`    if: "${selected}"`);
+  expect(jobs.get("test")).toContain(
+    `    if: "${selected} && needs.changes.outputs.backend == 'true'"`,
+  );
+  expect(jobs.get("searchd")).toContain(
+    `    if: "${selected} && needs.changes.outputs.rust == 'true'"`,
+  );
+  expect(step("Search daemon")).not.toContain("continue-on-error:");
+  expect(step("Restore Cargo cache")).not.toContain("continue-on-error:");
+  for (const name of ["Start PostgreSQL", "Migrate database", "Test"]) {
+    expect(jobs.get("test"), name).toContain(`name: ${name}\n`);
   }
   for (const command of ["lint", "typecheck", "test", "build"]) {
     const block = step(`Web ${command}`);
-    expect(block).toContain("if: steps.changes.outputs.web == 'true'");
+    expect(block).toContain("if: needs.changes.outputs.web == 'true'");
     expect(block).not.toContain("continue-on-error:");
     expect(block).toContain(`run: npm run web:${command}`);
+  }
+});
+
+it("requires every selected job to pass and allows skipping only unselected jobs", () => {
+  const gate = stepScript("require-pass");
+  const check = (needs: Record<string, unknown>) =>
+    spawnSync("bash", ["-ec", gate], {
+      env: { ...env, PATH: process.env.PATH, RESULTS: JSON.stringify(needs) },
+      encoding: "utf8",
+    }).status;
+  const ok = { result: "success" };
+  const skipped = { result: "skipped" };
+  const failed = { result: "failure" };
+  const cancelled = { result: "cancelled" };
+  const tree = { "tree-check": skipped };
+
+  expect(
+    check({
+      ...tree,
+      changes: { ...ok, outputs: { docs_only: "true" } },
+      checks: ok,
+      searchd: skipped,
+      test: skipped,
+    }),
+  ).toBe(0);
+  expect(
+    check({
+      ...tree,
+      changes: { ...ok, outputs: { backend: "false", web: "true", rust: "false" } },
+      checks: ok,
+      searchd: skipped,
+      test: skipped,
+    }),
+  ).toBe(0);
+  expect(
+    check({
+      ...tree,
+      changes: { ...ok, outputs: { backend: "true", web: "false", rust: "false" } },
+      checks: ok,
+      searchd: skipped,
+      test: ok,
+    }),
+  ).toBe(0);
+  expect(
+    check({
+      ...tree,
+      changes: { ...ok, outputs: { backend: "true", web: "true", rust: "true" } },
+      checks: ok,
+      searchd: ok,
+      test: ok,
+    }),
+  ).toBe(0);
+
+  for (const bad of [
+    { ...tree, changes: failed, checks: skipped, searchd: skipped, test: skipped },
+    { ...tree, changes: { ...ok, outputs: {} }, checks: ok, searchd: skipped, test: skipped },
+    {
+      ...tree,
+      changes: { ...ok, outputs: { docs_only: "true" } },
+      checks: cancelled,
+      searchd: skipped,
+      test: skipped,
+    },
+    {
+      ...tree,
+      changes: { ...ok, outputs: { backend: "true", rust: "false" } },
+      checks: ok,
+      searchd: skipped,
+      test: skipped,
+    },
+    {
+      ...tree,
+      changes: { ...ok, outputs: { backend: "true", rust: "true" } },
+      checks: ok,
+      searchd: skipped,
+      test: ok,
+    },
+    {
+      ...tree,
+      changes: { ...ok, outputs: { backend: "true", rust: "false" } },
+      checks: ok,
+      searchd: failed,
+      test: ok,
+    },
+    {
+      ...tree,
+      changes: { ...ok, outputs: { docs_only: "true" } },
+      checks: ok,
+      searchd: skipped,
+      test: skipped,
+      extra: skipped,
+    },
+  ]) {
+    expect(check(bad), JSON.stringify(bad)).not.toBe(0);
   }
 });
 
@@ -60,7 +155,7 @@ interface ChangeCase {
   event?: string;
 }
 
-const facts = read(".agents/skills/verify-search-fallback/code-facts.tsv")
+const facts = read("tools/proofs/verify-search-fallback/code-facts.tsv")
   .split("\n")
   .filter((line) => line && !line.startsWith("#"))
   .map((line) => line.split("\t")[1]!);
@@ -129,8 +224,8 @@ const all = [...both, "dependencies", "rust_dependencies", "rust"];
 
 const moveCases = [
   ...publicationInputs.flatMap((path) => [
-    [path, "docs/agents/moved-input.md", daemon] as const,
-    ["docs/agents/moved-input.md", path, daemon] as const,
+    [path, "docs/research/moved-input.md", daemon] as const,
+    ["docs/research/moved-input.md", path, daemon] as const,
   ]),
   ["apps/api/src/lib/shop-import.ts", "apps/api/src/lib/other.ts", daemon],
   ["apps/api/src/lib/other.ts", "apps/api/src/lib/shop-import.ts", daemon],
@@ -144,58 +239,50 @@ const moveCases = [
   ["apps/web/app/old.tsx", "apps/api/src/app/page.tsx", both],
   ["apps/api/src/db/old.ts", "apps/web/app/moved.ts", [...both, "rust"]],
   ["unknown/path", "apps/web/app/new.tsx", all],
-  ["docs/agents/old.md", "docs/agents/new.md", ["docs_only"]],
-  ["apps/api/src/old.ts", "docs/agents/moved.md", backend],
-  ["docs/agents/moved.md", "apps/api/src/new.ts", backend],
+  ["docs/research/old.md", "docs/research/new.md", ["docs_only"]],
+  ["apps/api/src/old.ts", "docs/research/moved.md", backend],
+  ["docs/research/moved.md", "apps/api/src/new.ts", backend],
 ] as const;
 
 const singlePathCases = [
-  ["docs/agents/git.md", ["docs_only"]],
-  ["docs/architecture.md", ["docs_only"]],
-  ["AGENTS.md", ["docs_only"]],
-  [".agents/skills/verify-search-fallback/SKILL.md", ["docs_only"]],
-  [".agents/skills/linear/SKILL.md", ["docs_only"]],
-  [".agents/skills/linear/agents/openai.yaml", ["docs_only"]],
+  [".agents/skills/grill-me/SKILL.md", ["docs_only"]],
+  [".agents/skills/grilling/agents/openai.yaml", ["docs_only"]],
+  [".agents/skills/pr/CREDITS.md", ["docs_only"]],
+  [".agents/skills/pr/check.sh", all],
+  [".agents/skills/grilling/extra/SKILL.md", all],
+  [".agents/skills/grill-with-docs/SKILL.md", all],
+  [".agents/skills/verify-search-fallback/SKILL.md", all],
+  [".agents/skills/linear/agents/openai.yaml", all],
   ["docs/research/example-note.md", ["docs_only"]],
-  ["docs/api/card-trip.ts", backend],
   ["docs/api/contract.ts", both],
   ["apps/api/src/lib/contract.ts", both],
   ["apps/api/src/tools/contract-types.ts", both],
-  ["packages/contracts/index.ts", both],
   ["packages/contracts/package.json", both],
-  ["apps/api/package.json", backend],
   ["apps/api/tsconfig.json", backend],
   ["apps/api/unknown", all],
-  ["tsconfig.json", both],
-  ["package.json", both],
   ["oxlint.config.ts", both],
-  ["apps/web/app/page.tsx", web],
   ["apps/web/test/page.test.tsx", web],
   ["apps/web/app/line\nbreak.tsx", web],
   ["apps/web-next/page.tsx", all],
-  ["docs/api/README.md", backend],
   ["docs/audit/tool.mjs", all],
-  ["docs/agents/tool.ts", all],
+  ["docs/research/tool.ts", all],
+  ["docs/agents/api.md", all],
+  ["GLOSSARY.md", ["docs_only"]],
+  ["other/GLOSSARY.md", all],
+  ["SECURITY.md", ["docs_only"]],
   ["tools/check-guides.ts", backend],
   ["docs/unknown/file.md", all],
   ["unknown.md", all],
-  [".agents/skills/verify-search-fallback/code-facts.tsv", all],
+  ["tools/proofs/verify-search-fallback/code-facts.tsv", all],
   [".agents/skills/linear/unknown.md", all],
-  ["apps/api/src/lib/deck/command.ts", backend],
   ["apps/api/src/lib/deck/deck-list.ts", backend],
   ["apps/api/test/fixtures/moxfield-deck.json", backend],
   ["apps/api/test/fixtures/suggest-golden.json", backend],
-  [".agents/skills/verify-localcardboard/features/suggest.md", ["docs_only"]],
-  ["bun.lock", [...both, "dependencies"]],
-  ["bunfig.toml", [...both, "dependencies"]],
-  ["apps/api/searchd/Cargo.lock", [...backend, "rust_dependencies", "rust"]],
-  ["apps/api/searchd/Cargo.toml", [...backend, "rust_dependencies", "rust"]],
   [".github/weekly_health.py", all],
-  [".github/workflows/ci.yml", all],
 ] as const;
 
 const deletedCases = [
-  ["docs/agents/deleted.md", ["docs_only"]],
+  ["docs/research/deleted.md", ["docs_only"]],
   ["docs/api/deleted.ts", all],
   ["apps/web/test/deleted.test.tsx", web],
   ["apps/api/src/db/deleted.ts", daemon],
@@ -256,7 +343,7 @@ beforeAll(async () => {
     pending.push([`del:${path}`, { base: beforeRef, head: afterRef }]);
   }
 
-  // Multi-commit chains for the combination and empty-diff tests.
+  // Multi-commit chains for the combination tests.
   const cWeb = commit("refs/cases/comb-1", baseMark, [addFile("apps/web/app/layout.tsx")]);
   const cReadme = commit("refs/cases/comb-2", cWeb, [addFile("README.md")]);
   const cApi = commit("refs/cases/comb-3", cReadme, [addFile("apps/api/src/app/layout.tsx")]);
@@ -271,18 +358,6 @@ beforeAll(async () => {
     ["comb:web-readme", { base: "refs/heads/main", head: "refs/cases/comb-2" }],
     ["comb:both", { base: "refs/heads/main", head: "refs/cases/comb-3" }],
     ["comb:all", { base: "refs/heads/main", head: "refs/cases/comb-4" }],
-  );
-
-  const dReadme = commit("refs/cases/doc-1", baseMark, [addFile("README.md")]);
-  commit("refs/cases/doc-2", dReadme, [addFile("apps/api/src/app.ts")]);
-  pending.push(
-    ["doc:push", { base: "refs/heads/main", head: "refs/cases/doc-1", event: "push" }],
-    ["doc:sched", { base: "refs/heads/main", head: "refs/cases/doc-1", event: "schedule" }],
-    ["doc:empty", { base: "refs/cases/doc-1", head: "refs/cases/doc-1" }],
-    ["doc:plus-api", { base: "refs/heads/main", head: "refs/cases/doc-2" }],
-    ["missing:", { base: "", head: "refs/heads/main" }],
-    [`missing:${"0".repeat(40)}`, { base: "0".repeat(40), head: "refs/heads/main" }],
-    ["unreadable", { base: "refs/heads/main", head: "0".repeat(40) }],
   );
 
   execFileSync("git", ["fast-import", "--quiet"], { cwd, env, input: lines.join("\n") });

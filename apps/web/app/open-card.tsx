@@ -45,91 +45,6 @@ export type InitialCard = {
   reply: Exclude<CardReply, { status: "failed" }>;
 };
 
-const CONTACTS_TTL_MS = 60_000;
-
-let keptContacts:
-  | { origin: string; mode: Mode; fetcher: typeof fetch; until: number; contacts: Contacts }
-  | undefined;
-let askingContacts:
-  | {
-      origin: string;
-      mode: Mode;
-      fetcher: typeof fetch;
-      stop: AbortController;
-      waiters: number;
-      promise: Promise<Contacts | undefined>;
-    }
-  | undefined;
-
-function currentOrigin() {
-  return typeof location === "undefined" ? "" : location.origin;
-}
-
-function cachedContacts(mode: Mode): Contacts | undefined {
-  if (typeof fetch === "undefined") return undefined;
-  const origin = currentOrigin();
-  if (
-    keptContacts &&
-    keptContacts.origin === origin &&
-    keptContacts.mode === mode &&
-    keptContacts.fetcher === fetch &&
-    performance.now() < keptContacts.until
-  ) {
-    return keptContacts.contacts;
-  }
-  return undefined;
-}
-
-function keepContacts(mode: Mode, contacts: Contacts, startedAt = performance.now()) {
-  if (typeof fetch === "undefined" || Object.keys(contacts).length === 0) return;
-  keptContacts = {
-    origin: currentOrigin(),
-    mode,
-    fetcher: fetch,
-    until: startedAt + CONTACTS_TTL_MS,
-    contacts,
-  };
-}
-
-/** Shares one /shop-contacts fetch across concurrent opens and caches non-empty replies for 60s. */
-async function fetchContacts(mode: Mode, signal: AbortSignal): Promise<Contacts | undefined> {
-  const hit = cachedContacts(mode);
-  if (hit) return hit;
-  const origin = currentOrigin();
-  let shared = askingContacts;
-  if (!shared || shared.origin !== origin || shared.mode !== mode || shared.fetcher !== fetch) {
-    const startedAt = performance.now();
-    const stop = new AbortController();
-    const promise = request<Contacts>(`/shop-contacts?mode=${mode}`, stop.signal)
-      .then((found) => {
-        if (found) keepContacts(mode, found, startedAt);
-        return found;
-      })
-      .finally(() => {
-        if (askingContacts === shared) askingContacts = undefined;
-      });
-    shared = { origin, mode, fetcher: fetch, stop, waiters: 0, promise };
-    askingContacts = shared;
-  }
-  const entry = shared;
-  entry.waiters++;
-  const onAbort = () => {
-    entry.waiters--;
-    if (entry.waiters === 0) {
-      entry.stop.abort();
-      if (askingContacts === entry) askingContacts = undefined;
-    }
-  };
-  signal.addEventListener("abort", onAbort, { once: true });
-  try {
-    const found = await entry.promise;
-    return signal.aborted ? undefined : found;
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-    if (!signal.aborted) entry.waiters--;
-  }
-}
-
 async function ask(params: Record<string, string>, signal?: AbortSignal): Promise<CardReply> {
   try {
     const reply = await request<CardReply>(`/card-details?${new URLSearchParams(params)}`, signal);
@@ -420,22 +335,13 @@ function Opened({
     printing: first,
     picture: typeof history === "undefined" ? undefined : history.state?.picture,
   }));
-  const [contacts, setContacts] = useState<Contacts>(() => {
-    if (initialContacts && Object.keys(initialContacts).length > 0) return initialContacts;
-    return cachedContacts(mode) ?? {};
-  });
+  const [contacts, setContacts] = useState<Contacts>(initialContacts ?? {});
 
   useEffect(() => {
-    if (initialContacts && Object.keys(initialContacts).length > 0) {
-      keepContacts(mode, initialContacts);
-    }
-    const hit = cachedContacts(mode);
-    if (hit) {
-      setContacts(hit);
-      return;
-    }
+    if (initialContacts && Object.keys(initialContacts).length > 0) return;
     const stop = new AbortController();
-    fetchContacts(mode, stop.signal)
+    // The browser keeps the reply for as long as the server says, so nothing else keeps it here.
+    request<Contacts>(`/shop-contacts?mode=${mode}`, stop.signal)
       .then((found) => found && setContacts(found))
       // The modal leaves out the contacts it doesn't have.
       .catch(() => {});
@@ -444,14 +350,10 @@ function Opened({
   useEffect(() => {
     if (returns === 0) return;
     const stop = new AbortController();
-    const startedAt = performance.now();
     const address = `/shop-contacts?mode=${mode}`;
     void requestAgain<Contacts>(address, stop.signal).then((found) => {
       // They come back empty when the site couldn't load them. Keep the ones here.
-      if (found && Object.keys(found).length > 0) {
-        keepContacts(mode, found, startedAt);
-        setContacts(found);
-      }
+      if (found && Object.keys(found).length > 0) setContacts(found);
     });
     return () => stop.abort();
   }, [mode, returns]);

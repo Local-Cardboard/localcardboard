@@ -27,9 +27,50 @@ fi
 guides=tools/check-guides.ts
 [ -f "$guides" ] || guides="$api/src/tools/check-guides.ts"
 
+need_api_typegen=0
+need_web_typegen=0
+# Scope next typegen to the app(s) whose JS/TS files are staged; lint-staged only runs
+# type-aware oxlint on JS/TS files.
+if staged=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR 2>/dev/null); then
+  old_ifs=$IFS
+  IFS='
+'
+  set -f
+  for path in $staged; do
+    case "$path" in
+      *.ts | *.tsx | *.mts | *.cts | *.js | *.jsx | *.mjs | *.cjs)
+        case "$path" in
+          apps/web/*) need_web_typegen=1 ;;
+          apps/api/*) need_api_typegen=1 ;;
+          *) [ "$api" = . ] && need_api_typegen=1 ;;
+        esac
+        ;;
+    esac
+  done
+  set +f
+  IFS=$old_ifs
+else
+  need_api_typegen=1
+  need_web_typegen=1
+fi
+[ -f apps/web/package.json ] || need_web_typegen=0
+
 # With CI set, next typegen reports a package it finds incomplete and never installs one.
 # npm can ask the registry for its own latest version, so run the guide check without it.
-CI=1 node_modules/.bin/next typegen "$api" &&
-  { [ ! -f apps/web/package.json ] || CI=1 node_modules/.bin/next typegen apps/web; } &&
-  node_modules/.bin/lint-staged &&
+if [ "$need_api_typegen" = 1 ] && [ "$need_web_typegen" = 1 ]; then
+  CI=1 NEXT_TELEMETRY_DISABLED=1 node_modules/.bin/next typegen "$api" &
+  api_pid=$!
+  CI=1 NEXT_TELEMETRY_DISABLED=1 node_modules/.bin/next typegen apps/web &
+  web_pid=$!
+  typegen_ok=0
+  wait "$api_pid" || typegen_ok=1
+  wait "$web_pid" || typegen_ok=1
+  [ "$typegen_ok" = 0 ] || exit 1
+elif [ "$need_api_typegen" = 1 ]; then
+  CI=1 NEXT_TELEMETRY_DISABLED=1 node_modules/.bin/next typegen "$api" || exit 1
+elif [ "$need_web_typegen" = 1 ]; then
+  CI=1 NEXT_TELEMETRY_DISABLED=1 node_modules/.bin/next typegen apps/web || exit 1
+fi
+
+RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-4}" node_modules/.bin/lint-staged &&
   { node "$guides" || echo 'Guide check failed. Run npm run check:guides to see the warnings.' >&2; }

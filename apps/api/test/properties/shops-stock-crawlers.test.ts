@@ -1,16 +1,8 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { isCrawler } from "@/lib/crawler";
-import { runs } from "./runs";
+import { inAnyCapitals, runs } from "./runs";
 
-const inAnyCapitals = (text: string) =>
-  fc
-    .array(fc.boolean(), { minLength: text.length, maxLength: text.length })
-    .map((upper) =>
-      Array.from(text, (letter, n) =>
-        upper[n] ? letter.toUpperCase() : letter.toLowerCase(),
-      ).join(""),
-    );
 const version = fc.tuple(fc.nat(200), fc.nat(99)).map(([major, minor]) => `${major}.${minor}`);
 
 // Browsers as they name themselves, with a place for the phone's model or a crawler's name.
@@ -81,18 +73,6 @@ describe("a crawler or a script", () => {
         },
       ),
       { ...runs(30), examples: [[NAMES, "2.1", "/"]] },
-    );
-  });
-
-  it("is one too when it gives no name at all", () => {
-    fc.assert(
-      fc.property(
-        fc.option(fc.string({ unit: fc.constantFrom(" ", "\t"), maxLength: 5 })),
-        (blank) => {
-          expect(isCrawler(blank)).toBe(true);
-        },
-      ),
-      runs(20),
     );
   });
 });

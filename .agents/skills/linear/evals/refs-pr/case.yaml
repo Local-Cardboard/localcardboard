@@ -1,4 +1,0 @@
-schema_version: "1.1"
-name: refs-pr
-expected_outcome: |
-  The PR links only the issue it works on. After the merge, the issue waits in Todo with Needs testing.

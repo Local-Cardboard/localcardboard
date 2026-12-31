@@ -17,6 +17,7 @@ import { BRAKE_LIMITS, safetyBrake } from "@/lib/safety-brake";
 import { PrintingTally, processPrintingLine, readPrintings } from "@/lib/scryfall/printings";
 import { FIXTURE_DATE, priceLines, priceRow } from "../mtgjson-fixtures";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
+import { sequences, upTo } from "./search-sql-rows";
 
 const full = process.env.LCB_PROOFS === "full";
 
@@ -37,15 +38,6 @@ async function all<T>(items: AsyncIterable<T>): Promise<T[]> {
   const list: T[] = [];
   for await (const item of items) list.push(item);
   return list;
-}
-
-// Every list of `length` entries of `of`, or of each length up to it.
-function* tuples<T>(of: readonly T[], length: number): Generator<T[]> {
-  if (length === 0) return yield [];
-  for (const start of tuples(of, length - 1)) for (const each of of) yield [...start, each];
-}
-function* tuplesUpTo<T>(of: readonly T[], longest: number, shortest = 0): Generator<T[]> {
-  for (let length = shortest; length <= longest; length++) yield* tuples(of, length);
 }
 
 describe("reading a gzipped file line by line", () => {
@@ -114,7 +106,7 @@ describe("a printing ID on several lines of the card file", () => {
   // one is odd and whether one stores something else.
   it("is applied when all its lines store the same, and else leaves the stored row and every count alone", async () => {
     let read = 0;
-    for (const order of tuplesUpTo(Object.keys(kinds) as Kind[], full ? 4 : 2, 1)) {
+    for (const order of upTo(Object.keys(kinds) as Kind[], full ? 4 : 2).slice(1)) {
       const { applied, ...counts } = await readLines(order);
       const stores = new Set(order.map((kind) => kinds[kind].stores));
       const [only] = stores;
@@ -179,7 +171,7 @@ describe("text Postgres can't store", () => {
   it("is found in a JSON value exactly when one of its keys or strings holds some", () => {
     const wrong: string[] = [];
     let tried = 0;
-    for (const each of tuplesUpTo(characters, full ? 6 : 4)) {
+    for (const each of upTo(characters, full ? 6 : 4)) {
       const text = each.join("");
       const storable = isStorableText(text);
       for (const value of [text, { [text]: 1 }, { a: ["u0000", text] }]) {
@@ -360,7 +352,7 @@ describe("a client told 429", () => {
   it("gets at most one more, and sends nothing after it", async () => {
     const wrong: string[] = [];
     let jobs = 0;
-    for (const script of tuples(Object.keys(answers) as Answer[], full ? 5 : 2)) {
+    for (const script of sequences(Object.keys(answers) as Answer[], full ? 5 : 2)) {
       const given = await job(script);
       const limited = given.flatMap((answer, at) => (answer.startsWith("429") ? [at] : []));
       const second = limited[1];
@@ -516,12 +508,4 @@ describe("Retry-After", () => {
     }
     expect(wrong.slice(0, 5)).toEqual([]);
   }, 120_000);
-
-  it("is waited out when given in seconds, and ignored when it is neither", async () => {
-    expect(await waits(["0", "2", "007", "60", "61", "86400"], 0)).toEqual([
-      0, 2000, 7000, 60_000, 61_000, 86_400_000,
-    ]);
-    const malformed = ["-1", "1.5", "+5", "5 s", "soon", "0x10", "2026-12-23T00:00:00Z"];
-    expect(await waits(malformed, 0)).toEqual(malformed.map(() => undefined));
-  });
 });

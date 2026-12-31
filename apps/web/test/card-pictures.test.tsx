@@ -31,10 +31,19 @@ const pictures = (page: Page) =>
     .card()
     .all()
     .filter(({ tagName }) => tagName === "IMG")
-    .map(({ props }) => props as unknown as { src: string; className: string } & Handlers)
+    .map(
+      ({ props }) =>
+        props as unknown as { src: string; className: string; fetchPriority?: string } & Handlers,
+    )
     .map((props) => ({ ...props, name: props.src.replace("https://img.test/", "") }));
 const names = (page: Page) => pictures(page).map(({ name }) => name);
 const large = (page: Page) => pictures(page).find(({ name }) => name.startsWith("display/"))!;
+/** Presses the button that shows the card's other side. */
+const turn = async (page: Page) => {
+  const button = page.page.all().find(({ textContent }) => textContent === "Turn over")!;
+  button.props.onClick!();
+  await page.wait();
+};
 /** The large picture arrives and is ready to draw. */
 const arrive = async (page: Page) => {
   large(page).onLoad({ currentTarget: { decode: () => Promise.resolve() } });
@@ -144,11 +153,6 @@ it("covers a broken large picture with the good ones, until it loads after all",
   const images = ["a", "back"].map((id, face) => ({ face, name: "Bolt", urls: urls(id) }));
   page.asked[0]!.answer(found("a", ["a"], { images }));
   await page.wait();
-  const turn = async () => {
-    const button = page.page.all().find(({ textContent }) => textContent === "Turn over")!;
-    button.props.onClick!();
-    await page.wait();
-  };
   const raised = () =>
     pictures(page)
       .filter(({ className }) => className.split(" ").includes("z-1"))
@@ -158,9 +162,9 @@ it("covers a broken large picture with the good ones, until it loads after all",
   await page.wait();
   expect(raised()).toEqual(["thumb/a", "grid/a"]);
   // On top while the card is turned over, Firefox and Safari would draw them mirrored, over the back.
-  await turn();
+  await turn(page);
   expect(raised()).toEqual([]);
-  await turn();
+  await turn(page);
   expect(raised()).toEqual(["thumb/a", "grid/a"]);
   await arrive(page);
   expect(raised()).toEqual([]);
@@ -172,52 +176,27 @@ it("prioritizes the front card image and holds off on the back face until it dra
   page.asked[0]!.answer(found("a", ["a"], { images }));
   await page.wait();
 
-  const imgProps = () =>
-    page
-      .card()
-      .all()
-      .filter(({ tagName }) => tagName === "IMG")
-      .map(({ props }) => props as unknown as { src: string; fetchPriority?: string } & Handlers);
+  const priorities = () => pictures(page).map(({ name, fetchPriority }) => [name, fetchPriority]);
 
   // Front loads with high priority; back does not compete before front draws or the player turns it.
-  expect(
-    imgProps().map(({ src, fetchPriority }) => [
-      src.replace("https://img.test/", ""),
-      fetchPriority,
-    ]),
-  ).toEqual([
+  expect(priorities()).toEqual([
     ["thumb/front", undefined],
     ["display/front", "high"],
   ]);
 
   // Turning over before front finishes mounts the back immediately with high priority.
-  const turn = async () => {
-    const button = page.page.all().find(({ textContent }) => textContent === "Turn over")!;
-    button.props.onClick!();
-    await page.wait();
-  };
-  await turn();
-  expect(
-    imgProps().map(({ src, fetchPriority }) => [
-      src.replace("https://img.test/", ""),
-      fetchPriority,
-    ]),
-  ).toEqual([
+  await turn(page);
+  expect(priorities()).toEqual([
     ["thumb/front", undefined],
     ["display/front", "high"],
     ["display/back", "high"],
   ]);
 
   // Turning back before front draws hides the back again; once front draws, back loads at low priority.
-  await turn();
+  await turn(page);
   expect(names(page)).toEqual(["thumb/front", "display/front"]);
   await arrive(page);
-  expect(
-    imgProps().map(({ src, fetchPriority }) => [
-      src.replace("https://img.test/", ""),
-      fetchPriority,
-    ]),
-  ).toEqual([
+  expect(priorities()).toEqual([
     ["thumb/front", undefined],
     ["display/front", "high"],
     ["display/back", "low"],

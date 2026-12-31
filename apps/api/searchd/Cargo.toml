@@ -5,9 +5,13 @@ edition = "2024"
 publish = false
 description = "Local Cardboard's search snapshot builder and daemon"
 
+[lib]
+doctest = false
+
 [[bin]]
 name = "lcb-search"
 path = "src/main.rs"
+test = false
 
 [dependencies]
 aho-corasick = "1.1.5"
@@ -34,9 +38,30 @@ unicode-normalization = "0.1.26"
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
+# Keep line tables for clear backtraces while stripping full DWARF from dependencies,
+# cutting debug target size, cold compile CPU, and peak RAM without affecting release builds.
+# Light optimization (opt-level = 1 for the crate, 2 for dependencies) keeps debug assertions
+# and fast incremental rebuilds while cutting regex/proptest unit test wall time by ~10x.
+[profile.dev]
+debug = "line-tables-only"
+opt-level = 1
+
+[profile.dev.package."*"]
+debug = 0
+opt-level = 2
+
 [profile.release]
 codegen-units = 1
 lto = "thin"
+
+# Faster release builds for local linked worktrees (`cargo-searchd.ts` selects this profile
+# unless CI, LCB_SEARCHD_FULL_RELEASE=1, or an explicit release/profile override is set).
+[profile.fast-release]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+incremental = true
 
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

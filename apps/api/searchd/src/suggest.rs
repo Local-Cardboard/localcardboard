@@ -117,33 +117,13 @@ mod tests {
 
     use super::rank::{Candidates, NameRow, PoolHit, RankPlan, rank};
     use super::*;
-    use crate::format::{self, Counts, Generation};
-    use crate::layout::META_JSON;
-    use crate::loaded::LoadedSnapshot;
     use crate::query::Stop;
-    use crate::testing::{TempDir, empty_sections};
+    use crate::testing::{empty_sections, open};
 
     #[test]
     fn stops_when_the_deadline_has_passed() {
-        let dir = TempDir::new();
-        let snapshot = dir.join("s.bin");
-        let generation = Generation::named(1);
-        format::write_atomically(&snapshot, |writer| {
-            let (card, stock) = empty_sections();
-            card.write(writer)?;
-            writer.end_card_part()?;
-            stock.write(writer)?;
-            let meta = serde_json::to_vec(&json!({
-                "generation": generation,
-                "hiddenTags": [],
-                "closedKeys": [],
-                "shops": { "id": [], "slug": [], "name": [], "lat": [], "lng": [], "listed": [], "arrived": [] },
-            }))?;
-            writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
-            Ok((generation, Counts::default()))
-        })
-        .unwrap();
-        let loaded = LoadedSnapshot::open(&snapshot).unwrap();
+        let (card, stock) = empty_sections();
+        let (_dir, loaded) = open(card, stock);
         let card = loaded.card_view();
         let req = json!({
             "typedFolded": "brainstrom",

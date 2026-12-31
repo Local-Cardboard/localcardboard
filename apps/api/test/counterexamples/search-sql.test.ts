@@ -16,16 +16,6 @@ describe("a search on Postgres", () => {
   });
   afterAll(() => database.close());
 
-  // Works on Shock, Lightning Bolt and printings like Shock but for `changes`, which the
-  // import takes.
-  const shock = searchLine("Shock");
-  const having = (changes: Record<string, unknown>[], work: (db: Db) => Promise<void>) =>
-    inPassing(database, async (tx) => {
-      const lines = changes.map((change, n) => editedLine(shock, n + 1, change));
-      await rows(tx, insertPrintings([shock, searchLine("Lightning Bolt", "m11"), ...lines]));
-      await work(tx);
-    });
-
   const numbers = async (db: Db, text: string) => {
     const result = await engine.search(db, { text, includeUnstocked: true });
     if (!result.ok) throw new Error(`${text}: ${result.message}`);
@@ -36,7 +26,10 @@ describe("a search on Postgres", () => {
   // The index's test for "is also a" minds capitals, and the full test doesn't.
   it.fails("finds a type the rules text gives, whatever its capitals", async () => {
     const change = { oracle_id: syntheticId(90), oracle_text: "This card Is also a Cleric." };
-    await having([change], async (db) => {
+    const shock = searchLine("Shock");
+    const lines = [shock, searchLine("Lightning Bolt", "m11"), editedLine(shock, 1, change)];
+    await inPassing(database, async (db) => {
+      await rows(db, insertPrintings(lines));
       expect(await numbers(db, "o:/^~ is also a cleric/")).toEqual(["s1"]);
       expect(await numbers(db, "t:cleric")).toEqual(["s1"]);
     });

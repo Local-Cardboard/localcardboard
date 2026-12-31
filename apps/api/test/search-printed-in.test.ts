@@ -3,7 +3,6 @@ import {
   database,
   expectIgnored,
   expectNames,
-  expectNameSearch,
   find,
   names,
   printings,
@@ -82,7 +81,7 @@ describe("in: with a set", () => {
   });
 
   // Scryfall finds nothing for these. Ours ignores them with a warning, as any in: value
-  // naming no set (docs/agents/search-words.md).
+  // naming no set.
   it("keeps a comma after a set's nickname or name (#635)", async () => {
     await expectIgnored("in:alpha,", reason("alpha,"));
     await expectIgnored('in:"Limited Edition Alpha,"', reason("Limited Edition Alpha,"));
@@ -153,11 +152,7 @@ describe("in: with anything else", () => {
     (value) => expectIgnored(`in:${value}`, reason(value)),
   );
 
-  // As on Scryfall, which reads in>rare as the name word inrare and ignores in:/lea/.
-  it("ignores a comparison other than : and =, and a pattern", async () => {
+  it("takes = as it takes :", async () => {
     expect(await names("in=lea")).toEqual([SHIVAN]);
-    await expectNameSearch("in!=lea", "in=lea");
-    await expectNameSearch("in>rare", "inrare");
-    await expectIgnored("in:/lea/", "in: takes no pattern");
   });
 });

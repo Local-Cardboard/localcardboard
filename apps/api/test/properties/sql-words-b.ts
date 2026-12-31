@@ -8,10 +8,12 @@ import { openTestDatabase, resetScryfall, resetShops, resetTags, type TestDataba
 import { syntheticId } from "../scryfall-fixtures";
 import {
   daemonTestGate,
+  fromPostgres,
   startSearchDaemon,
   verified,
   type RunningDaemon,
 } from "../search-daemon-fixture";
+import { madePrinting } from "./sql-results-catalogue";
 
 // What the search word properties share: made-up printings known by a number, and the
 // printings a search finds on Postgres and through the search daemon.
@@ -22,52 +24,22 @@ export const oracleIdOf = (card: number) => syntheticId(0x1_0000 + card);
 export const artIdOf = (picture: number) => syntheticId(0x2_0000 + picture);
 export const numberOf = (scryfallId: string) => Number.parseInt(scryfallId.slice(-12), 16);
 
-export const printing = (n: number, changes: Fields = {}): Fields => ({
-  id: syntheticId(n),
-  oracle_id: oracleIdOf(n),
-  name: `Card ${n}`,
-  layout: "normal",
-  set: "one",
-  set_id: syntheticId(0x3_0000),
-  set_name: "Set One",
-  collector_number: `${n}`,
-  lang: "en",
-  released_at: "2020-01-01",
-  rarity: "common",
-  finishes: ["nonfoil", "foil"],
-  games: ["paper"],
-  legalities: { vintage: "legal" },
-  border_color: "black",
-  frame: "2015",
-  digital: false,
-  colors: [],
-  color_identity: [],
-  cmc: 1,
-  type_line: "Creature",
-  oracle_text: "",
-  keywords: [],
-  ...changes,
-});
+export const printing = (n: number, changes: Fields = {}) =>
+  madePrinting(syntheticId(n), n, {
+    oracle_id: oracleIdOf(n),
+    set: "one",
+    set_id: syntheticId(0x3_0000),
+    set_name: "Set One",
+    collector_number: `${n}`,
+    finishes: ["nonfoil", "foil"],
+    type_line: "Creature",
+    ...changes,
+  });
 
 export async function insertPrintings(db: Db, printings: readonly Fields[]): Promise<void> {
   const list = JSON.stringify(printings);
   await db.execute(sql`INSERT INTO card_printing (data)
     SELECT value FROM jsonb_array_elements(${list}::text::jsonb)`);
-}
-
-class Undo extends Error {}
-
-/** Runs `work` in a transaction that leaves nothing behind. */
-export async function undone(db: Db, work: (tx: Db) => Promise<void>): Promise<void> {
-  const undo = new Undo();
-  await db
-    .transaction(async (tx) => {
-      await work(tx);
-      throw undo;
-    })
-    .catch((error: unknown) => {
-      if (error !== undo) throw error;
-    });
 }
 
 /** The printings found, by number, or why there are none, and each warning. */
@@ -196,14 +168,6 @@ export function searchEngines(
       vi.unstubAllEnvs();
     }
   };
-  const onlyPostgres = async <T>(work: () => Promise<T>): Promise<T> => {
-    vi.stubEnv("LCB_SEARCH_SOCKET", "");
-    try {
-      return await work();
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  };
   const read: Reader = (text, options) => listed(database.db, text, options);
 
   return {
@@ -211,7 +175,7 @@ export function searchEngines(
       return database.db;
     },
     async each(work) {
-      await onlyPostgres(() => work(read, "Postgres"));
+      await fromPostgres(() => work(read, "Postgres"));
       if (daemon) await throughDaemon(() => work(read, "the search daemon"));
     },
     async expectFound(expected, options) {
@@ -228,7 +192,7 @@ export function searchEngines(
         return all;
       };
       const answers = options?.copies
-        ? await onlyPostgres(oneByOne)
+        ? await fromPostgres(oneByOne)
         : await onPostgres(database.db, texts, options);
       expect(onEach(answers), "Postgres").toEqual(wanted);
       if (!daemon) return;
@@ -257,25 +221,4 @@ export function compareDecimals(a: string, b: string): number {
   const left = x.value * 10n ** BigInt(places - x.places);
   const right = y.value * 10n ** BigInt(places - y.places);
   return left < right ? -1 : left > right ? 1 : 0;
-}
-
-export const COMPARISONS = [":", "=", "!=", "<", "<=", ">", ">="] as const;
-export type Compared = (typeof COMPARISONS)[number];
-
-export function holds(comparison: Compared, order: number): boolean {
-  switch (comparison) {
-    case ":":
-    case "=":
-      return order === 0;
-    case "!=":
-      return order !== 0;
-    case "<":
-      return order < 0;
-    case "<=":
-      return order <= 0;
-    case ">":
-      return order > 0;
-    case ">=":
-      return order >= 0;
-  }
 }

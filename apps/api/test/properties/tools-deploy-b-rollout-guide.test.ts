@@ -1,28 +1,18 @@
-// The commands of the guide's database rollout, cut from it and run against stand-ins.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// Run the dev rollout scripts against stand-ins.
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type * as MigrationStatus from "@/tools/migration-status";
 import { gitFixtureEnv } from "../git-fixture";
 import { onLinux } from "../linux-only";
 import { runs } from "./runs";
-import { bash, cut, eachCase, repoFile } from "./tools-deploy-b-scripts";
+import { bash, eachCase, REPO, repoFile, write } from "./tools-deploy-b-scripts";
 
-const linux = onLinux("properties/tools-deploy-b-rollout-guide.test.ts", "the guide's rollout");
-const GUIDE = repoFile("docs/agents/local-dev.md");
-
-function block(heading: string): string {
-  const section = GUIDE.slice(GUIDE.indexOf(`\n${heading}`));
-  if (!GUIDE.includes(`\n${heading}`)) throw new Error(`The guide has no ${heading}`);
-  return cut(section, "```bash\n", "\n```").slice("```bash\n".length);
-}
-const MIGRATE = block("**Migrate.**");
-const TRIAL = block("### Try the running API on the new schema");
-// Someone pastes a block into a shell that goes on after a failed command.
-const PASTED = "set +Eeuo pipefail";
-
+const linux = onLinux("properties/tools-deploy-b-rollout-guide.test.ts", "the dev rollout");
+const MIGRATE = `bash "${join(REPO, "deploy/dev/migrate.sh")}"`;
+const TRIAL = `bash "${join(REPO, "deploy/dev/trial.sh")}"`;
 // The drift check's own comparison, on a release's migrations made up by the test.
 let files: { name: string; hash: string }[] = [];
 let compare: typeof MigrationStatus.migrationStatus;
@@ -38,11 +28,6 @@ afterAll(() => {
   vi.resetModules();
   rmSync(dir, { recursive: true, force: true });
 });
-
-function write(path: string, content: string) {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, content, { mode: 0o755 });
-}
 
 const DEV = ".local/share/localcardboard/dev";
 const [FROM, TO] = ["1".repeat(40), "2".repeat(40)];
@@ -85,7 +70,7 @@ const callsIn = (home: string) => {
 const migrates = (home: string) =>
   callsIn(home).filter((call) => call.startsWith("src/db/migrate.ts"));
 
-describe.runIf(linux)("the guide's step that migrates the dev database", () => {
+describe.runIf(linux)("migrating the dev database", () => {
   // Drizzle adds each migration it has no record of, whatever came after it. Two PRs merged out
   // of order once would have left a history that no release matches (LCB-474).
   it("starts only when the applied migrations begin the release's own", async () => {
@@ -135,7 +120,7 @@ describe.runIf(linux)("the guide's step that migrates the dev database", () => {
         const results = await eachCase(
           dir,
           cases,
-          `${PASTED}\n${MIGRATE}`,
+          `${MIGRATE}`,
           (home, { made, applied, readable }) => {
             files = made;
             const { state, detail, summary } = compare(applied);
@@ -169,6 +154,25 @@ describe.runIf(linux)("the guide's step that migrates the dev database", () => {
     expect(Math.min(seen.started, seen.stopped)).toBeGreaterThan(3);
   }, 300_000);
 
+  it("rejects unknown switches and an ambiguous migration history before migrating", async () => {
+    const drift = "Migrations: OK 3 applied of 3 in this checkout\n";
+    const cases = [
+      { flags: "--force", report: drift },
+      { flags: "--retry-vacuum --force", report: drift },
+      { flags: "", report: drift + "Migrations: ERROR unknown\n" },
+    ];
+    for (const { folder, status } of await eachCase(
+      dir,
+      cases,
+      "",
+      (home, { flags, report }) =>
+        `${migrationHome(home, report)}\nexec <<<$'${FROM}\\n${TO}'\n${MIGRATE} ${flags}`,
+    )) {
+      expect(status).not.toBe(0);
+      expect(migrates(folder)).toEqual([]);
+    }
+  });
+
   // A plain rerun skips the vacuum that failed as soon as one page counts as visible (LCB-474).
   it("can be run again with the arguments that each failure asks for", async () => {
     const asked = [
@@ -177,22 +181,10 @@ describe.runIf(linux)("the guide's step that migrates the dev database", () => {
       ),
     ].map(([, flags = ""]) => flags.trim());
     expect(asked.length).toBeGreaterThan(1);
-    const [, afterwards] = cut(GUIDE, MIGRATE, "\n**Record and release.**").split("\n```\n");
-    const cases = asked.map((flags) => {
-      if (!flags) return MIGRATE;
-      // The guide names the flag and the line of the block that takes it.
-      const advice = afterwards!
-        .split(/(?<=\.) /)
-        .find(
-          (sentence) =>
-            sentence.includes(`\`${flags}\``) && sentence.includes("add that to the end"),
-        );
-      const [, line] = /the block's `([^`]+)` line/.exec(advice ?? "") ?? [];
-      return line ? MIGRATE.replace(`  ${line}\n`, `  ${line} ${flags}\n`) : MIGRATE;
-    });
+    const cases = asked.map((flags) => [MIGRATE, flags].join(" "));
     const results = await eachCase(dir, cases, "", (home, script) => {
       const drift = "Migrations: OK 3 applied of 3 in this checkout\n";
-      return `${migrationHome(home, drift)}\nexec <<<$'${FROM}\\n${TO}'\n${PASTED}\n${script}`;
+      return `${migrationHome(home, drift)}\nexec <<<$'${FROM}\\n${TO}'\n${script}`;
     });
     for (const [i, { folder: home, status, err }] of results.entries()) {
       expect(status, err).toBe(0);
@@ -201,7 +193,7 @@ describe.runIf(linux)("the guide's step that migrates the dev database", () => {
   }, 300_000);
 });
 
-describe.runIf(linux)("the guide's trial of the running API on the new schema", () => {
+describe.runIf(linux)("the trial of the running API on the new schema", () => {
   // A failed step once let the block go on, so the proposed API answered and passed for the
   // running one (LCB-474).
   it("starts only the running commit's site, and stops at the first step that fails", async () => {
@@ -225,34 +217,29 @@ describe.runIf(linux)("the guide's trial of the running API on the new schema", 
       { fault: "no dev build", runs: [] },
       { fault: "launch", runs: ["launch"] },
       { fault: "shallow clone", runs: ["launch"] },
-      { fault: "edited file", runs: ["launch"] },
+      { fault: "edited file", runs: [] },
       { fault: "bun install", runs: ["launch", "bun install"] },
       { fault: "web prod", runs: ["launch", "bun install", "web prod"] },
     ];
     const cases = STOPS.flatMap((stop) =>
       ["running", "main"].map((running) => ({ ...stop, running })),
     ).filter(({ fault, running }) => running === "running" || !/shallow|edited/.test(fault));
-    const results = await eachCase(
-      dir,
-      cases,
-      `cd clone\n${PASTED}\n${TRIAL}`,
-      (home, { fault, running }) => {
-        write(
-          join(home, "bin/bun"),
-          `#!/bin/bash
+    const results = await eachCase(dir, cases, `cd clone\n${TRIAL}`, (home, { fault, running }) => {
+      write(
+        join(home, "bin/bun"),
+        `#!/bin/bash
          echo "bun install at $(git rev-parse HEAD)" >>"$HOME/calls"
          [[ "$*" == "install --frozen-lockfile" && $FAILS != 'bun install' ]]`,
-        );
-        const depth = fault === "shallow clone" ? "--depth 1" : "";
-        return `export HOME="${home}" PATH="${join(home, "bin")}:$PATH" FAILS="${fault}"
+      );
+      const depth = fault === "shallow clone" ? "--depth 1" : "";
+      return `export HOME="${home}" PATH="${join(home, "bin")}:$PATH" FAILS="${fault}"
         export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
         git clone -q ${depth} "file://${origin}" clone
         ${fault === "edited file" ? "echo mine >clone/schema" : ""}
         mkdir -p "${DEV}"
         ${fault === "no dev build" ? "" : `git clone -q "${origin}" "${DEV}/current"; git -C "${DEV}/current" checkout -q ${running}`}
         git -C "${origin}" rev-parse main ${running} >"$HOME/commits"`;
-      },
-    );
+    });
     for (const { one, folder: home, status, err } of results) {
       const [proposed, running] = readFileSync(join(home, "commits"), "utf8").trimEnd().split("\n");
       const expected = one.runs.map(

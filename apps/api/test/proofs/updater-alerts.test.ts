@@ -71,7 +71,8 @@ function sequences<T extends { name: string | null }>(from: T[], most: number): 
 describe("the check before migrating", () => {
   // Every folder of up to 4 migrations, each with one of two texts, against every history of up
   // to 4 rows, each with one of those names, or none as in the oldest rows, and one of those
-  // texts: 81 x 4,023 = 325,863 pairs. A normal run takes up to 2 of each.
+  // texts: 81 x 4,023 = 325,863 pairs. A normal run takes up to 2 of each. Equal counts once
+  // passed a copy that had applied other SQL (LCB-321).
   it("lets through exactly the histories from which Drizzle reaches the checkout's own", () => {
     const names = ["20260101000000_a", "20260102000000_b", "20260103000000_c", "20260104000000_d"];
     const used = names.slice(0, full ? 4 : 2);
@@ -341,6 +342,8 @@ describe("the live units", () => {
     const folders = new Set<string | undefined>();
     for (const file of services) {
       const found = resolve(live(file));
+      // Only the daemon's own user may reload it (searchd/src/serve/peer.rs). Whoever publishes by
+      // hand must use that account too.
       expect(found.one("User"), file).toBe("lcb");
       const command = found.one("ExecStart")!;
       const named = [...found.env.values(), found.one("WorkingDirectory")!, command].join(" ");
@@ -365,7 +368,7 @@ describe("the live units", () => {
     }
   });
 
-  // Every copy that a script or a guide makes with deploy/check/live-unit.sh.
+  // Every copy that a script makes with deploy/check/live-unit.sh.
   it("lend a rehearsal copy none of their secrets, folders, sockets or addresses", () => {
     const starter = readFileSync("../../deploy/check/live-unit.sh", "utf8");
     const [, dropped] = starter.match(/printf '%s=\\n' (.*)/)!;
@@ -376,7 +379,7 @@ describe("the live units", () => {
     expect(always.map(([key]) => key)).toEqual(
       expect.arrayContaining(["User", "WorkingDirectory", "EnvironmentFile"]),
     );
-    const texts = globSync("../../{deploy,docs,.agents}/**/*.{sh,md}").toSorted();
+    const texts = globSync("../../deploy/**/*.sh").toSorted();
     const copies = texts.flatMap((maker) => {
       const text = readFileSync(maker, "utf8");
       const made = /live[-_]unit(?:\.sh)?"? (lcb-[\w-]+@?) .*<<'?UNIT'?\n([\s\S]*?)\nUNIT\n/g;

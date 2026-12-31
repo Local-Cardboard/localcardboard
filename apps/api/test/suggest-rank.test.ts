@@ -1,6 +1,5 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { foldName, nameAsSpaced } from "@/db/search/daemon-ops";
 import {
   distances,
   distancesWithin,
@@ -8,7 +7,6 @@ import {
   NOT_WITHIN,
 } from "@/lib/search/suggest-distance";
 import { ROW_KIND, type RowKind } from "@/lib/search/suggest-keys";
-import { planOf } from "@/lib/search/suggest-plan";
 import {
   rank,
   TIER,
@@ -17,6 +15,7 @@ import {
   type Candidates,
   type NameRow,
 } from "@/lib/search/suggest-rank";
+import { nameRow as rowWith, NONE, planFor } from "./suggest-lists";
 
 // The ranker on hand-made lists, with no database. Postgres and the search daemon fetch
 // these lists, and both rank them with these steps.
@@ -27,44 +26,13 @@ function nameRow(
   { card = name, prior = 1000, kind = ROW_KIND.card as RowKind, face = name } = {},
 ): NameRow {
   rows++;
-  return {
+  return rowWith({
     rowId: rows,
     cardKey: card,
     name,
     face,
-    folded: foldName(face),
-    spaced: nameAsSpaced(face),
     prior,
-    namedRank: rows,
     rowKind: kind,
-    facePlace: null,
-    faceLength: face.length,
-    isFront: true,
-    sets: 1,
-    gameChanger: false,
-    wordCount: nameAsSpaced(face).split(" ").length,
-  };
-}
-
-const NONE: Candidates = {
-  exact: [],
-  prefix: [],
-  sharedFaces: [],
-  theStripped: [],
-  spacedPrefix: false,
-  acronyms: [],
-  words: [],
-  infix: [],
-  pool: [],
-};
-
-function planFor(text: string) {
-  return planOf({
-    typedFolded: foldName(text),
-    typedSpaced: nameAsSpaced(text),
-    readWords: nameAsSpaced(text).split(" ").filter(Boolean),
-    markedWords: [],
-    joinedByOr: false,
   });
 }
 

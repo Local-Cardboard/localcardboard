@@ -7,7 +7,6 @@ import { createElement, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { onTestFinished, vi } from "vitest";
 import type { CardReply } from "../app/card-details/load";
-import { sampleCard } from "../app/card-details/samples";
 import { OpenCard } from "../app/open-card";
 import {
   type CardDetails,
@@ -17,6 +16,7 @@ import {
 } from "../components/ui/card-modal/context";
 import { SelectedCard } from "../components/ui/card-modal/picture";
 import { Printings } from "../components/ui/card-modal/printings";
+import { sampleDetails } from "./card";
 
 // What the modal was last given. It draws the printings and card image without the dialog around them.
 let shown: CardModalProps;
@@ -45,7 +45,6 @@ class Box {
   style: Record<string, unknown> & {
     setProperty: (name: string, value: string) => void;
     getPropertyValue: (name: string) => string;
-    removeProperty: (name: string) => void;
   };
   scrollLeft = 0;
   scrollTop = 0;
@@ -71,9 +70,6 @@ class Box {
         props.set(name, String(value));
       },
       getPropertyValue: (name: string) => props.get(name) ?? "",
-      removeProperty: (name: string) => {
-        props.delete(name);
-      },
     });
   }
   get tagName() {
@@ -145,9 +141,8 @@ class Box {
   focus() {
     this.ownerDocument.activeElement = this;
   }
-  scrollTo({ left, top }: { left?: number; top?: number }) {
-    if (left !== undefined) this.scrollLeft = left;
-    if (top !== undefined) this.scrollTop = top;
+  scrollTo({ left }: { left: number }) {
+    this.scrollLeft = left;
   }
   /** What React gave this element, such as its handlers. */
   get props(): Record<string, () => void> {
@@ -158,11 +153,12 @@ class Box {
   }
 }
 
+const quiet = { addEventListener() {}, removeEventListener() {} };
+
 /** Draws with the real React. `wait` lets it and every answered request finish, then `ms` pass. */
 export async function draw(content: ReactNode, globals: Record<string, unknown> = {}) {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const document = { nodeType: 9, activeElement: null as Box | null, addEventListener() {} };
-  const quiet = { addEventListener() {}, removeEventListener() {} };
   const element = (name: string) => new Box(document, name.toUpperCase());
   Object.assign(document, {
     defaultView: globalThis,
@@ -241,6 +237,18 @@ export const summaryOf = (id: string): ModalPrinting => ({
   shopCount: 0,
 });
 
+/** A listing of one Near Mint, nonfoil copy without a price, unless told otherwise. */
+export const line = (details: Partial<StockLine>): StockLine => ({
+  finish: "nonfoil",
+  condition: "near_mint",
+  language: "en",
+  inStock: true,
+  quantity: 1,
+  shopPrice: null,
+  lastUpdated: "2026-12-01T00:00:00.000Z",
+  ...details,
+});
+
 /** What /card-details answers for one printing. Its only shop is named after it. */
 export function found(
   id: string,
@@ -251,19 +259,9 @@ export function found(
     ...printing
   }: { nextCursor?: string | null; name?: string } & Partial<CardFound["printing"]> = {},
 ) {
-  const sample = sampleCard("strike");
-  if (sample.status !== "found") throw new Error("The sample is missing");
-  const { details } = sample;
-  const line: StockLine = {
-    finish: "nonfoil",
-    condition: "near_mint",
-    language: "en",
-    inStock: true,
-    quantity: 1,
-    shopPrice: "1.00",
-    lastUpdated: "2026-12-01T00:00:00.000Z",
-  };
-  const shop = { slug: id, name: id, openNow: "unknown" as const, goPath: "/go", lines: [line] };
+  const details = sampleDetails("strike");
+  const lines = [line({ shopPrice: "1.00" })];
+  const shop = { slug: id, name: id, openNow: "unknown" as const, goPath: "/go", lines };
   const changed: Partial<CardDetails> = {
     card: { ...details.card, name },
     printing: { ...details.printing, scryfallId: id, ...printing },
@@ -272,6 +270,18 @@ export function found(
     nextCursor,
   };
   return { status: "found", details: { ...details, ...changed } } satisfies CardReply;
+}
+
+/** Makes each printing in the list say what the card's own printing says, so stepping changes none. */
+export function matchList({ printing, printings }: CardDetails) {
+  for (const one of printings) {
+    one.shopCount = 1;
+    one.setName = printing.setName;
+    one.setCode = printing.setCode;
+    one.collectorNumber = printing.collectorNumber;
+    one.releasedAt = printing.releasedAt;
+    one.thumbnail = printing.images[0]?.urls.thumb ?? null;
+  }
 }
 
 /** The same when the printing is missing. These are the card's others. */
@@ -294,6 +304,11 @@ export interface Asked {
   answer: (reply: CardReply, ok?: boolean) => void;
   drop: () => void;
 }
+
+type Answer = (request: string, options?: { signal?: AbortSignal }) => Promise<unknown>;
+let answerPage: Answer;
+/** One for every page, as in a browser, so what the code keeps for one is there for the next. */
+const browserFetch: Answer = (...request) => answerPage(...request);
 
 /** Opens the page at an address such as "/?card=bolt&printing=a", with the card drawn if asked. */
 export async function openCard(
@@ -326,10 +341,10 @@ export async function openCard(
       return entry.state;
     },
   };
-  const fetch = (request: string, { signal }: { signal?: AbortSignal } = {}) =>
+  answerPage = (request, { signal } = {}) =>
     new Promise((resolve, reject) => {
       const { pathname, searchParams } = new URL(request, location);
-      if (pathname === "/shop-contacts")
+      if (pathname === "/shop-contacts" && searchParams.get("mode") === mode)
         contacts.push((reply) => resolve({ ok: true, json: () => Promise.resolve(reply) }));
       if (pathname !== "/card-details") return;
       const one: Asked = {
@@ -360,7 +375,7 @@ export async function openCard(
     {
       location,
       history,
-      fetch,
+      fetch: browserFetch,
     },
   );
   return {

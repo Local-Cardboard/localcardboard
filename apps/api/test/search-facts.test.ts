@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { rows, type Db } from "@/db/query";
 import { search } from "@/db/search/engine";
 import {
@@ -11,9 +11,10 @@ import {
 } from "@/db/search-facts";
 import { createHttpClient } from "@/lib/http-client";
 import { importScryfall } from "@/lib/scryfall/import";
-import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
-import { dayAfter } from "./import-helpers";
+import { hasRealPostgres, resetScryfall } from "./db";
+import { dayAfter, withTestDatabase } from "./import-helpers";
 import { fakeScryfall } from "./scryfall-fixtures";
+import { rolledBack } from "./properties/shops-stock-helpers";
 import {
   digitalHistoryLines,
   digitalHistorySetLines,
@@ -30,24 +31,23 @@ import {
   searchLines,
 } from "./search-fixtures";
 
-let database: TestDatabase;
-
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
-  await resetScryfall(database);
-});
-
-afterAll(async () => {
-  await database.close();
-});
+const database = withTestDatabase(resetScryfall);
 
 async function names(text: string): Promise<string[]> {
   const result = await search(database.db, { text: `${text} include:unstocked` });
   if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
   return result.cards.map((card) => card.name);
+}
+
+// The sets of the Lightning Bolt printings cheapest:usd finds.
+async function cheapestSet(): Promise<string[]> {
+  const result = await search(database.db, {
+    text: '!"Lightning Bolt" cheapest:usd unique:prints include:unstocked',
+  });
+  if (!result.ok) throw new Error(result.message);
+  return result.cards
+    .filter((card) => card.name === "Lightning Bolt")
+    .map((card) => card.printing.setCode);
 }
 
 describe("precomputed search facts and staleness fallback", () => {
@@ -96,15 +96,6 @@ describe("precomputed search facts and staleness fallback", () => {
     ]);
     expect(await readSearchFactsFreshness(database.db)).toEqual({ cards: true, prices: true });
 
-    const cheapestSet = async () => {
-      const result = await search(database.db, {
-        text: '!"Lightning Bolt" cheapest:usd unique:prints include:unstocked',
-      });
-      if (!result.ok) throw new Error(result.message);
-      return result.cards
-        .filter((card) => card.name === "Lightning Bolt")
-        .map((card) => card.printing.setCode);
-    };
     expect(await cheapestSet()).toEqual(["m11"]);
 
     // Direct price update invalidates only prices, keeping cards fresh.
@@ -134,15 +125,7 @@ describe("precomputed search facts and staleness fallback", () => {
     ]);
     expect(await readSearchFactsFreshness(database.db)).toEqual({ cards: false, prices: false });
 
-    const result = await search(database.db, {
-      text: '!"Lightning Bolt" cheapest:usd unique:prints include:unstocked',
-    });
-    if (!result.ok) throw new Error(result.message);
-    expect(
-      result.cards
-        .filter((card) => card.name === "Lightning Bolt")
-        .map((card) => card.printing.setCode),
-    ).toEqual(["lea"]);
+    expect(await cheapestSet()).toEqual(["lea"]);
   });
 });
 
@@ -174,21 +157,12 @@ const factTables = (db: Db = database.db) =>
     rows(db, sql`SELECT * FROM printing_search_facts ORDER BY scryfall_id`),
   ]);
 
-class Undo extends Error {}
-
 // What a full rebuild would store now, without keeping it.
 async function rebuiltFactTables() {
-  let rebuilt: Awaited<ReturnType<typeof factTables>> | undefined;
-  await database.db
-    .transaction(async (tx) => {
-      await refreshSearchFacts(tx);
-      rebuilt = await factTables(tx);
-      throw new Undo();
-    })
-    .catch((error: unknown) => {
-      if (!(error instanceof Undo)) throw error;
-    });
-  return rebuilt!;
+  return rolledBack(database.db, async (tx) => {
+    await refreshSearchFacts(tx);
+    return factTables(tx);
+  });
 }
 
 // The side tables are marked fresh, hold what a rebuild would, and every search that reads
@@ -204,6 +178,28 @@ async function expectFactsCurrent(): Promise<void> {
   expect(fromFacts).toEqual(live);
   expect(stored[1].length).toBeGreaterThan(0);
 }
+
+describe.each([
+  ["all search facts", refreshSearchFacts],
+  ["the cheapest printings", refreshCheapestUsd],
+])("a refresh of %s", (_, refresh) => {
+  it("reports what stopped it, not the aborted transaction", async () => {
+    const stopped = rolledBack(database.db, async (tx) => {
+      await tx.execute(sql`ALTER TABLE printing_search_facts RENAME TO moved_facts`);
+      await refresh(tx);
+    });
+    // undefined_table. Any later statement would fail with 25P02 instead.
+    await expect(stopped).rejects.toMatchObject({ cause: { code: "42P01" } });
+  });
+
+  it("gives the rest of an import's transaction its nested loops back", async () => {
+    const [setting] = await rolledBack(database.db, async (tx) => {
+      await refresh(tx);
+      return rows<{ enable_nestloop: string }>(tx, sql`SHOW enable_nestloop`);
+    });
+    expect(setting).toEqual({ enable_nestloop: "on" });
+  });
+});
 
 describe("search facts through the Scryfall import's write paths", () => {
   const DRAGON_SLD = historyId("sld", "7180");

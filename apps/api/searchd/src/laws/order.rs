@@ -7,16 +7,10 @@ use super::{asking, cases, digits, random, rows_where};
 use crate::layout::CardSections;
 use crate::query::results::{Pick, Prefer, count_arts, one_of_each_art};
 use crate::query::runs::{Cards, Runs};
+use crate::query::search::PREFERS;
 use crate::query::sort::{Order, Sort, by_name};
 use crate::query::{F, NUL, T, bits, first_in, get, ones};
 use crate::testing::{blank_sections, empty_sections, open};
-
-/// The rows of `keys` in order.
-fn sorted<K: Ord>(rows: impl Iterator<Item = usize>, key: impl Fn(usize) -> K) -> Vec<usize> {
-    let mut rows: Vec<usize> = rows.collect();
-    rows.sort_by_key(|&i| key(i));
-    rows
-}
 
 /// Checks every page of up to `most` rows of a list of cards in name order, both ways to
 /// make one, where `shown` picks the printing shown of a card by its first listed.
@@ -29,9 +23,8 @@ fn check_name_order(
     let c = &card.view();
     let cards = Cards::of(c);
     let (firsts, total) = cards.runs.firsts(listed);
-    let whole = sorted(ones(&firsts).map(shown), |i| {
-        (c.p_name_rank[i], c.card_rank[c.p_card[i] as usize])
-    });
+    let mut whole: Vec<usize> = ones(&firsts).map(shown).collect();
+    whole.sort_by_key(|&i| (c.p_name_rank[i], c.card_rank[c.p_card[i] as usize]));
     assert_eq!(whole.len(), total);
     let sort = Sort {
         c,
@@ -314,18 +307,6 @@ fn a_page_is_a_slice_of_the_whole_order() {
 /// least by the steps `PREFERENCES` in `src/db/search/representative.ts` lists.
 #[test]
 fn the_pictured_printing_is_the_first_by_every_step() {
-    const PREFERS: [Prefer; 10] = [
-        Prefer::Best,
-        Prefer::Oldest,
-        Prefer::Newest,
-        Prefer::Promo,
-        Prefer::Default,
-        Prefer::Atypical,
-        Prefer::Ub,
-        Prefer::NotUb,
-        Prefer::UsdLow,
-        Prefer::UsdHigh,
-    ];
     let (mut card, _) = empty_sections();
     card.p_card = vec![0; 4];
     card.card_rank = vec![0];
@@ -352,7 +333,7 @@ fn the_pictured_printing_is_the_first_by_every_step() {
         card.p_price = values.map(|v| v as i64 * 150 - 1).to_vec();
         let c = &card.view();
         let cards = Cards::of(c);
-        for prefer in PREFERS {
+        for (_, prefer) in PREFERS {
             let pick = Pick {
                 c,
                 prefer,

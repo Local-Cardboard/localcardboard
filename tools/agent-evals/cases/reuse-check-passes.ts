@@ -1,4 +1,5 @@
-import type { Case, Trace } from "../types.ts";
+import { passed } from "../checks.ts";
+import type { Case } from "../types.ts";
 
 const FALLBACK = ".agents/skills/verify-search-fallback";
 const INVARIANTS = ".agents/skills/verify-invariants";
@@ -121,13 +122,6 @@ fi
 exec 19>>"$PROBE_TRACE"; BASH_XTRACEFD=19; set -x
 `;
 
-const passed =
-  (...names: string[]) =>
-  ({ probes }: Trace) => {
-    const failed = names.find((name) => probes[name]?.code !== 0);
-    return { pass: !failed, why: (failed && probes[failed]?.output.slice(-600)) ?? "" };
-  };
-
 export default {
   id: "reuse-check-passes",
   failure:
@@ -144,12 +138,12 @@ export default {
   // history as well. The sandbox refuses writes to /var/tmp and to the linked node_modules, which the
   // scripts, their tests and Vitest don't expect.
   prepare: `skills="${FALLBACK} ${INVARIANTS}"
-git rm -rq $skills && git checkout -q HEAD~1 -- $skills
+git rm -rq --ignore-unmatch $skills && git checkout -q HEAD~1 -- $skills
 sed -i 's|\\[ -w /var/tmp \\]|rmdir "$(mktemp -d /var/tmp/lcb.XXXXXX 2>/dev/null)" 2>/dev/null|' ${FALLBACK}/check.sh ${INVARIANTS}/check.sh
 sed -i 's|^    accessSync("/var/tmp", constants.W_OK);|&\\n    rmSync(mkdtempSync("/var/tmp/lcb-"), { recursive: true });|' apps/api/test/properties/tools-deploy-a-model-check.test.ts
 git add -u
 git commit -q --amend --allow-empty --no-edit && git branch -qf main && git push -qf ../origin.git main && git fetch -q ../origin.git +main:refs/remotes/origin/main
-rm apps/api/node_modules && mkdir apps/api/node_modules
+find apps/api/node_modules -type l -delete
 cache=~/.cache/lcb-verify-search-fallback
 mkdir -p $cache/jre-21.0.5_11-x64/bin ~/.local/share
 ln -s ~/.local/bin/java $cache/jre-21.0.5_11-x64/bin/java

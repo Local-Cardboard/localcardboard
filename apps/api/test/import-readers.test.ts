@@ -3,8 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGunzip, gzipSync } from "node:zlib";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { gzipLines } from "@/lib/gzip-lines";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MtgjsonTally, readPrices } from "@/lib/mtgjson/csv";
 import { PrintingTally, readPrintings } from "@/lib/scryfall/printings";
 import { readTags, TagTally } from "@/lib/scryfall/tags";
@@ -80,28 +79,14 @@ async function countRows(rows: AsyncIterable<unknown>) {
   return count;
 }
 
-describe("a gzipped file's lines", () => {
-  it("end at a line feed and nowhere else", async ({ onTestFinished }) => {
-    const dir = await mkdtemp(join(tmpdir(), "lcb-import-reader-"));
-    onTestFinished(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, "separators.gz");
-    // JSON allows U+2028, U+2029 and U+0085 raw inside a string.
-    const lines = ['{"a":"One\u2028two\u2029three\u0085four"}', "", "a\rb", "last"];
-    await writeFile(path, gzipSync(lines.join("\r\n")));
-
-    const read: string[] = [];
-    for await (const each of gzipLines(path)) read.push(each);
-    expect(read).toEqual(lines);
-  });
+let dir: string;
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "lcb-import-reader-"));
 });
+afterAll(() => rm(dir, { recursive: true, force: true }));
 
 describe.each(readers)("$name import reader", ({ read, lines }) => {
-  it("reads a bounded part of the file and closes both streams on break", async ({
-    onTestFinished,
-  }) => {
-    const dir = await mkdtemp(join(tmpdir(), "lcb-import-reader-"));
-    onTestFinished(() => rm(dir, { recursive: true, force: true }));
-
+  it("reads a bounded part of the file and closes both streams on break", async () => {
     const path = join(dir, "large.gz");
     // Enough lines for many chunks, so most of the file is unread when the reader leaves.
     const rowsAndBlanks = lines(8192);
@@ -122,9 +107,7 @@ describe.each(readers)("$name import reader", ({ read, lines }) => {
     await expectClosed();
   });
 
-  it("reads to the end and closes both streams", async ({ onTestFinished }) => {
-    const dir = await mkdtemp(join(tmpdir(), "lcb-import-reader-"));
-    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  it("reads to the end and closes both streams", async () => {
     const path = join(dir, "complete.gz");
     await writeFile(path, gzipSync(lines(3).join("\r\n")));
 
@@ -132,19 +115,14 @@ describe.each(readers)("$name import reader", ({ read, lines }) => {
     await expectClosed();
   });
 
-  it("propagates a missing file error and closes both streams", async ({ onTestFinished }) => {
-    const dir = await mkdtemp(join(tmpdir(), "lcb-import-reader-"));
-    onTestFinished(() => rm(dir, { recursive: true, force: true }));
-
+  it("propagates a missing file error and closes both streams", async () => {
     await expect(countRows(read(join(dir, "missing.gz")))).rejects.toMatchObject({
       code: "ENOENT",
     });
     await expectClosed();
   });
 
-  it("propagates a corrupt gzip error and closes both streams", async ({ onTestFinished }) => {
-    const dir = await mkdtemp(join(tmpdir(), "lcb-import-reader-"));
-    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  it("propagates a corrupt gzip error and closes both streams", async () => {
     const path = join(dir, "corrupt.gz");
     await writeFile(path, "not a gzip file");
 

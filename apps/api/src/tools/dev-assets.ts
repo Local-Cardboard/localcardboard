@@ -67,16 +67,8 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function isImageSize(value: string): value is ImageSize {
-  return value === "thumb" || value === "grid" || value === "display";
-}
-
 function isScryfallUrl(url: string): boolean {
   return URL.canParse(url) && isScryfall(url);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function sanitizeScryfall(data: StoredPrinting): Record<string, unknown> {
@@ -99,14 +91,10 @@ function sanitizeScryfall(data: StoredPrinting): Record<string, unknown> {
   if (Array.isArray(cardFaces)) {
     sanitized.card_faces = cardFaces.map(({ image_uris: _faceImages, ...faceRest }) => faceRest);
   }
-  if (Array.isArray(allParts)) {
-    sanitized.all_parts = allParts.map((part) => {
-      if (!isRecord(part)) return part;
-      const { uri: _partUri, ...partRest } = part;
-      return partRest;
-    });
+  if (allParts) {
+    sanitized.all_parts = allParts.map(({ uri: _partUri, ...partRest }) => partRest);
   }
-  if (isRecord(preview)) {
+  if (preview) {
     const { source_uri: _sourceUri, ...previewRest } = preview;
     sanitized.preview = previewRest;
   } else if (preview !== undefined) {
@@ -279,9 +267,10 @@ function parseImagePath(
   const match = /^\/images\/([^/]+)(?:\/(\d+))?\/(thumb|grid|display)\.webp$/.exec(pathname);
   if (!match) return null;
   const [, scryfallId, rawFace, rawSize] = match;
-  if (!scryfallId || !isScryfallId(scryfallId) || !rawSize || !isImageSize(rawSize)) return null;
+  const size = IMAGE_SIZES.find((name) => name === rawSize);
+  if (!scryfallId || !isScryfallId(scryfallId) || !size) return null;
   const face = rawFace === undefined ? 0 : Number(rawFace);
-  return { scryfallId: scryfallId.toLowerCase(), face, size: rawSize };
+  return { scryfallId: scryfallId.toLowerCase(), face, size };
 }
 
 function parseRulingsPath(pathname: string): string | null {
@@ -678,10 +667,6 @@ export function createDevAssetsHandler({
   }
 
   return async function handleDevAssets(request: Request): Promise<Response> {
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      return jsonResponse({ error: "only GET and HEAD are allowed" }, 405);
-    }
-
     const url = new URL(request.url);
     try {
       let response: Response;

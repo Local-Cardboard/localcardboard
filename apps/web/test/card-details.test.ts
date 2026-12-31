@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { GET } from "../app/card-details/route";
-import { sampleCard } from "../app/card-details/samples";
+import { sampleDetails } from "./card";
 
 const API = "https://api.test";
 const ask = (query: string) => GET(new NextRequest(`https://web.test/card-details?${query}`));
@@ -20,9 +20,7 @@ function stubApi(...replies: (Response | Error)[]) {
 const SYMBOL = "/api/set-symbols/clu.svg?v=0123abcd";
 
 function found() {
-  const sample = sampleCard("bolt");
-  if (sample.status !== "found") throw new Error("The sample is missing");
-  const { details } = sample;
+  const details = sampleDetails("bolt");
   const [shop] = details.shops;
   const [summary] = details.printings;
   const image = {
@@ -138,40 +136,22 @@ it("offers the card's printings when only the printing's ID is damaged", async (
 });
 
 // The API sends every listing of up to 48 printings unless opted out, and nothing in the modal reads them.
-it("leaves each printing's listings and unused metadata out of what the player downloads, for both old and compact API replies", async () => {
-  const legacy = found();
-  const compact = {
-    ...legacy,
-    printings: legacy.printings.map((printing) => ({ ...printing, listings: [] })),
-  };
+it("leaves each printing's listings and unused metadata out of what the player downloads", async () => {
+  const reply = found();
   const gone = {
     ok: false,
     refusal: "printing-unavailable",
     name: "Lightning Bolt",
-    printings: legacy.printings,
+    printings: reply.printings,
   };
-  const compactGone = {
-    ...gone,
-    printings: compact.printings,
-  };
-  stubApi(
-    Response.json(legacy),
-    Response.json(compact),
-    Response.json(gone, { status: 409 }),
-    Response.json(compactGone, { status: 409 }),
-  );
-  const fromLegacy = await (await ask("card=bolt")).json();
-  const fromCompact = await (await ask("card=bolt")).json();
-  const goneLegacy = await (await ask("card=bolt&printing=old")).json();
-  const goneCompact = await (await ask("card=bolt&printing=old")).json();
-  expect(fromCompact).toEqual(fromLegacy);
-  expect(goneCompact).toEqual(goneLegacy);
-  for (const one of [...fromLegacy.details.printings, ...goneLegacy.printings]) {
+  stubApi(Response.json(reply), Response.json(gone, { status: 409 }));
+  const { details } = await (await ask("card=bolt")).json();
+  const others = await (await ask("card=bolt&printing=old")).json();
+  for (const one of [...details.printings, ...others.printings]) {
     expect(one).toMatchObject({ setCode: "clu", shopCount: 2 });
     expect(one).not.toHaveProperty("listings");
   }
-  const { details } = fromLegacy;
-  expect(details.rulings).toEqual(legacy.rulings);
+  expect(details.rulings).toEqual(reply.rulings);
   expect(details).not.toHaveProperty("ok");
   expect(details.card).not.toHaveProperty("oracleId");
   expect(details.card).not.toHaveProperty("keywords");

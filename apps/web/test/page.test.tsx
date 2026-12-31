@@ -6,7 +6,7 @@ import Home from "../app/page";
 import { RefusalAlert, SearchShell, ShellSearchBar } from "../app/search-refusal";
 import { Wait } from "../app/wait";
 import { askApi } from "./ask-api";
-import { draw } from "./tiny-browser";
+import { draw, found } from "./tiny-browser";
 
 async function render(params: Record<string, string> = {}) {
   const stream = await renderToReadableStream(
@@ -17,25 +17,11 @@ async function render(params: Record<string, string> = {}) {
 }
 
 // What a player reads, with each element's text set apart and React stream comments omitted.
-function text(html: string) {
-  let out = "";
-  let i = 0;
-  while (i < html.length) {
-    if (html.startsWith("<!--", i)) {
-      const end = html.indexOf("-->", i + 4);
-      if (end < 0) break;
-      i = end + 3;
-    } else if (html[i] === "<") {
-      const end = html.indexOf(">", i + 1);
-      if (end < 0) break;
-      out += " ";
-      i = end + 1;
-    } else {
-      out += html[i++];
-    }
-  }
-  return out.replace(/\s+/g, " ");
-}
+const text = (html: string) =>
+  html
+    .replace(/<!--.*?-->/gs, "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ");
 
 // Each link's address and name.
 const linksIn = (html: string) =>
@@ -139,6 +125,14 @@ it("keeps failed searches editable without substituting mock prices", async () =
   expect(html).not.toContain("Lantern Games");
 });
 
+/** One search result, as the API sends it. */
+const LIGHTNING_BOLT = {
+  name: "Lightning Bolt",
+  cardKey: "bolt",
+  printing: { scryfallId: "print", setCode: "m11", collectorNumber: "149", images: [] },
+  shops: [{ slug: "test", name: "Test Shop", lowestShopPrice: "1.25" }],
+};
+
 it("streams the search shell before the API responds", async () => {
   vi.stubEnv("API_BASE_URL", "https://example.test");
   let answer!: (response: Response) => void;
@@ -174,14 +168,7 @@ it("streams the search shell before the API responds", async () => {
       ok: true,
       total: 1,
       leftOut: 0,
-      cards: [
-        {
-          name: "Lightning Bolt",
-          cardKey: "bolt",
-          printing: { scryfallId: "print", setCode: "m11", collectorNumber: "149", images: [] },
-          shops: [{ slug: "test", name: "Test Shop", lowestShopPrice: "1.25" }],
-        },
-      ],
+      cards: [LIGHTNING_BOLT],
       warnings: [],
     }),
   );
@@ -199,14 +186,8 @@ it("streams the search shell before the API responds", async () => {
 // React's streaming script keeps late content hidden until 300 ms after the first paint.
 it("sends quick results with the page instead of streaming them in", async () => {
   vi.stubEnv("API_BASE_URL", "https://example.test");
-  const card = {
-    name: "Lightning Bolt",
-    cardKey: "bolt",
-    printing: { scryfallId: "print", setCode: "m11", collectorNumber: "149", images: [] },
-    shops: [{ slug: "test", name: "Test Shop", lowestShopPrice: "1.25" }],
-  };
   for (const [reply, shown] of [
-    [{ ok: true, total: 1, leftOut: 0, cards: [card], warnings: [] }, "Test Shop $1.25"],
+    [{ ok: true, total: 1, leftOut: 0, cards: [LIGHTNING_BOLT], warnings: [] }, "Test Shop $1.25"],
     [{ ok: false, message: "Close the bracket", warnings: [] }, "Close the bracket"],
   ] as const) {
     vi.stubGlobal(
@@ -358,64 +339,23 @@ it.each([
   vi.stubGlobal("fetch", request);
   expect(await render({ q: "Fire" })).not.toContain("192.0.2.1");
   const [url, init] = request.mock.calls[0]!;
-  expect(new Headers(init.headers).get("CF-Connecting-IP") ?? undefined).toBe(sent);
-  expect(init.redirect).toBe(sent ? "error" : "follow");
-  expect(String(url)).not.toContain("192.0.2.1");
+  const outgoing = new Request(url, init);
+  expect(outgoing.headers.get("CF-Connecting-IP") ?? undefined).toBe(sent);
+  expect(outgoing.redirect).toBe(sent ? "error" : "follow");
+  expect(outgoing.url).not.toContain("192.0.2.1");
 });
 
 it("skips the default Lightning Bolt search on a shared card link and loads the card on the server", async () => {
   vi.stubEnv("API_BASE_URL", "https://example.test");
+  const urls = {
+    thumb: "/t.webp",
+    grid: "/g.webp",
+    display: "https://pictures.test/display/bolt.webp?1",
+  };
+  const images = [{ face: 0, name: "Lightning Bolt", urls }];
+  const { details } = found("p1", [], { setCode: "clu", collectorNumber: "141", images });
   const request = vi.fn(async (url: URL) => {
-    if (url.pathname === "/api/cards/bolt") {
-      return Response.json({
-        ok: true,
-        card: {
-          cardKey: "bolt",
-          name: "Lightning Bolt",
-          typeLine: "Instant",
-          manaCost: "{R}",
-          power: null,
-          toughness: null,
-          loyalty: null,
-          defense: null,
-          oracleText: "Deal 3 damage.",
-        },
-        printing: {
-          scryfallId: "p1",
-          setCode: "clu",
-          collectorNumber: "141",
-          releasedAt: "2024-02-23",
-          language: "en",
-          setName: "Ravnica: Clue Edition",
-          setSymbol: null,
-          setType: "draft_innovation",
-          rarity: "uncommon",
-          layout: "normal",
-          legalities: { modern: "legal" },
-          finishes: ["nonfoil"],
-          marketPrices: {},
-          artist: "Christopher Moeller",
-          flavorText: null,
-          images: [
-            {
-              face: 0,
-              name: "Lightning Bolt",
-              urls: {
-                thumb: "/t.webp",
-                grid: "/g.webp",
-                display: "https://pictures.test/display/bolt.webp?1",
-              },
-            },
-          ],
-        },
-        faces: [],
-        rulings: [],
-        shops: [],
-        coverage: { status: "all-reported", countedShops: 1, shopsWithArrivals: 1 },
-        printings: [],
-        nextCursor: null,
-      });
-    }
+    if (url.pathname === "/api/cards/bolt") return Response.json({ ok: true, ...details });
     return Response.json({ ok: true, shops: [] });
   });
   vi.stubGlobal("fetch", request);

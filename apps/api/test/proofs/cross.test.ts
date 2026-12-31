@@ -29,6 +29,7 @@ import { readSearch } from "@/lib/search/reader";
 import { shopSlug } from "@/lib/shop-file";
 import { fixtureTypeCatalogs } from "../scryfall-fixtures";
 import { chooseTestDatabase } from "../test-database";
+import { textsOf } from "./search-text-cases";
 
 // Claim: two parts of the code that must say the same thing do. Each test names the two
 // parts and its bounds, and LCB_PROOFS=full widens the larger ones. cross-engines.test.ts
@@ -45,22 +46,11 @@ function only(path: string, pattern: RegExp): string {
 }
 const number = (path: string, pattern: RegExp) => Number(only(path, pattern).replaceAll("_", ""));
 
-// Every text of up to `most` of these characters.
-function texts(characters: string[], most: number): string[] {
-  let last = [""];
-  const all = [...last];
-  for (let length = 1; length <= most; length++) {
-    last = last.flatMap((text) => characters.map((character) => text + character));
-    all.push(...last);
-  }
-  return all;
-}
-
 // card-database-tests.mjs guards `lcb-verify.sh run`, and knows only some of the ways to
 // start the tests. test-database.ts guards the tests themselves.
 describe("the tests on a verification copy's database", () => {
   it("refuse to start, whatever started them", () => {
-    const folders = texts(["a", "0", "_"], 3).slice(1);
+    const folders = textsOf(["a", "0", "_"], 3);
     const names = folders.map((folder) => `lcb_verify_${folder}-0123456789abcdef`);
     expect(source("src/tools/lcb-verify.sh")).toContain('DB="lcb_verify_$NAME"');
     for (const name of [...names, ...names.map((one) => one.toUpperCase()), "localcardboard"]) {
@@ -183,7 +173,7 @@ describe("goPath", () => {
     const described = new RegExp(z.toJSONSchema(shops).$defs!.GoPath!.pattern!);
     const printing = "00000000-0000-4000-8000-00000000000a";
     const characters = ["a", "z", "0", "9", "-"];
-    const slugs = texts(characters, full ? 4 : 3).filter((slug) => shopSlug.test(slug));
+    const slugs = textsOf(characters, full ? 4 : 3).filter((slug) => shopSlug.test(slug));
     expect(slugs).toHaveLength(full ? 484 : 100);
     for (const slug of slugs) {
       for (const from of clickPages) {
@@ -222,7 +212,7 @@ describe("the address of a search", () => {
       miles: "1.7976931348623157e305",
     };
     const search = `/api/search?${new URLSearchParams({ q: most, ...place, page: "9007199254740991" })}`;
-    // docs/api/cards.md sends the search again with the shop and its price.
+    // The example client sends the search again with the shop and its price.
     const offer = { printing: id, shop: "s".repeat(100), price: "99999999.99", pageSize: "48" };
     const check = `/api/cards/${id}?${new URLSearchParams({ q: most, ...place, ...offer, cursor: id })}`;
     expect(maxHeaderSize).toBe(16_384);
@@ -296,8 +286,7 @@ describe("the updater's look at the health answer", () => {
   });
 });
 
-// Only the daemon's own user may reload it (searchd/src/serve/peer.rs). Whoever publishes by
-// hand must use that account too.
+// proofs/updater-alerts.test.ts checks the user of the live ones.
 describe("the services", () => {
   const units = (folder: string) =>
     readdirSync(`../../deploy/${folder}`)
@@ -306,19 +295,7 @@ describe("the services", () => {
   const values = (unit: string, key: string) =>
     [...unit.matchAll(new RegExp(`^${key}=(.*)$`, "gm"))].map(([, value]) => value);
 
-  it("all run as the search daemon's user, and use the socket it opens", () => {
-    const live = units("live");
-    const sockets = live.flatMap(([file, unit]) => {
-      expect(values(unit, "User"), file).toEqual(["lcb"]);
-      return values(unit, "Environment=LCB_SEARCH_SOCKET").map((socket) => [file, socket]);
-    });
-    const socket = "/run/lcb/search.sock";
-    expect(Object.fromEntries(sockets)).toEqual({
-      "lcb-searchd.service": socket,
-      "lcb-player-api.service": socket,
-      "lcb-search-publish.service": socket,
-    });
-    // On the dev machine they are all one user's services.
+  it("are all one user's on the dev machine", () => {
     const dev = units("dev");
     expect(dev.length).toBeGreaterThan(1);
     for (const [file, unit] of dev) expect(values(unit, "User"), file).toEqual([]);
@@ -382,7 +359,7 @@ describe("commandArgs", () => {
     });
 
   it("keeps every search of up to five characters but a long option", () => {
-    const typed = texts(["-", " ", "a", "=", ":", '"'], full ? 5 : 4).filter(
+    const typed = ["", ...textsOf(["-", " ", "a", "=", ":", '"'], full ? 5 : 4)].filter(
       (text) => !text.startsWith("--"),
     );
     expect(typed.length).toBeGreaterThan(full ? 9_000 : 1_500);

@@ -3,11 +3,11 @@
 # - a drizzle folder with real migration folders, and a list of applied migrations that the
 #   repo's and Drizzle's own code reads and extends (updater-history.ts),
 # - two releases, R0 behind R1, both with the drizzle tree F. The real sync.sh released R1,
-# - the shell blocks of docs/agents/local-dev.md, run as an operator would.
+# - the rollout scripts in deploy/dev, run as an operator would.
 # shellcheck shell=bash
 tests=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 repo=$(cd "$tests/../../.." && pwd -P)
-guide=$repo/docs/agents/local-dev.md
+rollout=$repo/deploy/dev
 history=${UPDATER_HISTORY:-$tests/updater-history.ts}
 real_node=$(command -v node)
 # Everything in the test before its first part only sets the sandbox up.
@@ -28,7 +28,7 @@ cat >bin/bun <<'SH'
 : >"$(git rev-parse --show-toplevel)/installed"
 SH
 
-# The guide's rollback swaps two links with mv --exchange. The dev machine's mv has it, CI's (coreutils
+# The rollback swaps two links with mv --exchange. The dev machine's mv has it, CI's (coreutils
 # 9.4) doesn't, so there this one swaps them in three steps.
 if ! mv --help | grep -q -- --exchange; then
   cat >bin/mv <<'SH'
@@ -46,9 +46,12 @@ db_migrate() { (cd "${1:-api/apps/api}" && node src/db/migrate.ts); }
 applied() { jq -r 'map(.name | sub("^[0-9]+_"; "")) | join(",")' "$HOME/history"; }
 record() { printf '%s %s\n' "$1" "$2" >"$root/migration-checked"; }
 sync() { local status=0; bin/sync.sh >log 2>&1 || status=$?; return "$status"; }
-# The guide's own block after a bold label, with an answer for each of its questions.
-block() { sed -n "/^\*\*$1/,/^)\$/p" "$guide" | sed -n '/^(/,/^)/p'; }
-guide() { local label=$1; shift; printf '%s\n' "$@" | bash -c "$(block "$label")"; }
+operator() {
+  local step=$1
+  shift
+  printf '%s\n' "$@" | bash "$rollout/$step.sh"
+}
+
 # Stops the script, so a case that no longer reaches its state can't pass for a broken law.
 must() { "$@" || { echo "The case needs: $*" >&2; [[ ! -f log ]] || cat log >&2; exit 1; }; }
 

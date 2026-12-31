@@ -8,16 +8,13 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::intern::{Interner, Strings, remap};
+use crate::laws::{full, joined};
 use crate::layout::CardSections;
 use crate::loaded::LoadedSnapshot;
 use crate::query::eval::{eval_faces_scan, eval_op, eval_type_known_scan, name_plain_scan};
 use crate::query::ops::Op;
 use crate::query::{Bits, Clock, F, NUL, Q, T, bits, set, tri};
-use crate::testing::{blank_sections, open, put_strings};
-
-fn full() -> bool {
-    std::env::var("LCB_PROOFS").as_deref() == Ok("full")
-}
+use crate::testing::{blank_sections, open, put_strings, type_op};
 
 fn characters() -> Vec<char> {
     let letter = |c: char| {
@@ -34,7 +31,7 @@ fn characters() -> Vec<char> {
 
 /// Checks both answers to each op against `want`'s scan, which gives an op's printings by
 /// whether they match.
-fn same(
+pub(super) fn same(
     loaded: &LoadedSnapshot,
     ops: impl IntoIterator<Item = Value>,
     want: impl Fn(&mut Q, &Op, &[u64], bool) -> Bits,
@@ -125,15 +122,7 @@ fn a_type_word_ends_at_the_same_characters_as_in_a_scan() {
         remap(&mut card.tup_items, &new_id);
         let (_dir, loaded) = open(card, stock);
         // As the site asks for t: with a type Scryfall knows.
-        let ops = words.map(|words| {
-            let line = format!(r"(^|\s)({words})(\s|$)");
-            let given = format!(r"(^|\n)~ is also an? ([^.\n]*[ ,])?({words})([ ,.\n]|$)");
-            json!({
-                "op": "typeKnown",
-                "line": { "k": "re", "src": line, "icase": true, "minus": false },
-                "given": { "k": "re", "src": given, "icase": true, "minus": false },
-            })
-        });
+        let ops = words.map(type_op);
         found += same(&loaded, ops, |q, op, every, matching| {
             let Op::TypeKnown { line, given } = op else {
                 unreachable!()
@@ -186,27 +175,11 @@ fn a_part_of_an_oracle_word_is_found_beside_every_character() {
     }
 }
 
-/// Every text of up to `most` of these letters.
-fn short(letters: &[char], most: usize) -> Vec<String> {
-    let mut texts = vec![String::new()];
-    let mut from = 0;
-    for _ in 0..most {
-        let to = texts.len();
-        for at in from..to {
-            for c in letters {
-                texts.push(format!("{}{c}", texts[at]));
-            }
-        }
-        from = to;
-    }
-    texts
-}
-
 /// Every name of up to 4 of three letters (5 with `LCB_PROOFS=full`), with every such
 /// search, whether the printing shows a flavor name, doesn't or can't say.
 #[test]
 fn a_part_of_a_name_is_found_as_a_scan_finds_it() {
-    let names = short(&['a', 'b', '1'], if full() { 5 } else { 4 });
+    let names = joined(&["a", "b", "1"], if full() { 5 } else { 4 });
     let flavors = [None, Some(""), Some("ab"), Some("ba1b")];
     let rows: Vec<(Option<&str>, u8, Option<&str>)> = names
         .iter()
@@ -248,7 +221,7 @@ fn a_part_of_a_name_is_found_as_a_scan_finds_it() {
     });
 }
 
-fn found(q: &Q, matching: bool, value: impl Fn(usize) -> u8) -> Bits {
+pub(super) fn found(q: &Q, matching: bool, value: impl Fn(usize) -> u8) -> Bits {
     let mut rows = q.zeros();
     for i in (0..q.n).filter(|&i| value(i) == if matching { T } else { F }) {
         set(&mut rows, i);

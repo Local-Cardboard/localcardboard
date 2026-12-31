@@ -6,7 +6,7 @@ export const LONG = { timeout: 1_800_000 };
 
 // Calls `visit` with every text of 1 to `most` of the parts.
 export function eachText(
-  parts: readonly string[],
+  parts: string | readonly string[],
   most: number,
   visit: (text: string) => void,
 ): void {
@@ -19,7 +19,7 @@ export function eachText(
   extend("", most);
 }
 
-export function textsOf(parts: readonly string[], most: number): string[] {
+export function textsOf(parts: string | readonly string[], most: number): string[] {
   const texts: string[] = [];
   eachText(parts, most, (text) => texts.push(text));
   return texts;

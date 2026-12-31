@@ -11,16 +11,14 @@ REPO = "Local-Cardboard/localcardboard"
 BASE = f"https://github.com/{REPO}"
 AUDITS = ("Audit dependencies", "Rust advisories (warning)")
 WEB_STEPS = ("Web lint", "Web typecheck", "Web test", "Web build")
-# Names from before these steps blocked merges. Older runs still have them.
-LEGACY_WEB_STEPS = tuple(f"{name} (warning)" for name in WEB_STEPS)
-LEGACY_STEPS = (*LEGACY_WEB_STEPS, "Search daemon (warning)")
 CI_JOBS = {
+    "Changes": (),
     "Checks": (
-        "Show live main CI", "Lint", "Typecheck", "Build", "Guide references (warning)",
+        "Show live main CI", "Lint", "Typecheck", "Build", "Instructions and references", "Search model code facts",
         "Secret scan (warning)", "Dev updater ShellCheck (warning)",
-        *WEB_STEPS, *LEGACY_WEB_STEPS, *AUDITS,
+        *WEB_STEPS, *AUDITS,
     ),
-    "Search daemon": ("Search daemon", "Search daemon (warning)"),
+    "Search daemon": ("Search daemon",),
     **{
         f"Tests ({shard} of 4)": ("Build the search daemon (warning)", "Test")
         for shard in (1, 2, 3, 4)
@@ -45,8 +43,8 @@ CHECKS = {
 }
 EVIDENCE = (
     ("Agent guidance", "AGENTS.md"),
-    ("Agent guidance", "docs/agents/testing.md"),
-    ("Architecture", "docs/architecture.md"),
+    ("Instruction checks", "tools/check-guides.ts"),
+    ("Source credits", "docs/architecture.md"),
     ("API docs", "docs/api/README.md"),
     ("Contract source", "apps/api/src/lib/contract.ts"),
     ("Published contract", "docs/api/contract.ts"),
@@ -167,8 +165,6 @@ def actions(api, start, end, clock=time.monotonic):
             yield f"| **{name}** | {counts(matches)} |"
             for step in steps:
                 observed = [s for j in matches for s in j.get("steps") or [] if s["name"] == step]
-                if step in LEGACY_STEPS and not observed:
-                    continue
                 yield f"| {step} | {counts(observed)} |"
         yield ""
 

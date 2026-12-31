@@ -17,6 +17,7 @@ import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "
 import {
   closeDaemonDatabase,
   daemonTestGate,
+  fromPostgres,
   startSearchDaemon,
   verified,
   type RunningDaemon,
@@ -55,11 +56,7 @@ for (const list of [
   for (const line of list) {
     const { id, object } = JSON.parse(line) as { id: string; object?: string };
     if (object === "set" || lines.has(id)) continue;
-    try {
-      if (processPrintingLine(line, 1).kind === "printing") lines.set(id, line);
-    } catch {
-      // Not a printing, such as a set.
-    }
+    if (processPrintingLine(line, 1).kind === "printing") lines.set(id, line);
   }
 }
 const cards = [...lines.values()].map((line) => JSON.parse(line) as Card);
@@ -306,15 +303,6 @@ describe.skipIf(availability.skip)("the search daemon", () => {
 
   const LONG_MS = 30_000;
 
-  async function onPostgres<T>(work: () => Promise<T>): Promise<T> {
-    vi.stubEnv("LCB_SEARCH_SOCKET", "");
-    try {
-      return await work();
-    } finally {
-      vi.stubEnv("LCB_SEARCH_SOCKET", running.socket);
-    }
-  }
-
   it("finds the same cards, shops, prices, order and warnings as Postgres for any search", async () => {
     // Every word a player can type is tried.
     expect(Object.keys(VALUES).filter((word) => !searchWords[word])).toEqual([]);
@@ -325,7 +313,9 @@ describe.skipIf(availability.skip)("the search daemon", () => {
         const daemon = await searchWithTimeLimit(database.db, request, LONG_MS, () => {
           throw new Error("the daemon left this search to Postgres");
         });
-        const postgres = await onPostgres(() => searchWithTimeLimit(database.db, request, LONG_MS));
+        const postgres = await fromPostgres(() =>
+          searchWithTimeLimit(database.db, request, LONG_MS),
+        );
         expect(daemon).toEqual(postgres);
         asked++;
         if (postgres.ok && postgres.total > 0) found++;
@@ -345,7 +335,7 @@ describe.skipIf(availability.skip)("the search daemon", () => {
           read: await cardsAnswerReads(database.db, typed),
         });
         const daemon = await ask();
-        const postgres = await onPostgres(ask);
+        const postgres = await fromPostgres(ask);
         expect(daemon).toEqual(postgres);
         if (JSON.stringify(postgres.names).includes('"cardKey"')) suggested++;
       }),

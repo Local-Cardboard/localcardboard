@@ -151,20 +151,28 @@ function chooseChecks(
   const webOnly = checkWeb && !checkApi;
   const checks: Check[] = [];
 
+  const rayonEnv = { RAYON_NUM_THREADS: process.env.RAYON_NUM_THREADS ?? "4" };
+
   if (all || settings.some((path) => FORMAT_SETTINGS.has(path))) {
-    checks.push({ name: "format", command: bin("oxfmt"), args: ["--check", "."] });
+    checks.push({ name: "format", command: bin("oxfmt"), args: ["--check", "."], env: rayonEnv });
   } else if (present.length > 0) {
     checks.push({
       name: "format",
       command: bin("oxfmt"),
       args: ["--check", "--no-error-on-unmatched-pattern", ...present],
+      env: rayonEnv,
     });
   }
 
-  const lint = ["--type-aware", "--max-warnings", "0"];
+  const lint = ["--type-aware", "--max-warnings", "0", "--threads=4"];
   if (all || settings.some((path) => TYPESCRIPT.test(path) || LINT_SETTINGS.has(path))) {
     const scopeArgs = apiOnly ? ["--ignore-pattern", "apps/web"] : webOnly ? ["apps/web"] : [];
-    checks.push({ name: "lint", command: bin("oxlint"), args: [...lint, ...scopeArgs] });
+    checks.push({
+      name: "lint",
+      command: bin("oxlint"),
+      args: [...lint, ...scopeArgs],
+      env: rayonEnv,
+    });
   } else {
     const scripts = present.filter((path) => JAVASCRIPT.test(path));
     if (scripts.length > 0) {
@@ -172,6 +180,7 @@ function chooseChecks(
         name: "lint",
         command: bin("oxlint"),
         args: [...lint, "--no-error-on-unmatched-pattern", ...scripts],
+        env: rayonEnv,
       });
     }
   }

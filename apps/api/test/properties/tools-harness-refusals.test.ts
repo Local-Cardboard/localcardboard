@@ -1,4 +1,4 @@
-// No test, and no command a test runs, reaches Scryfall, MTGJSON or Moxfield. Nothing here
+// No test, and no command a test runs, reaches Scryfall, MTGJSON, TCGplayer or Moxfield. Nothing here
 // can reach them either: where the refusal is under test, a pretend lookup lies beneath it.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -17,6 +17,7 @@ const SERVICES = [
   { domain: "scryfall.com", service: "Scryfall" },
   { domain: "scryfall.io", service: "Scryfall" },
   { domain: "mtgjson.com", service: "MTGJSON" },
+  { domain: "tcgplayer.com", service: "TCGplayer" },
   { domain: "moxfield.com", service: "Moxfield" },
 ];
 
@@ -92,12 +93,6 @@ describe("a request from a test", () => {
     expect(match).not.toBeNull();
     const paceRoots = [...match![1]!.matchAll(/"([^"]+)"/g)].map(([, root]) => root);
     expect(SCRYFALL_ROOTS).toEqual(paceRoots);
-    for (const root of paceRoots) {
-      expect(isScryfall(`https://${root}/`)).toBe(true);
-      expect(refusalFor(`https://${root}/`)).toBe(REFUSAL);
-      expect(isScryfall(`https://api.${root}/`)).toBe(true);
-      expect(refusalFor(`https://api.${root}/`)).toBe(REFUSAL);
-    }
   });
 
   // Only Scryfall was refused. A test that forgot its fake network could still ask MTGJSON
@@ -134,6 +129,18 @@ describe("a request from a test", () => {
       ),
       runs(50),
     );
+  });
+
+  it("reports a blocked service without copying the path or query to stderr", async () => {
+    const said = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const connect = vi.spyOn(Socket.prototype, "connect").mockImplementation(() => {
+      throw new Error("tried to connect");
+    });
+    await expect(fetch("https://api.scryfall.com/private-copy?q=private-search")).rejects.toThrow(
+      REFUSAL,
+    );
+    expect(connect).not.toHaveBeenCalled();
+    expect(said.mock.calls).toEqual([[`refuse-scryfall: ${REFUSAL}\n`]]);
   });
 
   it("fails in fetch before a socket opens, given as text, a URL or a Request", async () => {

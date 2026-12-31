@@ -3,7 +3,6 @@ import { hash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -12,7 +11,6 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
@@ -26,6 +24,7 @@ import {
   runCargo,
 } from "@/tools/cargo-searchd";
 import { gitFixtureEnv } from "./git-fixture";
+import { temporaryFolder } from "./temporary-folder";
 
 describe("resolveCargoPlan", () => {
   it("shares CARGO_TARGET_DIR under git common dir and caps CARGO_BUILD_JOBS locally", () => {
@@ -89,12 +88,17 @@ describe("resolveCargoPlan", () => {
     expect(afterSeparator.copyReleaseBinary).toBe(true);
   });
 
-  it("keeps searchd:test on the worktree target while still capping local jobs", () => {
+  it("shares a separate test target dir for searchd:test while capping local jobs", () => {
     const plan = resolveCargoPlan({}, "/repo/.git", 16, [], "test");
-    expect(plan.sharedTargetDir).toBeUndefined();
-    expect(plan.env.CARGO_TARGET_DIR).toBeUndefined();
+    expect(plan.sharedTargetDir).toBe("/repo/.git/lcb-cargo-test-target");
+    expect(plan.env.CARGO_TARGET_DIR).toBe("/repo/.git/lcb-cargo-test-target");
     expect(plan.env.CARGO_BUILD_JOBS).toBe("8");
     expect(plan.copyReleaseBinary).toBe(false);
+
+    // Custom output args keep searchd:test on the worktree's own target.
+    const custom = resolveCargoPlan({}, "/repo/.git", 16, ["--target-dir=local"], "test");
+    expect(custom.sharedTargetDir).toBeUndefined();
+    expect(custom.env.CARGO_TARGET_DIR).toBeUndefined();
   });
 
   it("falls back cleanly outside a git repository", () => {
@@ -103,6 +107,51 @@ describe("resolveCargoPlan", () => {
     expect(plan.env.CARGO_TARGET_DIR).toBeUndefined();
     expect(plan.env.CARGO_BUILD_JOBS).toBe("8");
     expect(plan.copyReleaseBinary).toBe(false);
+    expect(plan.profile).toBe("release");
+  });
+
+  it("selects fast-release for linked worktrees when available, while honoring overrides", () => {
+    const fast = resolveCargoPlan({}, "/repo/.git", 16, [], "build", true, true);
+    expect(fast.profile).toBe("fast-release");
+    expect(fast.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
+    expect(fast.copyReleaseBinary).toBe(true);
+    // Uses Cargo's native profile instead of injecting profile/incremental env vars.
+    expect(fast.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
+    expect(fast.env.CARGO_INCREMENTAL).toBeUndefined();
+
+    // Plain clones, missing manifest profile, CI, explicit --release/-r, release env overrides,
+    // LCB_SEARCHD_FULL_RELEASE=1, custom target/profile, and searchd:test all stay on "release".
+    expect(resolveCargoPlan({}, "/repo/.git", 16, [], "build", false, true).profile).toBe(
+      "release",
+    );
+    expect(resolveCargoPlan({}, "/repo/.git", 16, [], "build", true, false).profile).toBe(
+      "release",
+    );
+    expect(
+      resolveCargoPlan({ LCB_SEARCHD_FULL_RELEASE: "1" }, "/repo/.git", 16, [], "build", true, true)
+        .profile,
+    ).toBe("release");
+    expect(
+      resolveCargoPlan({ CI: "true" }, "/repo/.git", 16, [], "build", true, true).profile,
+    ).toBe("release");
+    expect(
+      resolveCargoPlan(
+        { CARGO_PROFILE_RELEASE_LTO: "thin" },
+        "/repo/.git",
+        16,
+        [],
+        "build",
+        true,
+        true,
+      ).profile,
+    ).toBe("release");
+    expect(resolveCargoPlan({}, "/repo/.git", 16, ["--release"], "build", true, true).profile).toBe(
+      "release",
+    );
+    expect(resolveCargoPlan({}, "/repo/.git", 16, ["-r"], "build", true, true).profile).toBe(
+      "release",
+    );
+    expect(resolveCargoPlan({}, "/repo/.git", 16, [], "test", true, true).profile).toBe("release");
   });
 });
 
@@ -171,34 +220,30 @@ describe("isCacheableBuildArgs", () => {
 
 describe("evictOldSavedBuilds", () => {
   it("ignores .tmp files and tolerates concurrent ENOENT during statSync", () => {
-    const dir = mkdtempSync(join(tmpdir(), "lcb-cargo-evict-"));
-    try {
-      const oldest = join(dir, `${"a".repeat(64)}-${"1".repeat(64)}`);
-      const vanished = join(dir, `${"b".repeat(64)}-${"2".repeat(64)}`);
-      const newest = join(dir, `${"c".repeat(64)}-${"3".repeat(64)}`);
-      const inFlight = `${newest}.tmp.99999.1`;
-      for (const file of [oldest, vanished, newest, inFlight]) writeFileSync(file, "bin");
-      utimesSync(oldest, new Date(1_000), new Date(1_000));
-      utimesSync(vanished, new Date(2_000), new Date(2_000));
-      utimesSync(newest, new Date(3_000), new Date(3_000));
-      utimesSync(inFlight, new Date(500), new Date(500));
+    const dir = temporaryFolder("lcb-cargo-evict-");
+    const oldest = join(dir, `${"a".repeat(64)}-${"1".repeat(64)}`);
+    const vanished = join(dir, `${"b".repeat(64)}-${"2".repeat(64)}`);
+    const newest = join(dir, `${"c".repeat(64)}-${"3".repeat(64)}`);
+    const inFlight = `${newest}.tmp.99999.1`;
+    for (const file of [oldest, vanished, newest, inFlight]) writeFileSync(file, "bin");
+    utimesSync(oldest, new Date(1_000), new Date(1_000));
+    utimesSync(vanished, new Date(2_000), new Date(2_000));
+    utimesSync(newest, new Date(3_000), new Date(3_000));
+    utimesSync(inFlight, new Date(500), new Date(500));
 
-      let sawVanished = false;
-      evictOldSavedBuilds(dir, newest, 1, (path) => {
-        if (path === vanished) {
-          sawVanished = true;
-          rmSync(vanished);
-        }
-        return statSync(path);
-      });
+    let sawVanished = false;
+    evictOldSavedBuilds(dir, newest, 1, (path) => {
+      if (path === vanished) {
+        sawVanished = true;
+        rmSync(vanished);
+      }
+      return statSync(path, { throwIfNoEntry: false });
+    });
 
-      expect(sawVanished).toBe(true);
-      expect(existsSync(newest)).toBe(true);
-      expect(existsSync(oldest)).toBe(false);
-      expect(existsSync(inFlight)).toBe(true);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    expect(sawVanished).toBe(true);
+    expect(existsSync(newest)).toBe(true);
+    expect(existsSync(oldest)).toBe(false);
+    expect(existsSync(inFlight)).toBe(true);
   });
 });
 
@@ -206,52 +251,44 @@ const hasFlock = spawnSync("flock", ["--version"]).status === 0;
 
 describe("acquireBuildLock", () => {
   it("returns held: false when flock is unavailable", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "lcb-cargo-nolock-"));
-    try {
-      const lock = await acquireBuildLock(join(dir, "build.lock"), "definitely-not-flock-bin");
-      expect(lock.held).toBe(false);
-      await lock.release();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = temporaryFolder("lcb-cargo-nolock-");
+    const lock = await acquireBuildLock(join(dir, "build.lock"), "definitely-not-flock-bin");
+    expect(lock.held).toBe(false);
+    await lock.release();
   });
 
   it.runIf(hasFlock)("serializes concurrent builds until the lock is released", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "lcb-cargo-lock-"));
-    try {
-      const lockPath = join(dir, "build.lock");
-      const events: string[] = [];
-      const first = await acquireBuildLock(lockPath);
-      expect(first.held).toBe(true);
-      events.push("first-acquired");
+    const dir = temporaryFolder("lcb-cargo-lock-");
+    const lockPath = join(dir, "build.lock");
+    const events: string[] = [];
+    const first = await acquireBuildLock(lockPath);
+    expect(first.held).toBe(true);
+    events.push("first-acquired");
 
-      const secondPromise = acquireBuildLock(lockPath).then(async (second) => {
-        events.push("second-acquired");
-        await second.release();
-        events.push("second-released");
-      });
+    const secondPromise = acquireBuildLock(lockPath).then(async (second) => {
+      events.push("second-acquired");
+      await second.release();
+      events.push("second-released");
+    });
 
-      await delay(50);
-      expect(events).toEqual(["first-acquired"]);
-      events.push("first-releasing");
-      await first.release();
-      await secondPromise;
-      expect(events).toEqual([
-        "first-acquired",
-        "first-releasing",
-        "second-acquired",
-        "second-released",
-      ]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    await delay(50);
+    expect(events).toEqual(["first-acquired"]);
+    events.push("first-releasing");
+    await first.release();
+    await secondPromise;
+    expect(events).toEqual([
+      "first-acquired",
+      "first-releasing",
+      "second-acquired",
+      "second-released",
+    ]);
   });
 });
 
 const hasCargo = spawnSync("cargo", ["--version"]).status === 0;
 
-function createLinkedWorktrees() {
-  const root = mkdtempSync(join(tmpdir(), "lcb-cargo-wt-"));
+function createLinkedWorktrees(withFastProfile = false) {
+  const root = temporaryFolder("lcb-cargo-wt-");
   // The clone itself. `main` and `other` are both linked worktrees, as only those share builds.
   const clone = join(root, "clone");
   const mainWt = join(root, "main");
@@ -262,7 +299,18 @@ function createLinkedWorktrees() {
 name = "lcb-search"
 version = "0.1.0"
 edition = "2021"
-`;
+${
+  withFastProfile
+    ? `
+[profile.fast-release]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+incremental = true
+`
+    : ""
+}`;
   const sourceFor = (label: string) =>
     `fn main() { println!("${label}"); }\n#[test] fn checks_label() { assert_eq!("${label}", std::env::var("EXPECTED").unwrap()); }\n`;
 
@@ -279,26 +327,48 @@ edition = "2021"
   git("-C", clone, "worktree", "add", "-q", "-b", "main", mainWt);
   git("-C", clone, "worktree", "add", "-q", "-b", "other", otherWt);
 
-  const cleanEnv = { ...process.env };
+  const cleanEnv: NodeJS.ProcessEnv = { ...process.env, CARGO_HOME: join(root, "cargo-home") };
   delete cleanEnv.CI;
   delete cleanEnv.CARGO_TARGET_DIR;
+  delete cleanEnv.CARGO_BUILD_TARGET;
+  delete cleanEnv.LCB_SEARCHD_FULL_RELEASE;
+  for (const key of Object.keys(cleanEnv)) {
+    if (key.startsWith("CARGO_PROFILE_RELEASE_")) delete cleanEnv[key];
+  }
 
-  const sharedBin = join(clone, ".git/lcb-cargo-target/release/lcb-search");
+  const sharedBin = join(
+    clone,
+    `.git/lcb-cargo-target/${withFastProfile ? "fast-release" : "release"}/lcb-search`,
+  );
+  const fullSharedBin = join(clone, ".git/lcb-cargo-target/release/lcb-search");
   const builds = join(clone, ".git/lcb-search-builds");
   const run = (worktree: string) =>
     execFileSync(join(worktree, "searchd/target/release/lcb-search"), {
       encoding: "utf8",
     }).trim();
 
-  return { root, clone, mainWt, otherWt, cleanEnv, sharedBin, builds, sourceFor, run };
+  return {
+    root,
+    clone,
+    mainWt,
+    otherWt,
+    cleanEnv,
+    sharedBin,
+    fullSharedBin,
+    builds,
+    sourceFor,
+    run,
+  };
 }
 
-describe.runIf(hasCargo)("runCargo across linked worktrees", { timeout: 60_000 }, () => {
-  it("rebuilds lcb-search for a second worktree whose sources are older and different", async () => {
-    const { root, clone, mainWt, otherWt, cleanEnv, sharedBin, builds, sourceFor, run } =
-      createLinkedWorktrees();
+describe.runIf(hasCargo && hasFlock)(
+  "runCargo across linked worktrees",
+  { timeout: 60_000 },
+  () => {
+    it("rebuilds lcb-search for a second worktree whose sources are older and different", async () => {
+      const { clone, mainWt, otherWt, cleanEnv, sharedBin, builds, sourceFor, run } =
+        createLinkedWorktrees();
 
-    try {
       // Give `other`'s source an older mtime than `main`'s subsequent build.
       const past = new Date(Date.now() - 120_000);
       utimesSync(join(otherWt, "searchd/src/main.rs"), past, past);
@@ -378,7 +448,9 @@ describe.runIf(hasCargo)("runCargo across linked worktrees", { timeout: 60_000 }
       writeFileSync(join(otherWt, "searchd/src/main.rs"), sourceFor("from-other"));
       writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("from-main"));
 
-      // `searchd:test` stays on each worktree's own target and runs each worktree's own code.
+      // `searchd:test` shares `<gitCommonDir>/lcb-cargo-test-target` and cleans `-p lcb-search`
+      // on worktree switches so even a worktree with older mtimes runs its own test code.
+      utimesSync(join(otherWt, "searchd/src/main.rs"), past, past);
       expect(
         await runCargo("test", [], {
           apiRoot: mainWt,
@@ -391,14 +463,13 @@ describe.runIf(hasCargo)("runCargo across linked worktrees", { timeout: 60_000 }
           env: { ...cleanEnv, EXPECTED: "from-other" },
         }),
       ).toBe(0);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+      if (hasFlock) {
+        expect(existsSync(join(clone, ".git/lcb-cargo-test-target/.lcb-last-worktree"))).toBe(true);
+      }
+    });
 
-  it("ignores in-flight .tmp files and falls back to Cargo on copy ENOENT", async () => {
-    const { root, mainWt, otherWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees();
-    try {
+    it("ignores in-flight .tmp files and falls back to Cargo on copy ENOENT", async () => {
+      const { mainWt, otherWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees();
       expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
       const [savedName] = readdirSync(builds);
       expect(savedName).toMatch(/^[0-9a-f]{64}-[0-9a-f]{64}$/);
@@ -442,14 +513,10 @@ describe.runIf(hasCargo)("runCargo across linked worktrees", { timeout: 60_000 }
       expect(statSync(sharedBin).mtimeMs).not.toBe(beforeFallback);
       expect(run(mainWt)).toBe("from-other");
       expect(existsSync(join(builds, savedName!))).toBe(true);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+    });
 
-  it("re-checks saved builds after acquiring the lock to avoid redundant compiles", async () => {
-    const { root, mainWt, otherWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees();
-    try {
+    it("re-checks saved builds after acquiring the lock to avoid redundant compiles", async () => {
+      const { root, mainWt, otherWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees();
       expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
       const [savedName] = readdirSync(builds);
       const savedPath = join(builds, savedName!);
@@ -473,14 +540,10 @@ describe.runIf(hasCargo)("runCargo across linked worktrees", { timeout: 60_000 }
       expect(run(otherWt)).toBe("from-other");
       expect(statSync(sharedBin).ino).toBe(before.ino);
       expect(statSync(sharedBin).mtimeMs).toBe(before.mtimeMs);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+    });
 
-  it("saves clean same-worktree builds after target cleanup or a failed build", async () => {
-    const { root, mainWt, otherWt, cleanEnv, sharedBin, sourceFor, run } = createLinkedWorktrees();
-    try {
+    it("saves clean same-worktree builds after target cleanup or a failed build", async () => {
+      const { mainWt, otherWt, cleanEnv, sharedBin, sourceFor, run } = createLinkedWorktrees();
       // Build v1 in `mainWt`, setting `.lcb-last-worktree` to `mainWt`.
       writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("v1"));
       expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
@@ -514,14 +577,10 @@ describe.runIf(hasCargo)("runCargo across linked worktrees", { timeout: 60_000 }
       expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
       expect(run(otherWt)).toBe("v4");
       expect(statSync(sharedBin).mtimeMs).toBe(beforeCopyV4.mtimeMs);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+    });
 
-  it("reuses saved builds across diagnostic env vars and safe flags, while RUSTFLAGS busts cache", async () => {
-    const { root, mainWt, otherWt, cleanEnv, sharedBin, run } = createLinkedWorktrees();
-    try {
+    it("reuses saved builds across diagnostic env vars and safe flags, while RUSTFLAGS busts cache", async () => {
+      const { mainWt, otherWt, cleanEnv, sharedBin, run } = createLinkedWorktrees();
       expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
       const before = statSync(sharedBin);
 
@@ -556,14 +615,10 @@ describe.runIf(hasCargo)("runCargo across linked worktrees", { timeout: 60_000 }
         }),
       ).toBe(0);
       expect(statSync(sharedBin).mtimeMs).not.toBe(before.mtimeMs);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+    });
 
-  it("never saves a plain clone's build or gives it a saved one, as a server builds in one", async () => {
-    const { root, clone, mainWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees();
-    try {
+    it("never saves a plain clone's build or gives it a saved one, as a server builds in one", async () => {
+      const { clone, mainWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees();
       expect(await runCargo("build", [], { apiRoot: clone, env: cleanEnv })).toBe(0);
       expect(existsSync(builds)).toBe(false);
 
@@ -585,14 +640,10 @@ describe.runIf(hasCargo)("runCargo across linked worktrees", { timeout: 60_000 }
       // A linked worktree does use it.
       expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
       expect(run(mainWt)).toBe("planted");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+    });
 
-  it("doesn't save a build if a file was edited and restored while it ran", async () => {
-    const { root, mainWt, cleanEnv, builds, sourceFor } = createLinkedWorktrees();
-    try {
+    it("doesn't save a build if a file was edited and restored while it ran", async () => {
+      const { root, mainWt, cleanEnv, builds, sourceFor } = createLinkedWorktrees();
       const source = join(mainWt, "searchd/src/main.rs");
       const original = readFileSync(source);
       const build = (edit: () => void) =>
@@ -614,8 +665,81 @@ describe.runIf(hasCargo)("runCargo across linked worktrees", { timeout: 60_000 }
       rmSync(join(root, "clone/.git/lcb-cargo-target/.lcb-last-worktree"));
       expect(await build(() => {})).toBe(0);
       expect(readdirSync(builds)).toHaveLength(1);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
+
+    it("uses [profile.fast-release] in linked worktrees and isolates it from full release and plain clones", async () => {
+      const { clone, mainWt, otherWt, cleanEnv, sharedBin, fullSharedBin, builds, sourceFor, run } =
+        createLinkedWorktrees(true);
+      const fastMarker = join(clone, ".git/lcb-cargo-target/.lcb-last-worktree-fast-release");
+      const releaseMarker = join(clone, ".git/lcb-cargo-target/.lcb-last-worktree");
+
+      // Linked worktree builds with fast-release, installs at target/release/lcb-search, and saves.
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(run(mainWt)).toBe("from-other");
+      expect(existsSync(sharedBin)).toBe(true);
+      expect(existsSync(fullSharedBin)).toBe(false);
+      expect(readFileSync(fastMarker, "utf8").trim()).toBe(mainWt);
+      expect(existsSync(releaseMarker)).toBe(false);
+      expect(readdirSync(builds)).toHaveLength(1);
+
+      // Plain clone builds with full release without touching fast-release or saved builds.
+      expect(await runCargo("build", [], { apiRoot: clone, env: cleanEnv })).toBe(0);
+      expect(run(clone)).toBe("from-other");
+      expect(existsSync(fullSharedBin)).toBe(true);
+      expect(readFileSync(releaseMarker, "utf8").trim()).toBe(clone);
+      expect(readFileSync(fastMarker, "utf8").trim()).toBe(mainWt);
+      expect(readdirSync(builds)).toHaveLength(1);
+
+      // Switching fast-release worktrees with older, different sources cleans fast-release and rebuilds.
+      const past = new Date(Date.now() - 120_000);
+      writeFileSync(join(otherWt, "searchd/src/main.rs"), sourceFor("fast-other"));
+      utimesSync(join(otherWt, "searchd/src/main.rs"), past, past);
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
+      expect(run(otherWt)).toBe("fast-other");
+      expect(readFileSync(fastMarker, "utf8").trim()).toBe(otherWt);
+      expect(readFileSync(releaseMarker, "utf8").trim()).toBe(clone);
+      expect(readdirSync(builds)).toHaveLength(2);
+
+      // LCB_SEARCHD_FULL_RELEASE=1 in a linked worktree builds full release under a distinct key.
+      const fullEnv = { ...cleanEnv, LCB_SEARCHD_FULL_RELEASE: "1" };
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: fullEnv })).toBe(0);
+      expect(run(mainWt)).toBe("from-other");
+      expect(readFileSync(releaseMarker, "utf8").trim()).toBe(mainWt);
+      expect(readdirSync(builds)).toHaveLength(3);
+
+      // Another linked worktree requesting fast-release with matching sources reuses its saved build.
+      writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("fast-other"));
+      const beforeFast = statSync(sharedBin).mtimeMs;
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(run(mainWt)).toBe("fast-other");
+      expect(statSync(sharedBin).mtimeMs).toBe(beforeFast);
+
+      // Explicit --release, -r, and --profile overrides work without duplicate Cargo profile flags.
+      expect(await runCargo("build", ["--release"], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(await runCargo("build", ["-r"], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(
+        await runCargo("build", ["--profile", "dev"], { apiRoot: mainWt, env: cleanEnv }),
+      ).toBe(0);
+      expect(existsSync(join(mainWt, "searchd/target/debug/lcb-search"))).toBe(true);
+    });
+  },
+);
+
+describe.runIf(hasCargo)("runCargo without flock", { timeout: 60_000 }, () => {
+  it("pins Cargo to the worktree's local target (ignoring CARGO_BUILD_TARGET_DIR), installs fast-release at target/release, and skips saving", async () => {
+    const { root, mainWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees(true);
+    const customTarget = join(root, "ignored-custom-target");
+    expect(
+      await runCargo("build", [], {
+        apiRoot: mainWt,
+        env: { ...cleanEnv, CARGO_BUILD_TARGET_DIR: customTarget },
+        acquireLock: async () => ({ held: false, release: async () => {} }),
+      }),
+    ).toBe(0);
+    expect(run(mainWt)).toBe("from-other");
+    expect(existsSync(join(mainWt, "searchd/target/fast-release/lcb-search"))).toBe(true);
+    expect(existsSync(customTarget)).toBe(false);
+    expect(existsSync(sharedBin)).toBe(false);
+    expect(existsSync(builds)).toBe(false);
   });
 });

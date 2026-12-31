@@ -7,7 +7,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -121,6 +120,7 @@ beforeEach(() => {
   checkout = sharedCheckout;
   called = sharedCalled;
   rmSync(sharedCalled, { force: true });
+  execFileSync("git", ["reset", "-q"], { cwd: sharedCheckout, env: gitFixtureEnv() });
   for (const entry of readdirSync(sharedCheckout)) {
     if (entry !== ".git") rmSync(join(sharedCheckout, entry), { recursive: true, force: true });
   }
@@ -160,17 +160,24 @@ describe("hooks installed by another worktree", () => {
       expect(push.stdout).toBe('["upstream","remote with spaces"]\nrefs from git\n');
 
       write("apps/web/package.json", "{}");
+      write(`${api}/src/staged.ts`, "export const ok = true;\n");
+      write("apps/web/src/staged.tsx", "export const page = 1;\n");
+      execFileSync("git", ["add", `${api}/src/staged.ts`, "apps/web/src/staged.tsx"], {
+        cwd: checkout,
+        env: gitFixtureEnv(),
+      });
       const guides = api === "." ? "src/tools/check-guides.ts" : "tools/check-guides.ts";
       write(guides, 'console.log("guides checked"); process.exit(1);');
       const commit = runHook();
       expect(commit.status, commit.stderr).toBe(0);
       expect(commit.stdout).toBe("guides checked\n");
       expect(commit.stderr).toContain("Guide check failed");
-      expect(readFileSync(called, "utf8").trim().split(/ *\n/)).toEqual([
+      const invoked = readFileSync(called, "utf8").trim().split(/ *\n/);
+      expect(invoked.slice(0, 2).sort()).toEqual([
         `.bin/next typegen ${api}`,
         ".bin/next typegen apps/web",
-        ".bin/lint-staged",
       ]);
+      expect(invoked.slice(2)).toEqual([".bin/lint-staged"]);
     },
   );
 
@@ -224,21 +231,49 @@ describe("hooks installed by another worktree", () => {
 
     expect(again.stderr).toMatch(/own-hooks stop: pre-commit\n/);
   });
+});
 
-  it("installs where hooks were turned off by pointing Git at a file", () => {
-    useFreshRepo();
-    const env = gitFixtureEnv();
-    const repo = join(dir, "repo");
-    execFileSync("git", ["config", "--unset-all", "include.path"], { cwd: repo, env });
-    execFileSync("git", ["config", "core.hooksPath", "/dev/null"], { cwd: repo, env });
+describe("commit subjects", () => {
+  const source = readFileSync(join(root, "tools/git-hooks/commit-msg"), "utf8");
+  it("shares the scoped title pattern with pull requests", () => {
+    const workflow = readFileSync(join(root, ".github/workflows/pr-title.yml"), "utf8");
+    const pattern = /pattern='[^']+'/.exec(workflow)?.[0];
+    expect(pattern).toBeDefined();
+    expect(source).toContain(pattern);
+  });
 
-    const again = spawnSync(process.execPath, ["tools/install-git-hooks.ts"], {
-      cwd: repo,
-      env,
-      encoding: "utf8",
+  it.each([
+    ["fix(web): keep the selected shop", 0],
+    ["feat(search-api)!: rename a field", 0],
+    ["fix: lost scope", 1],
+    ["fix(Web): uppercase", 1],
+    ["fix(api):  extra space", 1],
+    ["fix(api): ", 1],
+    ["no scope\n\nfix(api): in the body", 1],
+  ])("checks only the subject of %j", (message, status) => {
+    write("tools/git-hooks/commit-msg", source);
+    write("message file", message);
+    const result = spawnSync(hookPath("commit-msg"), ["message file"], {
+      cwd: checkout,
+      env: gitFixtureEnv(),
     });
+    expect(result.status).toBe(status);
+    expect(result.stderr.toString()).toBe(
+      status === 0 ? "" : "Use a scoped subject such as fix(api): preserve slashes in card names\n",
+    );
+  });
 
-    expect(again.status, again.stderr).toBe(0);
-    expect(hookPath("pre-push")).toBe(join(realpathSync(dir), "repo/.git/lcb-hooks/pre-push"));
+  it("preserves an installed personal hook and skips checkouts without the new dispatcher", () => {
+    useFreshRepo();
+    const hook = hookPath("commit-msg");
+    expect(spawnSync(hook, ["missing"], { cwd: checkout, env: gitFixtureEnv() }).status).toBe(0);
+    writeFileSync(hook, "#!/bin/sh\necho personal\nexit 9\n");
+    execFileSync(process.execPath, ["tools/install-git-hooks.ts"], {
+      cwd: join(dir, "repo"),
+      env: gitFixtureEnv(),
+    });
+    const personal = spawnSync(hook, [], { cwd: checkout, env: gitFixtureEnv(), encoding: "utf8" });
+    expect(personal.status).toBe(9);
+    expect(personal.stdout).toBe("personal\n");
   });
 });

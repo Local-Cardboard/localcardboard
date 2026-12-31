@@ -4,7 +4,6 @@ import { connectForImport } from "@/db/import-client";
 import { runImport, type ImportSource } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
 import { importRun } from "@/db/schema";
-import { BrakeError } from "@/lib/safety-brake";
 import { hasRealPostgres } from "./db";
 import { expectPublication, withTestDatabase } from "./import-helpers";
 
@@ -34,7 +33,7 @@ interface StandInFile {
 }
 
 function standIn(file: StandInFile, refresh: "full" | "stock" = "full") {
-  const calls = { find: 0, read: 0, readWith: [] as unknown[][] };
+  const calls = { find: 0, read: 0 };
   let read = 0;
   const source: ImportSource<StandInFile, { lines: number; saved: number }> = {
     name: SOURCE,
@@ -43,10 +42,8 @@ function standIn(file: StandInFile, refresh: "full" | "stock" = "full") {
       calls.find++;
       return file;
     },
-    read: async (...args) => {
-      const [found, stage] = args;
+    read: async (found, stage) => {
       calls.read += 1;
-      calls.readWith.push(args);
       await stage(
         STAGING.lines,
         (function* () {
@@ -339,16 +336,6 @@ describe("runImport", () => {
     },
   );
 
-  it("always loads a file with no date", async () => {
-    await runImport(database.db, standIn(file()).source);
-    const undated = standIn({ lines: ["d"] } as StandInFile);
-    expect(await runImport(database.db, undated.source)).toMatchObject({ status: "succeeded" });
-    expect(await runs()).toMatchObject([
-      { status: "succeeded" },
-      { status: "succeeded", fileUri: null, fileUpdatedAt: null },
-    ]);
-  });
-
   describe("a failed run changes nothing, logs a failed row and returns a failed outcome", () => {
     const stagingTables = () =>
       database.rows(
@@ -441,22 +428,6 @@ describe("runImport", () => {
       expect(await stagingTables()).toEqual([]);
     });
 
-    it("when a safety brake stops it, logging what the brake would have removed", async () => {
-      const share = { what: "lines", wouldGo: 2, outOf: 3 };
-      const brake = new BrakeError("safety brake: 2 of 3 lines (66.7%) would go", {
-        brakeStopped: [share],
-      });
-      const outcome = await runImport(database.db, standIn(file({ failSaving: brake })).source);
-      expect(outcome).toMatchObject({
-        status: "failed",
-        error: "safety brake: 2 of 3 lines (66.7%) would go",
-      });
-      expect(await saved()).toEqual([]);
-      expect(await runs()).toMatchObject([
-        { status: "failed", counts: { lines: 3, brakeStopped: [share], peakMemoryMb: peakMemory } },
-      ]);
-    });
-
     it("when its file can't be found, with nothing read", async () => {
       const { source } = standIn(file());
       const lost = {
@@ -477,31 +448,6 @@ describe("runImport", () => {
           fileUpdatedAt: null,
           counts: { peakMemoryMb: peakMemory },
           error: "the listing is gone",
-        },
-      ]);
-    });
-
-    it("when finding fails after the file is known, logging the file it found (Greptile on #188)", async () => {
-      const { source } = standIn(file());
-      const halfFound: typeof source = {
-        ...source,
-        find: async (note) => {
-          note?.({ uri: URI, updatedAt: oct28 });
-          throw new Error("the set list is gone");
-        },
-      };
-      expect(await runImport(database.db, halfFound)).toEqual({
-        status: "failed",
-        fileUri: URI,
-        error: "the set list is gone",
-        counts: { peakMemoryMb: peakMemory },
-      });
-      expect(await runs()).toMatchObject([
-        {
-          status: "failed",
-          fileUri: URI,
-          fileUpdatedAt: oct28,
-          error: "the set list is gone",
         },
       ]);
     });

@@ -44,8 +44,8 @@ async function find(text: string) {
   return result;
 }
 
-async function written(name: string, more: { setCode?: string; collectorNumber?: string } = {}) {
-  const [card] = await findWrittenCards(database.db, [{ section: "main", name, ...more }]);
+async function written(name: string) {
+  const [card] = await findWrittenCards(database.db, [{ section: "main", name }]);
   return card;
 }
 

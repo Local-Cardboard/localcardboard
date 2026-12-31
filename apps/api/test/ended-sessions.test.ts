@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
+import { Worker } from "node:worker_threads";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as card } from "@/app/api/cards/[cardKey]/route";
@@ -13,11 +13,9 @@ import { GET as search } from "@/app/api/search/route";
 import { GET as setSymbol } from "@/app/api/set-symbols/[file]/route";
 import { GET as shops } from "@/app/api/shops/route";
 import { GET as suggest } from "@/app/api/suggest/route";
-import { refreshCardNames } from "@/db/card-names";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
 import { readsBefore, rows } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
-import { loadShops } from "@/db/shops";
 import { getDatabaseUrl } from "@/lib/env";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions } from "@/lib/deck/same-submission";
@@ -27,16 +25,10 @@ import { answerHealth } from "@/lib/health/health-endpoint";
 import { createHealth } from "@/lib/health/index";
 import { postgresCheck } from "@/lib/health/postgres";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
-import {
-  hasRealPostgres,
-  openTestDatabase,
-  resetScryfall,
-  resetShops,
-  type TestDatabase,
-} from "./db";
+import { hasRealPostgres, openTestDatabase, type TestDatabase } from "./db";
 import { DECK_LINK, moxfieldDeck, startMoxfieldStandIn } from "./moxfield-stand-in";
 import { TABLES_REPLY, withSilentDaemon } from "./search-daemon-fixture";
-import { loadPrintings, loadStock, printingId, searchLines, testShops } from "./search-fixtures";
+import { loadShopsWithStock, printingId } from "./search-fixtures";
 
 const BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 const BOLT = printingId("Lightning Bolt", "lea");
@@ -51,16 +43,7 @@ let database: TestDatabase;
 beforeAll(async () => {
   if (!hasRealPostgres) return;
   database = await openTestDatabase();
-  await resetShops(database);
-  await resetScryfall(database);
-  const listed = testShops.map((shop) => ({
-    ...shop,
-    website: `https://${shop.slug}.example/`,
-  }));
-  await loadShops(database.db, listed);
-  await loadPrintings(database, searchLines);
-  await refreshCardNames(database.db);
-  await loadStock(database, [{ shop: "test-downtown", scryfallId: BOLT, shopPrice: "2.50" }]);
+  await loadShopsWithStock(database, "2.50");
   await database.rows(
     sql`INSERT INTO set_symbol (name, svg) VALUES ('ended', '<svg xmlns="http://www.w3.org/2000/svg"/>')`,
   );
@@ -93,6 +76,7 @@ afterEach(async () => {
 
 afterAll(async () => {
   if (!hasRealPostgres) return;
+  await stopSessionKiller();
   await database.rows(sql`DELETE FROM search_publication`);
   await database.close();
 });
@@ -104,8 +88,7 @@ async function fillPools(names = POOLS) {
     const client = getDb(name).$client;
     const { max } = client.options;
     let arrived = 0;
-    let release!: () => void;
-    const all = new Promise<void>((resolve) => (release = resolve));
+    const { promise: all, resolve: release } = Promise.withResolvers<void>();
     const hold = async () => {
       if (++arrived === max) release();
       await all;
@@ -117,24 +100,95 @@ async function fillPools(names = POOLS) {
   return opened;
 }
 
-const END_SESSIONS = `
-  import postgres from "postgres";
-  const sql = postgres(process.env.DATABASE_URL, { max: 1 });
-  const theirs = sql\`datname = current_database() AND application_name LIKE 'localcardboard-%'
-    AND state = ANY(\${process.argv.slice(1)})\`;
-  const ended = await sql\`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE \${theirs}\`;
-  for (;;) {
-    const [left] = await sql\`SELECT count(*)::int AS n FROM pg_stat_activity WHERE \${theirs}\`;
-    if (left.n === 0) break;
+const END_SESSIONS_WORKER = `
+  const { parentPort, workerData } = require("node:worker_threads");
+  const signal = new Int32Array(workerData.sab);
+  let postgresMod;
+  let currentUrl;
+  let sql;
+  async function getSql(url) {
+    if (sql && currentUrl === url) return sql;
+    if (sql) await sql.end();
+    if (!postgresMod) postgresMod = (await import("postgres")).default;
+    currentUrl = url;
+    sql = postgresMod(url, { max: 1 });
+    return sql;
   }
-  console.log(ended.length);
-  await sql.end();`;
+  parentPort.on("message", async (msg) => {
+    if (msg.stop) {
+      if (sql) await sql.end();
+      parentPort.postMessage("stopped");
+      return;
+    }
+    try {
+      const client = await getSql(msg.url);
+      const theirs = client\`datname = current_database() AND application_name LIKE 'localcardboard-%'
+        AND state = ANY(\${msg.states})\`;
+      const ended = await client\`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE \${theirs}\`;
+      for (;;) {
+        const [left] = await client\`SELECT count(*)::int AS n FROM pg_stat_activity WHERE \${theirs}\`;
+        if (left.n === 0) break;
+      }
+      Atomics.store(signal, 1, ended.length);
+      Atomics.store(signal, 0, 1);
+    } catch {
+      Atomics.store(signal, 0, -1);
+    } finally {
+      Atomics.notify(signal, 0);
+    }
+  });`;
 
-// Ends every session of the pools from another process. This one stands still meanwhile, so it
-// can't see a socket close before it sends its next request.
+const END_SESSIONS_TIMEOUT_MS = 10_000;
+let sessionKiller: { worker: Worker; signal: Int32Array } | undefined;
+
+function getSessionKiller() {
+  if (!sessionKiller) {
+    const sab = new SharedArrayBuffer(8);
+    const signal = new Int32Array(sab);
+    const worker = new Worker(END_SESSIONS_WORKER, { eval: true, workerData: { sab } });
+    sessionKiller = { worker, signal };
+  }
+  return sessionKiller;
+}
+
+async function stopSessionKiller(): Promise<void> {
+  if (!sessionKiller) return;
+  const { worker } = sessionKiller;
+  sessionKiller = undefined;
+  worker.postMessage({ stop: true });
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      worker.off("message", finish);
+      worker.off("exit", finish);
+      worker.off("error", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, 2_000);
+    timer.unref();
+    worker.once("message", finish);
+    worker.once("exit", finish);
+    worker.once("error", finish);
+  });
+  await worker.terminate();
+}
+
+// Ends every session of the pools from a worker thread while synchronously blocking this thread
+// with Atomics.wait, so the main event loop cannot see a socket close before its next request.
 function endSessions(states = ["idle", "active"]): number {
-  const run = ["--input-type=module", "--eval", END_SESSIONS, ...states];
-  return Number(execFileSync(process.execPath, run, { encoding: "utf8" }));
+  const { worker, signal } = getSessionKiller();
+  Atomics.store(signal, 0, 0);
+  worker.postMessage({ url: process.env.DATABASE_URL, states });
+  const waited = Atomics.wait(signal, 0, 0, END_SESSIONS_TIMEOUT_MS);
+  if (waited === "timed-out") {
+    sessionKiller = undefined;
+    void worker.terminate();
+    throw new Error(
+      `endSessions worker timed out after ${END_SESSIONS_TIMEOUT_MS}ms (failed to start or hung)`,
+    );
+  }
+  if (Atomics.load(signal, 0) !== 1) throw new Error("endSessions worker failed");
+  return Atomics.load(signal, 1);
 }
 
 const at = (path: string, init?: RequestInit) => new Request(`http://127.0.0.1${path}`, init);
@@ -368,6 +422,64 @@ describe.runIf(hasRealPostgres)("a write whose session ends while it runs", () =
   });
 });
 
+// Cancels the statement that waits for the table's lock, then lets go of the table. Postgres does
+// the same to whatever a connection runs when a cancel meant for its last read arrives late.
+async function cancelWaiting(table: string, ask: () => Promise<Response>) {
+  const { answer } = await getDb("health").$client.begin(async (lock) => {
+    await lock`LOCK TABLE ${lock(table)} IN ACCESS EXCLUSIVE MODE`;
+    const answer = ask();
+    await vi.waitFor(
+      async () => {
+        const cancelled = await lock`SELECT pg_cancel_backend(pid) FROM pg_locks
+          WHERE relation = ${table}::regclass AND NOT granted`;
+        expect(cancelled).toHaveLength(1);
+      },
+      { interval: 5 },
+    );
+    return { answer };
+  });
+  return answer;
+}
+
+describe.runIf(hasRealPostgres)("a request stopped by a cancel meant for another", () => {
+  const unknownShop: Asked = {
+    what: "a search that has already kept a warning",
+    ask: () => search(at("/api/search?q=bolt+shop:nowhere")),
+    body: { ok: true, warnings: [{ kind: "no-such-shop" }] },
+  };
+  const quotedShop: Asked = {
+    what: "a card with a price found at one shop",
+    ask: () => {
+      const query = `printing=${BOLT}&q=bolt+shop:test-downtown&shop=test-downtown&price=2.50`;
+      const params = Promise.resolve({ cardKey: BOLT_CARD });
+      return card(at(`/api/cards/${BOLT_CARD}?${query}`), { params });
+    },
+    body: { ok: true, offer: { status: "unchanged" } },
+  };
+  it.each([
+    ["a card", "card_printing"],
+    [quotedShop.what, "shop"], // Stopped in a savepoint, while its search is read.
+    ["a card with a shop's price", "stock_line"],
+    ["a printing", "card_printing"],
+    ["a search", "card_printing"],
+    ["a search that reads one snapshot", "shop"],
+    ["a search that reads one snapshot", "card_printing"],
+    [unknownShop.what, "card_printing"],
+    ["a long search", "card_printing"],
+    ["a suggestion", "card_name_index"],
+    ["the shop list", "shop"],
+    ["a set symbol", "set_symbol"],
+    ["a shop link nobody clicked", "shop"],
+    ["a shop click", "shop"],
+    ["a shop click", "shop_click"],
+    ["a deck check", "card_printing"],
+    ["a deck check with a submission ID", "deck_submission"],
+  ])("answers %s, stopped at %s", async (what, table) => {
+    const asked = [...routes, unknownShop, quotedShop].find((route) => route.what === what)!;
+    await expectAnswered({ ...asked, ask: () => cancelWaiting(table, asked.ask) });
+  });
+});
+
 // Stands between the pools and Postgres. drop() ends connections without a word, as a killed
 // server does. silence() leaves them open and passes nothing on, not even their end, as a
 // network that lost them does. refuse() refuses new ones, and stop() ends all of them too.
@@ -492,8 +604,7 @@ describe.runIf(hasRealPostgres)("after connections drop without a word", () => {
     const db = getDb("shops");
     const read = () => readsBefore(db, performance.now() + 1_000)((tx) => rows(tx, sql`SELECT 1`));
     try {
-      let release!: () => void;
-      const both = new Promise<void>((resolve) => (release = resolve));
+      const { promise: both, resolve: release } = Promise.withResolvers<void>();
       let held = 0;
       const hold = async () => (++held === 2 && release(), both);
       await Promise.all([db.$client.begin(hold), db.$client.begin(hold)]);

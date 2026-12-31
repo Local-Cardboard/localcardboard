@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { database, everyPrinting, expectNames, names, searchData } from "./search-data";
+import { everyPrinting, expectNames, names, searchData } from "./search-data";
 import {
   ACID_RAIN,
   digitalHistoryLines,
@@ -7,10 +7,8 @@ import {
   HAG,
   HATEBLADE,
   historyDigitalLines,
-  historyId,
   historyLines,
   LANDING,
-  markMissing,
   SHIVAN,
   shown,
   WHITEOUT,
@@ -31,7 +29,9 @@ const EVERY_CARD = [AANG, OVERLORD, ACID_RAIN, HAG, LANDING, HATEBLADE, SHIVAN, 
 
 const EVERY_PRINTING = lines.map(shown).sort();
 
-// The printings Scryfall marks new in their set (`reprint` false).
+// The printings Scryfall marks new in their set (`reprint` false). It goes by that flag, not
+// by release date: aer 48 is new though paer 48 came out the same day, and ths 75 though
+// pths 75★ came out six days before it.
 const FIRST_PRINTS = [
   ...[`${AANG} tle 171`, `${AANG} tle 74`, `${OVERLORD} ths 75`, `${ACID_RAIN} leg 44`],
   ...[`${HAG} leg 49`, `${LANDING} xln 22`, `${HATEBLADE} ktk 16`, `${SHIVAN} lea 174`],
@@ -57,18 +57,6 @@ describe("is:reprint and is:firstprint", () => {
       }
     },
   );
-
-  it("go by Scryfall's flag, not by release date", async () => {
-    // Scryfall: !"Trophy Mage" is:firstprint finds 1 printing, aer 48, though paer 48 came out
-    // the same day; !"Abhorrent Overlord" is:firstprint 1, ths 75, though pths 75★ came out six
-    // days before it; !"Aang, Airbending Master" is:firstprint 2, both its tle printings.
-    expect(await everyPrinting(`!"${TROPHY}" is:firstprint`)).toEqual([`${TROPHY} aer 48`]);
-    expect(await everyPrinting(`!"${OVERLORD}" is:firstprint`)).toEqual([`${OVERLORD} ths 75`]);
-    expect(await everyPrinting(`!"${AANG}" is:firstprint`)).toEqual([
-      `${AANG} tle 171`,
-      `${AANG} tle 74`,
-    ]);
-  });
 });
 
 describe("is:unique", () => {
@@ -76,27 +64,17 @@ describe("is:unique", () => {
     // Scryfall: is:unique and is:onlyprint give exactly sets=1's cards, Aang, Airbending Master
     // among them, printed twice in tle; !"Brine Hag" is:unique finds it, and !Whiteout
     // is:unique doesn't.
+    // It counts digital sets, as sets does: !"Acid Rain" is:unique finds nothing, its leg 44 the
+    // one paper printing and me4 36 on Magic Online; !"Mardu Hateblade" is:unique finds it, its
+    // ktk 16y on Arena alone but in the same set.
     await expectNames(["is:unique", "is:onlyprint", "has:unique"], [AANG, HAG, HATEBLADE]);
     const rest = [OVERLORD, ACID_RAIN, LANDING, SHIVAN, TROPHY, WHITEOUT];
     await expectNames(["not:unique", "-is:unique", "-is:onlyprint"], rest);
   });
 
-  it("counts digital sets, as Scryfall's sets does", async () => {
-    // Scryfall: !"Acid Rain" is:unique finds nothing, its leg 44 the one paper printing and me4
-    // 36 on Magic Online; !"Mardu Hateblade" is:unique finds it, its ktk 16y on Arena alone but
-    // in the same set.
-    expect(await names(`!"${ACID_RAIN}" is:unique`)).toEqual([]);
-    expect(await names(`!"${HATEBLADE}" is:unique`)).toEqual([HATEBLADE]);
-  });
-
   it("reads every printing of the card, whatever else the search matches", async () => {
     expect(await names("is:unique s:leg")).toEqual([HAG]);
     expect(await names("is:unique s:ice")).toEqual([]);
-  });
-
-  it("leaves out missing printings", async () => {
-    await markMissing(database, [historyId("pxtc", "22")]);
-    expect(await names("is:unique")).toEqual([AANG, HAG, LANDING, HATEBLADE]);
   });
 });
 

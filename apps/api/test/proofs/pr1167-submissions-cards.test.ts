@@ -4,6 +4,7 @@ import { onlyAsciiLettersAndDigits } from "@/db/fold";
 import { isShortMatchedName, writtenCards } from "@/db/written-cards";
 import type { DeckEntry } from "@/lib/deck/deck-list";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "../db";
+import { entry } from "../fixtures";
 import { syntheticId } from "../scryfall-fixtures";
 import {
   criteriaLines,
@@ -17,7 +18,7 @@ import {
   searchLine,
   searchLines,
   setIdOf,
-  setListLines,
+  setLine,
 } from "../search-fixtures";
 
 // Claims (#1167): each entry of a deck gets the same card whichever of the three shapes of the
@@ -31,16 +32,6 @@ import {
 const full = process.env.LCB_PROOFS === "full";
 let database: TestDatabase;
 
-const setLine = (code: string, codes: object = {}, id = setIdOf(code)) =>
-  JSON.stringify({
-    ...(JSON.parse(setListLines[0]!) as object),
-    arena_code: undefined,
-    mtgo_code: undefined,
-    id,
-    code,
-    name: code,
-    ...codes,
-  });
 const shock = searchLine("Shock");
 
 // The kinds of printing an entry "Shock (OWN) 7a" could take: its set code's own, by the
@@ -126,12 +117,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await resetScryfall(database);
   await database.close();
-});
-
-const entry = (written: Partial<DeckEntry> & { name: string }): DeckEntry => ({
-  section: "main",
-  quantity: 1,
-  ...written,
 });
 
 type Row = Record<string, unknown> & { place: number };

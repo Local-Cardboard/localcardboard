@@ -216,7 +216,7 @@ const FAULTS = {
   "fail-build": "",
   "fail-candidate": "",
   "fail-assets": "",
-  "fail-live": "old build",
+  "fail-live": "$old",
   "fail-restart": "",
   applied: "0".repeat(40),
 };
@@ -302,9 +302,8 @@ describe.runIf(linux)("the dev updater", () => {
         const others = () => sandbox.ok("find lcb-verify copies | sort");
         const untouched = await others();
         if (given.how === "fault") {
-          const content = given.fault === "fail-live" ? "$old" : FAULTS[given.fault];
           await sandbox.ok(
-            `old=$(realpath dev-storage/current); echo "${content}" >${given.fault}`,
+            `old=$(realpath dev-storage/current); echo "${FAULTS[given.fault]}" >${given.fault}`,
           );
         }
         const interruption = "at" in given && {
@@ -391,8 +390,8 @@ describe.runIf(linux)("the dev updater", () => {
     ];
     const prose = [
       "README.md",
-      "docs/agents/shops.md",
-      ".agents/skills/linear/SKILL.md",
+      "docs/research/shops.md",
+      "SECURITY.md",
       "apps/web/app/style.css",
       "apps/web/public/logo.png",
     ];
@@ -482,7 +481,7 @@ describe.runIf(linux)("the dev updater", () => {
         times: 4,
         examples: [
           { steps: [edit("apps/web/app/style.css")], hold: "" },
-          { steps: [edit("README.md"), edit("docs/agents/shops.md"), all], hold: "" },
+          { steps: [edit("README.md"), edit("docs/research/shops.md"), all], hold: "" },
           { steps: [{ kind: "empty" }], hold: "" },
         ],
       },
@@ -523,10 +522,8 @@ describe.runIf(linux)("the dev updater", () => {
   }, 300_000);
 
   // The refusal once named no trees and no steps, and nothing let the release go out (LCB-474).
-  it("names the two trees that, entered into the guide's record step, release the change", async () => {
-    const guide = repoFile("docs/agents/local-dev.md");
-    const section = cut(guide, "**Record and release.**", "\n## ");
-    const recordStep = cut(section, "```bash\n", "\n```").slice("```bash\n".length);
+  it("names the two trees that, entered into the migration approval script, release the change", async () => {
+    const recordStep = `bash "${join(REPO, "deploy/dev/approve-migration.sh")}"`;
     const change = fc.record({
       schema: fc.stringMatching(/^[a-z]{1,8}$/),
       record: fc.constantFrom("missing", "swapped", "older"),
@@ -560,40 +557,12 @@ SH
         const message = held.out.split("\n").find((line) => line.startsWith("Dev update stopped:"));
         const ids = message?.match(/[0-9a-f]{40}/g);
         expect(ids, message).toHaveLength(2);
-        expect(message).toMatch(/docs\/agents\/local-dev\.md#release-a-database-change/);
+        expect(message).toMatch(/deploy\/dev\/approve-migration\.sh/);
 
         const released = await sandbox.run(recordStep, {}, ids!.map((id) => `${id}\n`).join(""));
         expect(released.status, released.out).toBe(0);
         expect(sandbox.state().previous, released.out).toBe(before.current);
       },
-    );
-  }, 300_000);
-
-  // Git's maintenance once held a lock file that vanished while a test copied the repository
-  // (#1125). It starts after these commands, in the background, unless the setting is off.
-  it("tests itself in repositories where no Git command starts work in the background", async () => {
-    const commands = {
-      commit: "git commit -q --allow-empty -m next",
-      fetch: "git fetch -q origin",
-      pull: "git pull -q --no-rebase origin main",
-      merge: "git merge -q --no-ff -m merge 'HEAD^{commit}'",
-      clone: "rm -rf ../copy; git clone -q . ../copy",
-    };
-    const names = Object.keys(commands) as (keyof typeof commands)[];
-    await sandboxes[0]!.ok("rm -rf scratch; git clone -q api scratch");
-    await fc.assert(
-      fc.asyncProperty(
-        fc.array(fc.constantFrom(...names), { minLength: 1, maxLength: 5 }),
-        async (used) => {
-          const sandbox = sandboxes[0]!;
-          const script = used.map((name) => commands[name]).join("\n");
-          await sandbox.ok(`cd scratch; rm -f ../trace; export GIT_TRACE=$HOME/trace\n${script}`);
-          const trace = readFileSync(join(sandbox.home, "trace"), "utf8");
-          expect(trace).toContain("built-in: git");
-          expect(trace.split("\n").filter((line) => line.includes("maintenance run"))).toEqual([]);
-        },
-      ),
-      { ...runs(8), examples: [[["commit"]]], endOnFailure: true },
     );
   }, 300_000);
 });

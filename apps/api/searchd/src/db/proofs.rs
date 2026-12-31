@@ -5,7 +5,7 @@
 //! in apps/api/src/db/schema.ts let in). Otherwise every price below `$1,000`, those around
 //! each power of ten and the top edge, plus a spread of 100,000 across the range. Collector
 //! numbers are 280,000 random pairs, beside the proof for all of them in
-//! .agents/skills/verify-invariants/smt/schema.py.
+//! tools/proofs/verify-invariants/smt/schema.py.
 //! Stands for `cents` and `number` (src/db.rs), `p_collector_value`
 //! (src/builder/printings.rs) and `ExactNumber` (src/query/decimal.rs).
 //! Run: `LCB_PROOFS=full cargo test --release --lib db::proofs`.
@@ -15,10 +15,9 @@ use std::cmp::Ordering;
 use serde_json::json;
 
 use super::{cents, number};
+use crate::laws::full;
 use crate::query::decimal::ExactNumber;
-use crate::testing::proof_threads;
-
-const WHOLE_DOLLARS: u64 = 100_000_000;
+use crate::testing::{WHOLE_DOLLARS, every_price};
 
 /// Reads each price from `from` to `to` dollars as Postgres writes it, such as `0.50`.
 fn reads_exactly(from: u64, to: u64, step: usize) -> u64 {
@@ -44,23 +43,8 @@ fn reads_exactly(from: u64, to: u64, step: usize) -> u64 {
 
 #[test]
 fn every_price_reads_as_its_cents() {
-    let full = std::env::var("LCB_PROOFS").is_ok_and(|v| v == "full");
-    let threads = proof_threads() as u64;
-    let step = if full { 1 } else { 99_991 };
-    let read: u64 = std::thread::scope(|scope| {
-        let parts: Vec<_> = (0..threads)
-            .map(|part| {
-                let start = WHOLE_DOLLARS * part / threads;
-                let end = WHOLE_DOLLARS * (part + 1) / threads;
-                scope.spawn(move || reads_exactly(start, end, step))
-            })
-            .collect();
-        parts.into_iter().map(|part| part.join().unwrap()).sum()
-    });
-    if full {
-        assert_eq!(read, WHOLE_DOLLARS * 100);
-    } else {
-        assert!(read >= 100_000);
+    every_price(reads_exactly);
+    if !full() {
         // Also cover every price below $1,000, around each power of ten, and at the top edge.
         reads_exactly(0, 1_000, 1);
         for power in 3..8 {

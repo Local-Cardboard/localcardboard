@@ -5,6 +5,7 @@ use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 use std::ops::Range;
 
+use super::arts::count_in_range;
 use super::{bits, first_in, get, runs::Cards};
 use crate::layout::CardView;
 
@@ -521,30 +522,6 @@ pub fn by_name(
     rows
 }
 
-fn count_in_range(bits: &[u64], range: Range<usize>) -> usize {
-    if range.is_empty() {
-        return 0;
-    }
-    let first_w = range.start / 64;
-    let last_w = (range.end - 1) / 64;
-    if first_w == last_w {
-        let mut word = bits[first_w] & (!0u64 << (range.start % 64));
-        if !range.end.is_multiple_of(64) {
-            word &= (1u64 << (range.end % 64)) - 1;
-        }
-        return word.count_ones() as usize;
-    }
-    let mut total = (bits[first_w] & (!0u64 << (range.start % 64))).count_ones() as usize;
-    for &w in &bits[first_w + 1..last_w] {
-        total += w.count_ones() as usize;
-    }
-    let mut tail = bits[last_w];
-    if !range.end.is_multiple_of(64) {
-        tail &= (1u64 << (range.end % 64)) - 1;
-    }
-    total + tail.count_ones() as usize
-}
-
 fn last_in(bits: &[u64], range: Range<usize>) -> Option<usize> {
     if range.is_empty() {
         return None;
@@ -655,25 +632,22 @@ pub fn by_name_desc(
     moved.sort_unstable();
 
     let skip_safe = page.start.saturating_sub(moved.len());
-    let (mut cursor, mut m_idx, mut skip) = if skip_safe > 0 {
-        if let Some(cut) = nth_from_end(firsts, 0..n, skip_safe) {
-            let r_cut = c.p_name_rank[shown_for(cut)];
-            let mut block_end = cut + 1;
-            while let Some(next) = first_in(firsts, block_end..n) {
-                if c.p_name_rank[shown_for(next)] == r_cut {
-                    block_end = next + 1;
-                } else {
-                    break;
-                }
+    let (mut cursor, mut m_idx, mut skip) = if skip_safe > 0
+        && let Some(cut) = nth_from_end(firsts, 0..n, skip_safe)
+    {
+        let r_cut = c.p_name_rank[shown_for(cut)];
+        let mut block_end = cut + 1;
+        while let Some(next) = first_in(firsts, block_end..n) {
+            if c.p_name_rank[shown_for(next)] == r_cut {
+                block_end = next + 1;
+            } else {
+                break;
             }
-            let unmoved_above = count_in_range(firsts, block_end..n);
-            let m_idx = moved.partition_point(|&(Reverse(nr), ..)| nr > r_cut);
-            let above = unmoved_above + m_idx;
-            (block_end, m_idx, page.start - above)
-        } else {
-            // Fewer than skip_safe unmoved cards exist (impossible when page is in range).
-            (n, 0, page.start)
         }
+        let unmoved_above = count_in_range(firsts, block_end..n);
+        let m_idx = moved.partition_point(|&(Reverse(nr), ..)| nr > r_cut);
+        let above = unmoved_above + m_idx;
+        (block_end, m_idx, page.start - above)
     } else {
         (n, 0, page.start)
     };
@@ -824,18 +798,16 @@ pub fn prints_by_name(
     let skip_safe = page.start.saturating_sub(moved.len());
 
     if !desc {
-        let (mut cursor, mut m_idx, mut skip) = if skip_safe > 0 {
-            if let Some(cut) = nth_from_start(unmoved, 0..n, skip_safe) {
-                let run_start = cards.runs.start(cut);
-                let key_cut = (c.p_name_rank[cut], c.card_rank[c.p_card[cut] as usize]);
-                let unmoved_before = count_in_range(unmoved, 0..run_start);
-                let m_idx = moved.partition_point(|&i| {
-                    (c.p_name_rank[i], c.card_rank[c.p_card[i] as usize]) < key_cut
-                });
-                (run_start, m_idx, page.start - (unmoved_before + m_idx))
-            } else {
-                (0, 0, page.start)
-            }
+        let (mut cursor, mut m_idx, mut skip) = if skip_safe > 0
+            && let Some(cut) = nth_from_start(unmoved, 0..n, skip_safe)
+        {
+            let run_start = cards.runs.start(cut);
+            let key_cut = (c.p_name_rank[cut], c.card_rank[c.p_card[cut] as usize]);
+            let unmoved_before = count_in_range(unmoved, 0..run_start);
+            let m_idx = moved.partition_point(|&i| {
+                (c.p_name_rank[i], c.card_rank[c.p_card[i] as usize]) < key_cut
+            });
+            (run_start, m_idx, page.start - (unmoved_before + m_idx))
         } else {
             (0, 0, page.start)
         };
@@ -879,23 +851,21 @@ pub fn prints_by_name(
     }
 
     // Descending name order (`desc == true`): emit equal-`p_name_rank` blocks from right to left.
-    let (mut cursor, mut m_idx, mut skip) = if skip_safe > 0 {
-        if let Some(cut) = nth_from_end(unmoved, 0..n, skip_safe) {
-            let r_cut = c.p_name_rank[cut];
-            let mut block_end = cards.runs.end(cut) + 1;
-            while let Some(next) = first_in(unmoved, block_end..n) {
-                if c.p_name_rank[next] == r_cut {
-                    block_end = cards.runs.end(next) + 1;
-                } else {
-                    break;
-                }
+    let (mut cursor, mut m_idx, mut skip) = if skip_safe > 0
+        && let Some(cut) = nth_from_end(unmoved, 0..n, skip_safe)
+    {
+        let r_cut = c.p_name_rank[cut];
+        let mut block_end = cards.runs.end(cut) + 1;
+        while let Some(next) = first_in(unmoved, block_end..n) {
+            if c.p_name_rank[next] == r_cut {
+                block_end = cards.runs.end(next) + 1;
+            } else {
+                break;
             }
-            let unmoved_above = count_in_range(unmoved, block_end..n);
-            let m_idx = moved.partition_point(|&i| c.p_name_rank[i] > r_cut);
-            (block_end, m_idx, page.start - (unmoved_above + m_idx))
-        } else {
-            (n, 0, page.start)
         }
+        let unmoved_above = count_in_range(unmoved, block_end..n);
+        let m_idx = moved.partition_point(|&i| c.p_name_rank[i] > r_cut);
+        (block_end, m_idx, page.start - (unmoved_above + m_idx))
     } else {
         (n, 0, page.start)
     };
@@ -1189,46 +1159,7 @@ mod proofs;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::query::runs::Renamed;
     use crate::testing::empty_sections;
-
-    /// Six cards of two printings, by name. Card 1's second printing goes by card 3's
-    /// name, and card 4's by a name after every other.
-    #[test]
-    fn moves_a_card_shown_by_another_name() {
-        let (mut card, _) = empty_sections();
-        card.p_card = (0..12).map(|i| i / 2).collect();
-        card.card_rank = vec![0, 5, 2, 3, 4, 1];
-        card.p_name_rank = vec![10, 10, 20, 40, 30, 30, 40, 40, 50, 90, 60, 60];
-        let c = &card.view();
-        let cards = Cards::of(c);
-        let renamed: Vec<(usize, &[Option<usize>])> = (cards.renamed.iter())
-            .map(|Renamed { first, places, .. }| (*first, places.as_slice()))
-            .collect();
-        assert_eq!(
-            renamed,
-            [(2, &[None, Some(8)][..]), (8, &[None, Some(12)][..])]
-        );
-
-        let every = [0b1111_1111_1111];
-        let second = |first: usize| cards.runs.end(first);
-        let whole = [1, 5, 7, 3, 11, 9];
-        for start in 0..whole.len() {
-            for end in start + 1..=whole.len() {
-                let (mut firsts, count) = cards.runs.firsts(&every);
-                assert_eq!(count, whole.len());
-                assert_eq!(
-                    by_name(c, &cards, (&mut firsts, count), start..end, second),
-                    whole[start..end]
-                );
-            }
-        }
-        let (mut firsts, _) = cards.runs.firsts(&every);
-        assert_eq!(
-            by_name(c, &cards, (&mut firsts, 6), 0..6, |first| first),
-            [0, 2, 4, 6, 8, 10]
-        );
-    }
 
     #[test]
     fn by_name_desc_and_prints_by_name_match_sort_page_with_ties_and_renames() {

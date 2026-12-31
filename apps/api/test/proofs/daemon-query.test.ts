@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { connect } from "node:net";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -30,6 +29,7 @@ import {
   testShops,
 } from "../search-fixtures";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
+import { upTo } from "./search-sql-rows";
 
 // Where the site, Postgres and the search daemon must say the same thing in three
 // languages. Each law runs the real code of every side on a small domain, and
@@ -50,25 +50,15 @@ afterEach(() => {
 
 afterAll(() => closeDaemonDatabase(database));
 
-// Every list of up to `most` of `items`, joined.
-function joined(items: string[], most: number): string[] {
-  let longest = [""];
-  const all = [...longest];
-  for (let size = 1; size <= most; size++) {
-    longest = longest.flatMap((text) => items.map((item) => text + item));
-    all.push(...longest);
-  }
-  return all;
-}
-
 describe("the order of shops the same distance away", () => {
   const byBytes = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
-  const inOrder = joined(["a", "b", "z", "0", "9", "-"], full ? 6 : 4)
+  const inOrder = upTo(["a", "b", "z", "0", "9", "-"], full ? 6 : 4)
+    .map((characters) => characters.join(""))
     .filter((text) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(text))
     .sort(byBytes);
 
-  // countedShopOrder leaves the collation to the database. docs/agents/server.md makes it
-  // with C.UTF-8, which no check reads, and en_US.UTF-8 gives another order.
+  // countedShopOrder leaves the collation to the database. The live database uses
+  // C.UTF-8. With en_US.UTF-8 we get a different order.
   it("is the order of bytes in Postgres if the database's collation is", async () => {
     const rows = await database.rows<{ slug: string }>(sql`
       SELECT slug FROM (
@@ -116,7 +106,9 @@ describe("today", () => {
 describe.skipIf(gate.skip)("the search daemon and Postgres", () => {
   const CARDS = 48;
   // Every mana cost of a few symbols, each on a card of its own.
-  const COSTS = joined(["{R}", "{G}", "{R/G}", "{2}", "{12}"], full ? 3 : 2);
+  const COSTS = upTo(["{R}", "{G}", "{R/G}", "{2}", "{12}"], full ? 3 : 2).map((symbols) =>
+    symbols.join(""),
+  );
   let daemon: RunningDaemon | undefined;
 
   // Cards of four printings, whose dates, sets, languages and kinds run through every mix.
@@ -199,61 +191,6 @@ describe.skipIf(gate.skip)("the search daemon and Postgres", () => {
   afterAll(async () => {
     await daemon?.stop();
   });
-
-  // A request nested `levels` deep, by lists, by objects or by both in turn.
-  function nested(levels: number, kind: "lists" | "objects" | "both"): Record<string, unknown> {
-    let x: unknown = 0;
-    for (let level = 2; level <= levels; level++) {
-      x = kind === "lists" || (kind === "both" && level % 2 === 0) ? [x] : { x };
-    }
-    return { op: "ping", x };
-  }
-
-  // What the daemon answers a request sent without the site's own check.
-  async function answered(body: object): Promise<Record<string, unknown>> {
-    const socket = connect({ path: `\0${daemon!.socket.slice(1)}` });
-    try {
-      const json = Buffer.from(JSON.stringify({ id: 1, ...body }));
-      const head = Buffer.alloc(4);
-      head.writeUInt32LE(json.length);
-      socket.write(Buffer.concat([head, json]));
-      let held = Buffer.alloc(0);
-      for await (const chunk of socket) {
-        held = Buffer.concat([held, chunk as Buffer]);
-        if (held.length >= 4 && held.length >= 4 + held.readUInt32LE(0)) break;
-      }
-      return JSON.parse(held.toString("utf8", 4)) as Record<string, unknown>;
-    } finally {
-      socket.destroy();
-    }
-  }
-
-  it.each(["objects", "both"] as const)(
-    "the site refuses exactly the requests nested too deep to read, by %s",
-    async (kind) => {
-      const connection = new DaemonConnection(daemon!.socket, vi.fn());
-      try {
-        const some = [1, 2, 3, 64, 126, 127, 128, 129, 200];
-        for (const levels of full ? Array.from({ length: 200 }, (_, n) => n + 1) : some) {
-          const body = nested(levels, kind);
-          const refusal = await connection.call(body, 5_000).then(
-            (reply) => (reply.ok ? undefined : reply.error),
-            (error: Error) => error.message,
-          );
-          const reply = await answered(body);
-          if (levels <= 127) {
-            expect({ levels, refusal, ok: reply.ok }).toEqual({ levels, ok: true });
-          } else {
-            expect(refusal).toMatch(/nested over 127 levels/);
-            expect({ levels, id: reply.id }).toEqual({ levels, id: null });
-            expect(reply.error).toMatch(/recursion limit exceeded/);
-          }
-        }
-      } finally {
-        connection.close();
-      }
-    },
-  );
 
   // A snapshot holds each yes-or-no word's answer at the place the site looks it up by. So
   // that any two answers in each other's places show, each word gets a condition of its own

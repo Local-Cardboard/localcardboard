@@ -137,11 +137,15 @@ describe("the live services", () => {
     expect(runners.length).toBeGreaterThanOrEqual(3);
     for (const [name, { last }] of runners) expect(last("PrivateTmp"), name).toBe("yes");
 
-    const guide = repoFile("docs/agents/server.md").replaceAll(/\\\n\s*/g, " ");
-    const commands = guide
+    const scripts = readdirSync(folder)
+      .filter((name) => name.endsWith(".sh"))
+      .map((name) => readFileSync(join(folder, name), "utf8"))
+      .join("\n")
+      .replaceAll(/\\\n\s*/g, " ");
+    const commands = scripts
       .split("\n")
-      .filter((line) => /^systemd-run .*User=lcb\b.* tsx /.test(line));
-    expect(commands.length).toBeGreaterThanOrEqual(2);
+      .filter((line) => /^\s*systemd-run .*User=lcb\b.* tsx /.test(line));
+    expect(commands.length).toBeGreaterThanOrEqual(3);
     for (const command of commands) expect(command).toContain(" -p PrivateTmp=yes ");
   });
 
@@ -166,13 +170,8 @@ describe("the live services", () => {
     const TUNNEL_SECONDS = 90;
     // Node's own limit, when the command names none.
     const kept = Number(site.option("--keepAliveTimeout") ?? 5_000) / 1_000;
-    fc.assert(
-      fc.property(fc.integer({ min: 0, max: TUNNEL_SECONDS * 1_000 }), (idle) => {
-        // The site must never be the first to close, even if its clock starts a little early.
-        expect(kept).toBeGreaterThan(idle / 1_000 + 5);
-      }),
-      { ...runs(100), examples: [[5_100], [TUNNEL_SECONDS * 1_000]] },
-    );
+    // The site must never be the first to close, even if its clock starts a little early.
+    expect(kept).toBeGreaterThan(TUNNEL_SECONDS + 5);
     // A kept connection holds a stopping site open, so a restart needs a limit of its own.
     const stop = seconds(site.last("TimeoutStopSec")) ?? 90;
     expect(stop).toBeGreaterThanOrEqual(10);

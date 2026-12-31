@@ -1,7 +1,7 @@
 // The places searches hold and the players who wait for one, on random schedules of
 // arrivals, slow and failing searches and players who leave: the real answerSearch
 // (src/db/search/search-endpoint.ts) and RequestLine, with a made-up search behind them.
-// .agents/skills/verify-invariants/tla/SearchSlots.tla proves the same for every order of
+// tools/proofs/verify-invariants/tla/SearchSlots.tla proves the same for every order of
 // events of a few players. LCB_PROPERTY_SCALE tries that many times more schedules.
 
 import fc from "fast-check";

@@ -1,5 +1,6 @@
 import type { CardImage, PrintingSummary, Reply } from "@localcardboard/contracts";
 import type { CardDetails, ModalPrinting } from "../../components/ui/card-modal/context";
+import { FORMATS } from "../../components/ui/card-modal/listings";
 import { UNCOMPRESSED } from "../uncompressed";
 import { sampleCard } from "./samples";
 
@@ -20,22 +21,11 @@ type Wanted = {
   size?: string;
 };
 
-/** Formats shown in the card modal's legality section. */
-const SHOWN_FORMATS = new Set([
-  "standard",
-  "pioneer",
-  "modern",
-  "legacy",
-  "vintage",
-  "commander",
-  "pauper",
-]);
-
 /** Keep displayed formats plus any format where the card is allowed, so extra-card detection stays exact. */
 function slimLegalities(legalities: Partial<Record<string, string>>) {
   const kept: Partial<Record<string, string>> = {};
   for (const [format, status] of Object.entries(legalities)) {
-    if (status && (SHOWN_FORMATS.has(format) || status !== "not_legal")) kept[format] = status;
+    if (status && (FORMATS.includes(format) || status !== "not_legal")) kept[format] = status;
   }
   return kept;
 }

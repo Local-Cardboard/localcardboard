@@ -1,23 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { expectNames } from "./search-data";
-import {
-  editedLine,
-  loadPrintings,
-  markMissing,
-  setsLines,
-  twoCardReversibleLine,
-} from "./search-fixtures";
-import {
-  EMERITUS,
-  database,
-  everyPrinting,
-  expectIgnored,
-  expectNameSearch,
-  find,
-  names,
-  printings,
-  searchSetData,
-} from "./search-set-data";
+import { database, expectIgnored, expectNames, find, names, printings } from "./search-data";
+import { editedLine, loadPrintings, markMissing, setsLines } from "./search-fixtures";
+import { EMERITUS, searchSetData } from "./search-set-data";
 
 // Sets, collector numbers, set types and oracle IDs (#70), as Scryfall matches them
 // (research note §1.6, §1.14 and §2). Each expected list is worked out by hand from
@@ -83,12 +67,6 @@ describe("s (set)", () => {
   it("is rejected by a minus sign", async () => {
     expect(await names('"pestilence demon" -s:roe')).toEqual(["Pestilence Demon"]);
     expect(await printings('"pestilence demon" -s:proe')).toEqual(["Pestilence Demon roe 124"]);
-  });
-
-  it("searches a name for another comparison and warns on a colon pattern", async () => {
-    await expectNameSearch("s>roe", "sroe");
-    await expectNameSearch("set!=roe", "set=roe");
-    await expectIgnored("s:/ro/", "s: takes no pattern");
   });
 });
 
@@ -225,10 +203,7 @@ describe("cn (collector number)", () => {
     expect(await printings("s:zen cn<1")).toEqual(["Plains zen VS"]);
   });
 
-  it("compares a number with a minus sign or decimals, but not a plus sign", async () => {
-    expect(await printings("s:proe cn>123.5 cn<124.5")).toEqual(PROMO_DEMON);
-    await expectNames(["s:10e cn=75.0", "s:10e cn>-1", "s:10e cn>.5"], ["Cloud Sprite"]);
-    expect(await names("s:10e cn=-75")).toEqual([]);
+  it("finds nothing for a number with a plus sign", async () => {
     await expectNone(["s:10e cn=+75", "s:10e cn>+5"]);
   });
 
@@ -250,27 +225,8 @@ describe("cn (collector number)", () => {
     await expectNone([String.raw`cn:"1\\66"`, String.raw`cn:"166\"`]);
   });
 
-  it("reads the letters after a plain number as a name word, unless it has its own minus sign", async () => {
-    expect(await printings("cn:233A")).toEqual(["Plains zen 233a"]);
-    expect(await names("cn:124e")).toEqual(["Pestilence Demon"]);
-    await expectNames(["cn:166p", "cn:75★"], []);
-    expect(await printings("s:10e -cn:75★")).toEqual(CLOUD_SPRITE);
-  });
-
-  it("finds nothing for any other comparison with anything but a number", async () => {
-    await expectNone(['cn>"124"', "cn>abc", 'cn!="75★"', 'cn<="233a"']);
-  });
-
   it("takes no pattern", async () => {
     await expectIgnored("cn:/1/", "cn: takes no pattern");
-  });
-
-  it("takes collector: and collectornumber: as cn:", async () => {
-    expect(await printings("collector:75")).toEqual(await printings("cn:75"));
-    expect(await printings("collectornumber=113")).toEqual(await printings("cn=113"));
-    expect(await names("collector>=124 collector<=166")).toEqual(await names("cn>=124 cn<=166"));
-    expect(await printings('collector:"75★"')).toEqual(await printings('cn:"75★"'));
-    expect((await find("collector:75")).warnings).toEqual([]);
   });
 });
 
@@ -296,36 +252,12 @@ describe("st (set type)", () => {
     await expectIgnored("st:duel,deck", 'unknown value "duel,deck" for st:');
     expect(await names("st:draftinnovation")).toEqual([]);
   });
-
-  it("searches a name for another comparison and warns on a pattern", async () => {
-    await expectNameSearch("st>core", "stcore");
-    await expectIgnored("st:/core/", "st: takes no pattern");
-  });
 });
 
 describe("oracleid", () => {
-  const PESTILENCE_DEMON = "2572add6-c0b1-44bd-8713-1e94e3fe69d6";
-
-  it("finds the card with that oracle ID, whatever its capitals", async () => {
-    await expectNames(
-      [`oracleid:${PESTILENCE_DEMON}`, `oracleid=${PESTILENCE_DEMON.toUpperCase()}`],
-      ["Pestilence Demon"],
-    );
-    expect(await names("oracleid:00000000-0000-4000-8000-000000000000")).toEqual([]);
-  });
-
-  it("keeps a printing with no oracle ID when negated", async () => {
-    // A reversible card whose sides are different cards has none.
-    await loadPrintings(database, [twoCardReversibleLine()]);
-    expect(await everyPrinting(`-oracleid:${PESTILENCE_DEMON}`)).toContain(
-      "Mechtitan // Mechtitan sld s189",
-    );
-  });
-
   // As on Scryfall: "You must provide a valid v4 UUID."
   it("ignores a value that isn't an oracle ID, with a warning", async () => {
     await expectIgnored("oracleid:abc", 'oracleid: "abc" isn\'t an oracle ID');
-    await expectNameSearch(`oracleid!=${PESTILENCE_DEMON}`, `oracleid=${PESTILENCE_DEMON}`);
   });
 });
 

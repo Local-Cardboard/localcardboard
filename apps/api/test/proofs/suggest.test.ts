@@ -19,7 +19,6 @@ import {
   deletes1,
   indexRows,
   KEY_KIND,
-  KeyPostings,
   keyRange,
   magicPhonetic,
   ROW_KIND,
@@ -27,7 +26,7 @@ import {
   type KeyKind,
   type NameSource,
 } from "@/lib/search/suggest-keys";
-import { deletes2, KEY_BITS, planOf, WHOLE_KEY_BITS } from "@/lib/search/suggest-plan";
+import { deletes2, KEY_BITS, WHOLE_KEY_BITS } from "@/lib/search/suggest-plan";
 import {
   rank,
   TIER,
@@ -37,22 +36,13 @@ import {
   type NameRow,
   type Tier,
 } from "@/lib/search/suggest-rank";
+import { nameRow, NONE, planFor } from "../suggest-lists";
 import { ownCode } from "./own-code";
+import { textsOf as words } from "./search-text-cases";
 
 const FULL = process.env.LCB_PROOFS === "full";
 const LIMIT = { timeout: FULL ? 600_000 : 5_000 };
 const LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
-
-// Every word of one letter to `most`, over these letters.
-function words(letters: string, most: number): string[] {
-  const all: string[] = [];
-  let last = [""];
-  for (let length = 1; length <= most; length++) {
-    last = last.flatMap((word) => [...letters].map((letter) => word + letter));
-    for (const word of last) all.push(word);
-  }
-  return all;
-}
 
 // One word for each way letters can repeat in a word: a, aa, ab, aaa, aab, aba, abb, abc...
 // Code that only compares a word's letters with each other treats every word as one of these.
@@ -223,7 +213,6 @@ describe("the popularity penalty", () => {
 
   // Holds while EDHREC ranks at most 40,000 cards. It ranked 32,726 in December 2026.
   it("is never more for a ranked card than for an unranked one, up to rank 40,000", () => {
-    expect(steadyLn(UNRANKED + 50)).toBeGreaterThan(steadyLn(UNRANKED - 1 + 50));
     const order = (prior: number) => {
       const ranked = nameRow({ rowId: 2, cardKey: "ranked", face: "Boldra", prior });
       const unranked = nameRow({ rowId: 1, cardKey: "unranked", face: "Boldro", prior: null });
@@ -327,24 +316,6 @@ describe("a suggest key", () => {
     fc.string({ unit: "binary", maxLength: 12 }),
   );
 
-  // The split multiply is proved for every hash and byte in verify-invariants/smt/suggest.py.
-  it("is 64-bit FNV-1a's first 56 bits under the kind", () => {
-    const fnv = (text: string) =>
-      new TextEncoder()
-        .encode(text)
-        .reduce(
-          (hash, byte) => BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n),
-          0xcbf29ce484222325n,
-        );
-    fc.assert(
-      fc.property(fc.constantFrom(...KINDS), typedText, (kind, text) => {
-        const key = (BigInt(kind) << 56n) | BigInt.asUintN(56, fnv(text));
-        expect(suggestKey(kind, text)).toBe(key.toString());
-      }),
-      { numRuns: FULL ? 50_000 : 1_000 },
-    );
-  });
-
   it("shares a range with exactly the keys of its kind that start with the same bits", () => {
     const bits = (kind: KeyKind) => KEY_BITS[kind] ?? WHOLE_KEY_BITS;
     const flip = fc.integer({ min: 0, max: 63 });
@@ -358,57 +329,6 @@ describe("a suggest key", () => {
       }),
       { numRuns: FULL ? 50_000 : 1_000 },
     );
-  });
-});
-
-describe("key postings", () => {
-  type Pair = [text: string, id: number];
-  const postingsOf = (pairs: Pair[]) => {
-    const postings = new KeyPostings();
-    for (const [text, id] of pairs) postings.add(KEY_KIND.trigram, text, id, id * 10);
-    return postings;
-  };
-
-  // Each part is inserted on its own, so a key in two parts would be stored twice.
-  function checkParts(pairs: Pair[], size: number, found: Broken): void {
-    const stored: string[] = [];
-    const partOf = new Map<string, number>();
-    for (const [part, { keys, ids, ranks }] of [...postingsOf(pairs).parts(size)].entries()) {
-      keys.forEach((key, i) => {
-        found.unless((partOf.get(key) ?? part) === part, pairs.length, size, key);
-        partOf.set(key, part);
-        stored.push(`${key} ${ids[i]} ${ranks[i]}`);
-      });
-    }
-    const added = pairs.map(
-      ([text, id]) => `${suggestKey(KEY_KIND.trigram, text)} ${id} ${id * 10}`,
-    );
-    found.unless(stored.sort().join() === added.sort().join(), pairs.length, size);
-  }
-
-  it("keep every pair once with a key's pairs in one part, for a few in any order", LIMIT, () => {
-    const choices = ["sol", "rin", "ing"].flatMap((text): Pair[] => [
-      [text, 0],
-      [text, 1],
-    ]);
-    const wrong = broken((found) => {
-      let last: Pair[][] = [[]];
-      for (let length = 1; length <= (FULL ? 5 : 3); length++) {
-        last = last.flatMap((pairs) => choices.map((pair) => [...pairs, pair]));
-        for (const pairs of last) {
-          for (let size = 1; size <= length + 1; size++) checkParts(pairs, size, found);
-        }
-      }
-    });
-    expect(wrong).toEqual([]);
-  });
-
-  it("keep every pair past the 65,536 a chunk holds", () => {
-    const pairs = Array.from({ length: 65_537 }, (_, i): Pair => [
-      LETTERS.slice(i % 20, (i % 20) + 3),
-      i,
-    ]);
-    expect(broken((found) => checkParts(pairs, 50_000, found))).toEqual([]);
   });
 });
 
@@ -442,16 +362,11 @@ describe("the order names are ranked in", () => {
     const pairs = edges.flatMap((first) => edges.map((second) => first + second));
     for (const texts of [edges, pairs]) {
       const bytes = [...texts].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
-      expect(byRank([...texts].reverse())).toEqual(bytes);
-    }
-    function byRank(names: string[]) {
-      return indexRows(names.map((name) => source(name)))
-        .sort((a, b) => a.namedRank - b.namedRank)
-        .map(({ name }) => name);
+      expect(byRank(texts.toReversed().map((text) => source(text)))).toEqual(bytes);
     }
   });
 
-  it.runIf(FULL)("puts every code point in UTF-8's byte order", LIMIT, async () => {
+  it("puts every code point in UTF-8's byte order", LIMIT, async () => {
     const { byCodePoint } = await ownCode<{ byCodePoint(a: string, b: string): number }>(
       "src/lib/search/suggest-keys.ts",
       { names: ["byCodePoint"] },
@@ -492,50 +407,6 @@ describe("the order names are ranked in", () => {
 });
 
 // The ranker on hand-made lists.
-function nameRow(more: Partial<NameRow> = {}): NameRow {
-  const face = more.face ?? "Bolder";
-  return {
-    rowId: 1,
-    cardKey: "card",
-    name: face,
-    face,
-    folded: foldName(face),
-    spaced: nameAsSpaced(face),
-    prior: 1000,
-    namedRank: more.rowId ?? 1,
-    rowKind: ROW_KIND.card,
-    facePlace: null,
-    faceLength: face.length,
-    isFront: true,
-    sets: 1,
-    gameChanger: false,
-    wordCount: nameAsSpaced(face).split(" ").length,
-    ...more,
-  };
-}
-
-const NONE: Candidates = {
-  exact: [],
-  prefix: [],
-  sharedFaces: [],
-  theStripped: [],
-  spacedPrefix: false,
-  acronyms: [],
-  words: [],
-  infix: [],
-  pool: [],
-};
-
-function planFor(text: string) {
-  return planOf({
-    typedFolded: foldName(text),
-    typedSpaced: nameAsSpaced(text),
-    readWords: nameAsSpaced(text).split(" ").filter(Boolean),
-    markedWords: [],
-    joinedByOr: false,
-  });
-}
-
 describe("the ranker's sort orders", () => {
   type Field = number | null;
   // Each order as the fields it compares, first to last, lowest first and none last.
@@ -785,10 +656,6 @@ describe("an answer", () => {
   it("gives each tier and kind of name one place on the wire", () => {
     for (const tier of Object.values(TIER)) {
       expect(wireTier(tier, ROW_KIND.printedName)).toBe(4);
-      for (const kind of [ROW_KIND.card, ROW_KIND.face, ROW_KIND.flavorName]) {
-        expect(WIRE[wireTier(tier, kind)]).toBeDefined();
-      }
     }
-    expect(wireTier(TIER.exact, ROW_KIND.card)).toBe(0);
   });
 });

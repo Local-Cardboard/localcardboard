@@ -1,41 +1,15 @@
 import fc from "fast-check";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { search, type SearchWarning } from "@/db/search/engine";
 import { readSearch } from "@/lib/search/reader";
-import {
-  openTestDatabase,
-  resetScryfall,
-  resetShops,
-  type TestDatabase,
-  watchDatabaseWrites,
-  type WatchedDatabase,
-} from "./db";
-import { expectPlaced } from "./search-data";
-import { loadPrintings, searchLines } from "./search-fixtures";
+import { database, expectPlaced, searchData } from "./search-data";
+import { searchLines } from "./search-fixtures";
 
 // Where each warning sits in the search text (#179), so M5's page can mark the word:
 // an ignored term, a skipped stretch, a display option a later one replaces, and a term
 // search keeps that matches nothing (shop:).
 
-let database: TestDatabase;
-let writes: WatchedDatabase;
-
-const load = async () => {
-  await resetShops(database);
-  await resetScryfall(database);
-  await loadPrintings(database, searchLines);
-};
-
-beforeAll(async () => {
-  database = await openTestDatabase();
-  writes = await watchDatabaseWrites(database);
-});
-
-beforeEach(() => writes.loadUnlessHeld(load));
-
-afterAll(async () => {
-  await database.close();
-});
+searchData({ printings: searchLines, control: "Shock" });
 
 // The search's warnings, refused or not, each checked to sit where its text is.
 async function warnings(text: string): Promise<SearchWarning[]> {

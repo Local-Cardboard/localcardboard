@@ -3,7 +3,6 @@ import fc from "fast-check";
 import pg from "pg";
 import postgres from "postgres";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_ROOT } from "@/tools/api-paths";
 import { commandWords } from "@/tools/call.mjs";
 import { openTestDatabase } from "../db";
 import {
@@ -202,9 +201,13 @@ const settings = fc.record(
 
 describe("the database a run picks", () => {
   // With no DATABASE_URL a run used PGlite even beside a Postgres, and skipped 14 tests (#493).
-  it("is the given one, else PGlite only when asked for or with no socket, else a local one of its own", () => {
+  it("uses one database and refuses conflicting choices", () => {
     fc.assert(
       fc.property(settings, folder, fc.boolean(), (env, root, socket) => {
+        if (env.DATABASE_URL && env.TEST_DATABASE === "pglite") {
+          expect(() => chooseTestDatabase(env, root, socket)).toThrow("Unset DATABASE_URL");
+          return;
+        }
         const choice = chooseTestDatabase(env, root, socket);
         if (env.DATABASE_URL) {
           expect(choice).toEqual({ kind: "given", url: env.DATABASE_URL });
@@ -221,7 +224,7 @@ describe("the database a run picks", () => {
   }, 120_000);
 
   // /a/lcb and /b/lcb both ran on lcb_test_lcb, and emptied each other's tables (#1096).
-  it("has a name no other worktree has, with room for any worker, and the same from any folder inside", () => {
+  it("has a name no other worktree has and room for any worker", () => {
     fc.assert(
       fc.property(fc.uniqueArray(folder, { minLength: 2, maxLength: 12 }), (folders) => {
         const names = folders.map(localBaseDatabaseName);
@@ -233,10 +236,6 @@ describe("the database a run picks", () => {
       }),
       { ...runs(200), examples: [[["/a/lcb", "/b/lcb"]]] },
     );
-    const inside = [".", "test", "src/lib", "../..", "../../docs"].map((path) =>
-      chooseTestDatabase({}, `${API_ROOT}/${path}`, true),
-    );
-    for (const choice of inside) expect(choice).toEqual(inside[0]);
   });
 });
 

@@ -272,11 +272,13 @@ async function publish({ out, socket, binary }: Target, automatic = false) {
   });
 }
 
-if (import.meta.main) {
+/** @internal Exported for tests. */
+export async function runPublishCli(argv: readonly string[]): Promise<void> {
   try {
     const {
       values: { out, socket, binary },
     } = parseArgs({
+      args: [...argv],
       options: {
         out: { type: "string" },
         socket: { type: "string" },
@@ -289,4 +291,8 @@ if (import.meta.main) {
     console.error(`searchd:publish: ${errorMessage(error)}`);
     process.exitCode = 1;
   }
+}
+
+if (import.meta.main) {
+  await runPublishCli(process.argv.slice(2));
 }

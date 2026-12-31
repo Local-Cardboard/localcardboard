@@ -92,6 +92,9 @@ export function chooseTestDatabase(
 ): TestDatabaseChoice {
   if (env.DATABASE_URL) {
     assertSafeTestDatabase(env.DATABASE_URL);
+    if (env.TEST_DATABASE === "pglite") {
+      throw new Error("Unset DATABASE_URL to run PGlite, or unset TEST_DATABASE to use Postgres");
+    }
     return { kind: "given", url: env.DATABASE_URL };
   }
   if (env.TEST_DATABASE === "pglite" || !localSocketExists) return { kind: "pglite" };

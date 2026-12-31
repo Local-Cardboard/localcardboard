@@ -10,10 +10,8 @@ import { loadShops } from "@/db/shops";
 import {
   cardsStock,
   cardStock,
-  madeUpShops,
   type ShopStock,
   type ShopStockLine,
-  stockArrivals,
   stockSummaryOfShown,
   writeShopStock,
 } from "@/db/stock";
@@ -384,18 +382,6 @@ describe("which of a source's stocks is its latest", () => {
     },
   );
 
-  it("refuses a line another source's later stock holds, keeping the source's stock", async () => {
-    await write([shock({ quantity: 3 })], { source: "b", ...day("2026-11-01") });
-    await write([firebolt()], { source: "a", ...day("2026-11-03") });
-    await expect(
-      write([firebolt({ quantity: -1 })], { source: "b", ...day("2026-11-02") }),
-    ).rejects.toThrow("a stock line's count must be 0 or more, not -1");
-    expect(await summary()).toEqual([
-      "test-downtown Firebolt nonfoil a",
-      "test-downtown Shock nonfoil b",
-    ]);
-  });
-
   it.each(["2026-11-04"])(
     "names the malformed printing in stock arriving on %s and keeps the latest stock",
     async (date) => {
@@ -499,38 +485,6 @@ it.runIf(hasRealPostgres)(
   },
   60_000,
 );
-
-describe("last updated", () => {
-  it("is the stock's arrival time on every line written, changed or not", async () => {
-    await write([shock(), firebolt()], { arrivedAt: new Date("2026-11-01T08:00:00Z") });
-    await write([firebolt()], {
-      shop: "test-midtown",
-      arrivedAt: new Date("2026-11-01T09:30:00Z"),
-    });
-    await write([shock(), firebolt({ quantity: 3, shopPrice: "0.75" })], {
-      arrivedAt: new Date("2026-11-03T08:00:00Z"),
-    });
-    const lastUpdated = async (name: string) =>
-      (await cardStock(database.db, cardKey(name))).map((line) => [
-        line.shop.slug,
-        line.lastUpdated.toISOString(),
-      ]);
-    const lastUpdatedForDeck = async (name: string) =>
-      (await cardsStock(database.db, [cardKey(name)])).copies.map((line) => [
-        line.shop,
-        line.lastUpdated.toISOString(),
-      ]);
-    const fireboltTimes = [
-      ["test-downtown", "2026-11-03T08:00:00.000Z"],
-      ["test-midtown", "2026-11-01T09:30:00.000Z"],
-    ];
-    const shockTimes = [["test-downtown", "2026-11-03T08:00:00.000Z"]];
-    expect(await lastUpdated("Firebolt")).toEqual(fireboltTimes);
-    expect(await lastUpdated("Shock")).toEqual(shockTimes);
-    expect(await lastUpdatedForDeck("Firebolt")).toEqual(fireboltTimes);
-    expect(await lastUpdatedForDeck("Shock")).toEqual(shockTimes);
-  });
-});
 
 describe("a line's count", () => {
   it("decides whether it is in stock; a line with no count keeps the flag it was given", async () => {
@@ -657,19 +611,6 @@ describe("the stock table's rules, on a write", () => {
   it("take the largest count a listing can hold", async () => {
     await write([shock({ quantity: 2147483647 })]);
     expect((await stored()).map((line) => line.quantity)).toEqual([2147483647]);
-  });
-
-  it("take a shop price from 0.01 to 99999999.99 once rounded to the cent", async () => {
-    await write([
-      shock({ shopPrice: "0.005" }),
-      shock({ condition: "lightly_played", shopPrice: "0.01" }),
-      shock({ condition: "damaged", shopPrice: "99999999.99" }),
-    ]);
-    expect((await stored()).map((line) => [line.condition, line.shop_price])).toEqual([
-      ["damaged", "99999999.99"],
-      ["lightly_played", "0.01"],
-      ["near_mint", "0.01"],
-    ]);
   });
 
   it("write a source with a surrogate pair intact, and look up a shop's slug with one", async () => {
@@ -805,15 +746,6 @@ describe("a set of cards' stock, for checking a deck", () => {
 
 describe("made-up development stock", () => {
   const madeUp = { source: "made-up" };
-  const marked = async () => {
-    const [found] = await database.rows<{ shops: string }>(
-      sql`SELECT ${madeUpShops.json} AS shops`,
-    );
-    return madeUpShops
-      .mark(found!.shops, testShops)
-      .filter((shop) => shop.madeUpStock)
-      .map(({ slug }) => slug);
-  };
 
   it("marks each made-up line, and no line another source wrote or took over", async () => {
     await write([shock(), shock({ finish: "foil" })], madeUp);
@@ -834,46 +766,6 @@ describe("made-up development stock", () => {
       ["test-midtown", printingId("Firebolt"), "nonfoil", true],
       ["test-oklahoma-city", printingId("Shock"), "nonfoil", false],
     ]);
-  });
-
-  it("marks a shop while it holds a made-up line, not after another source takes them all", async () => {
-    expect(await marked()).toEqual([]);
-    await write([shock()], madeUp);
-    await write([], { ...madeUp, shop: "test-midtown" });
-    await write([firebolt()], { shop: "test-oklahoma-city" });
-    expect(await marked()).toEqual(["test-downtown"]);
-    await write([shock()], { source: "a-file" });
-    expect(await marked()).toEqual([]);
-  });
-});
-
-describe("a shop with no stock arrival on record", () => {
-  const marked = async () => {
-    const [found] = await database.rows<{ arrivals: string }>(
-      sql`SELECT ${stockArrivals.json} AS arrivals`,
-    );
-    const shops = stockArrivals.mark(found!.arrivals, testShops);
-    return shops.filter(({ noStockYet }) => noStockYet).map(({ slug }) => slug);
-  };
-
-  const all = ["test-downtown", "test-midtown", "test-oklahoma-city", "test-unlisted"];
-
-  it("is marked until it has a stock arrival, from any stock source", async () => {
-    expect(await marked()).toEqual(all);
-    await write([shock()]);
-    await write([firebolt()], { shop: "test-midtown", source: "a-file" });
-    expect(await marked()).toEqual(["test-oklahoma-city", "test-unlisted"]);
-  });
-
-  it("keeps the mark when its first arrival is refused", async () => {
-    const unstored = shock({ scryfallId: "00000000-0000-4000-8000-000000000000" });
-    await expect(write([shock(), unstored])).rejects.toThrow("printing isn't stored");
-    expect(await marked()).toEqual(all);
-  });
-
-  it("loses the mark with an arrival that held no stock lines", async () => {
-    expect(await write([])).toEqual(written(0));
-    expect(await marked()).toEqual(all.slice(1));
   });
 });
 

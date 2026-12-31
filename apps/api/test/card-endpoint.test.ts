@@ -8,6 +8,7 @@ import type { CardResponse } from "@/lib/contract";
 import { getDatabaseUrl } from "@/lib/env";
 import { inContract } from "./contract-check";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { lockWaits, waitingOnLock } from "./import-helpers";
 import { FIXTURE_DATE } from "./mtgjson-fixtures";
 import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 import {
@@ -108,21 +109,16 @@ describe.runIf(hasRealPostgres)("a card page whose players leave", () => {
       // Open all four connections first, so the locked reads below only wait for the lock.
       expect(await statuses([ask(), ask(), ask(), ask()])).toEqual([200, 200, 200, 200]);
       const other = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
-      const waitingOnLock = () => other`SELECT 1 FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
       const leaving = new AbortController();
       try {
         await other.begin(async (tx) => {
           await tx`LOCK TABLE card_printing IN ACCESS EXCLUSIVE MODE`;
           const answers = [1, 2, 3, 4].map(() => ask(leaving.signal));
-          await vi.waitFor(async () => expect(await waitingOnLock()).toHaveLength(4), {
-            timeout: 900,
-            interval: 10,
-          });
+          await lockWaits(other, 4, 900);
           leaving.abort();
           expect(await statuses(answers)).toEqual([499, 499, 499, 499]);
           // The lock is still held, so a statement left running would still wait on it.
-          expect(await waitingOnLock()).toEqual([]);
+          expect(await waitingOnLock(other)).toEqual([]);
         });
         const next = performance.now();
         expect(await statuses([ask(), ask(), ask(), ask()])).toEqual([200, 200, 200, 200]);

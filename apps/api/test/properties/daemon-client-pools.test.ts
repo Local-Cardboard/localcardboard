@@ -12,34 +12,19 @@ import { GET as setSymbol } from "@/app/api/set-symbols/[file]/route";
 import { GET as shops } from "@/app/api/shops/route";
 import { GET as suggest } from "@/app/api/suggest/route";
 import { answerCard } from "@/db/card-endpoint";
-import { refreshCardNames } from "@/db/card-names";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
 import { answerGo } from "@/db/go-endpoint";
 import { isTimedOut, readsBefore, readSnapshot, rows, writeBefore, type Db } from "@/db/query";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
-import { loadShops } from "@/db/shops";
 import { answerShops } from "@/db/shops-endpoint";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { getDatabaseUrl, InvalidSetting } from "@/lib/env";
 import type { Answer } from "@/lib/request-log";
-import {
-  hasRealPostgres,
-  openTestDatabase,
-  resetScryfall,
-  resetShops,
-  type TestDatabase,
-} from "../db";
-import {
-  loadPrintings,
-  loadStock,
-  printingId,
-  searchLine,
-  searchLines,
-  testShops,
-} from "../search-fixtures";
+import { hasRealPostgres, openTestDatabase, type TestDatabase } from "../db";
+import { loadShopsWithStock, printingId, searchLine } from "../search-fixtures";
 import { finish } from "./daemon-client-readers";
 import { runs } from "./runs";
 
@@ -222,16 +207,7 @@ describe.runIf(hasRealPostgres)("a request that reads Postgres", () => {
 
   beforeAll(async () => {
     database = await openTestDatabase();
-    await resetShops(database);
-    await resetScryfall(database);
-    const listed = testShops.map((entry) => ({
-      ...entry,
-      website: `https://${entry.slug}.example/`,
-    }));
-    await loadShops(database.db, listed);
-    await loadPrintings(database, searchLines);
-    await refreshCardNames(database.db);
-    await loadStock(database, [{ shop: "test-downtown", scryfallId: BOLT }]);
+    await loadShopsWithStock(database);
   });
 
   beforeEach(() => {

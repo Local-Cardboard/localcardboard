@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { PgDialect } from "drizzle-orm/pg-core";
 import fc from "fast-check";
@@ -10,7 +9,7 @@ import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import { findWrittenCards, writtenCards, type WrittenCard } from "@/db/written-cards";
 import { checkDeck } from "@/lib/deck/check";
-import { deckListShape, type DeckEntry, type DeckList } from "@/lib/deck/deck-list";
+import { deckListShape, type DeckEntry } from "@/lib/deck/deck-list";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import {
   hasRealPostgres,
@@ -19,17 +18,19 @@ import {
   resetShops,
   type TestDatabase,
 } from "../db";
-import { testShop } from "../fixtures";
+import { deckOf, testShop } from "../fixtures";
 import {
   extrasLines,
   loadPrintings,
   loadStock,
   printingId,
   searchLines,
+  stockLine,
   testShops,
 } from "../search-fixtures";
 import { TIME_TO_SHRINK } from "./deck-clock";
 import { runs } from "./runs";
+import { storable } from "./shops-stock-helpers";
 
 vi.setConfig({ testTimeout: TIME_TO_SHRINK });
 
@@ -37,8 +38,6 @@ let database: TestDatabase;
 
 beforeAll(async () => {
   database = await openTestDatabase();
-  // As the site sets it: compiling these statements can take longer than running them.
-  await database.rows(sql`SET jit = off`);
   await resetShops(database);
   await resetScryfall(database);
   await loadShops(database.db, testShops);
@@ -54,11 +53,6 @@ afterAll(async () => {
   await database.close();
 });
 
-const deckOf = (entries: DeckEntry[]): DeckList => ({
-  source: { kind: "paste" },
-  entries,
-  leftOut: [],
-});
 const shocks = deckOf([
   { section: "main", quantity: 4, name: "Shock", scryfallId: printingId("Shock") },
 ]);
@@ -117,16 +111,7 @@ describe.runIf(hasRealPostgres)("a deck check while shops and their stock change
         shop,
         source: "test",
         arrivedAt: new Date(++arrival),
-        lines: [
-          {
-            scryfallId: printingId("Shock"),
-            finish: "nonfoil",
-            condition: "near_mint",
-            lang: "en",
-            quantity: copies,
-            shopPrice: "1.00",
-          },
-        ],
+        lines: [stockLine(printingId("Shock"), { quantity: copies })],
       });
     });
 
@@ -311,13 +296,10 @@ describe("a deck list's text", () => {
           setCode ?? "",
           collectorNumber ?? "",
         ]);
-        // Half of a surrogate pair doesn't survive UTF-8.
-        const storable = sent.every(
-          (value) => Buffer.from(value).toString() === value && !value.includes("\0"),
-        );
+        const allStorable = sent.every(storable);
         const named = entries.every(({ name }) => name.trim() !== "");
         const deck = deckListShape.safeParse(deckOf(entries));
-        expect(deck.success).toBe(storable && named);
+        expect(deck.success).toBe(allStorable && named);
         seen[deck.success ? "accepted" : "refused"]++;
 
         // The same text as a pasted list, whose lines left out are never looked up.

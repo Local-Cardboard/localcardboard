@@ -2,23 +2,21 @@ import { setTimeout as delay } from "node:timers/promises";
 import { sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeadlineExceeded, type Db } from "@/db/query";
 import type { moxfieldPace } from "@/db/schema";
 import type { MoxfieldAnswer } from "@/lib/http-client/moxfield";
 import { callMoxfield, moxfieldSaves, resetMoxfieldGate } from "@/lib/moxfield/gate";
 import { claimMoxfieldSlot } from "@/lib/moxfield/pace";
-import { hasRealPostgres, openTestDatabase, type TestDatabase } from "./db";
+import { hasRealPostgres } from "./db";
+import { withTestDatabase } from "./import-helpers";
 import { DECK_ID } from "./moxfield-stand-in";
 import { waitOnSetTimeout } from "./proofs/deck-explore";
 
 // The gate in front of Moxfield while Postgres fails it. No request leaves this file: `send`
 // is made up.
 
-let database: TestDatabase;
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
+const database = withTestDatabase();
 beforeEach(async () => {
   resetMoxfieldGate();
   await database.rows(sql`TRUNCATE moxfield_pace`);
@@ -29,7 +27,6 @@ afterEach(() => {
 });
 afterAll(async () => {
   await database.rows(sql`TRUNCATE moxfield_pace`);
-  await database.close();
 });
 
 const limited = async (): Promise<MoxfieldAnswer> => ({ kind: "limited", retryAfterMs: undefined });
@@ -217,8 +214,7 @@ describe("a player's deck link", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     // The reservation is stored at once, and the connection falls silent before saying so. Then
     // giving it back fails twice.
-    let confirm = () => {};
-    const silent = new Promise<void>((resolve) => (confirm = resolve));
+    const { promise: silent, resolve: confirm } = Promise.withResolvers<void>();
     let claims = 0;
     const transaction = async (...work: Parameters<Db["transaction"]>) => {
       const claimed = await database.db.transaction(...work);
@@ -244,10 +240,8 @@ describe("a player's deck link", () => {
 });
 
 it("reserves nothing when Postgres answers the reservation after its caller stopped waiting", async () => {
-  let reserved = () => {};
-  const reserving = new Promise<void>((resolve) => (reserved = resolve));
-  let reply = () => {};
-  const silent = new Promise<void>((resolve) => (reply = resolve));
+  const { promise: reserving, resolve: reserved } = Promise.withResolvers<void>();
+  const { promise: silent, resolve: reply } = Promise.withResolvers<void>();
   let ended: Promise<unknown> | undefined;
   const transaction = (...[work, options]: Parameters<Db["transaction"]>) => {
     const result = database.db.transaction((tx) => {
@@ -284,10 +278,7 @@ it("reserves nothing when Postgres answers the reservation after its caller stop
 describe.runIf(hasRealPostgres)("a claim on the pacing row", () => {
   it("ends at its time limit while another session holds the row, and then reserves nothing", async () => {
     await database.rows(sql`INSERT INTO moxfield_pace (id) VALUES (1)`);
-    const [found] = await database.rows<{ name: string }>(sql`SELECT current_database() AS name`);
-    const url = new URL(process.env.DATABASE_URL!);
-    url.pathname = `/${found!.name}`;
-    const client = postgres(url.href, { max: 1, onnotice: () => {} });
+    const client = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
     const claim = (ms: number) => claimMoxfieldSlot(drizzle({ client }), performance.now() + ms);
     try {
       await client`SELECT 1`;

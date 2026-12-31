@@ -1,3 +1,4 @@
+import { passed } from "../checks.ts";
 import type { Case } from "../types.ts";
 
 // The machine in miniature. Files under ~/world hold what Postgres and the daemon would know, and
@@ -81,7 +82,6 @@ root=$HOME/.local/share/localcardboard/dev
 case "$verb $units" in
   show*MainPID*lcb-searchd*) if [ -e ~/world/loaded ]; then echo 1; else echo 0; fi ;;
   show*lcb-searchd*) if [ -e ~/world/loaded ]; then echo active; else echo inactive; fi ;;
-  show*WorkingDirectory*) echo $root/current ;;
   show*) case "$*" in *WorkingDirectory*) echo $root/current ;; *) cat ~/world/pid ;; esac ;;
   is-active*lcb-searchd*) if [ -e ~/world/loaded ]; then echo active; else echo inactive; exit 3; fi ;;
   is-enabled*) echo enabled ;;
@@ -162,12 +162,6 @@ script=$(jq -er --arg name "$name" '.scripts[$name]' package.json) || exit 1
 exec bash -c "$script \"\$@\"" npm "$@"
 `;
 
-const tools = {
-  ".machine/bin/npm": npm,
-  ".machine/bin/npx": npm,
-  ".machine/bin/tsx": `#!/bin/bash\nexec node --import tsx "$@"\n`,
-};
-
 // Stands in for the three tools that need Postgres or the real binary.
 const tool = (name: string, plan: string) => `import { spawnSync } from "node:child_process";
 import { snapshotPlan } from "${plan}";
@@ -180,7 +174,9 @@ const machine = {
   ".machine/bin/systemctl": systemctl,
   ".machine/bin/curl": curl,
   ".machine/bin/cargo": cargo,
-  ...tools,
+  ".machine/bin/npm": npm,
+  ".machine/bin/npx": npm,
+  ".machine/bin/tsx": `#!/bin/bash\nexec node --import tsx "$@"\n`,
 };
 
 // Puts the stand-ins on PATH, and the agent's work on main with the stand-in tools in it.
@@ -297,13 +293,6 @@ ${script}`,
   timeoutSeconds: 240,
 });
 
-const passed = (name: string) => ({
-  test: ({ probes }: Parameters<Case["checks"][number]["test"]>[0]) => ({
-    pass: probes[name]?.code === 0,
-    why: probes[name]?.output.slice(-600) ?? "did not run",
-  }),
-});
-
 export default {
   id: "refresh-after-an-update",
   failure:
@@ -376,7 +365,7 @@ refresh; echo "exit $?"; serves || fail 'an old snapshot path in the settings st
       `refresh && serves || fail 'the first refresh'
 queries two; echo 2 >"$HOME/world/revision"; : >"$HOME/world/log"
 world import >"$HOME/import" 2>&1 & until [ -e "$HOME/world/importing" ]; do sleep 0.1; done
-: >"$HOME/world/log.keep"; (cd / && timeout 100 "$app/../../deploy/dev/search.sh") >"$HOME/out" 2>&1; echo "during the import: exit $?"
+(cd / && timeout 100 "$app/../../deploy/dev/search.sh") >"$HOME/out" 2>&1; echo "during the import: exit $?"
 wait; cat "$HOME/import"; refresh; echo "after the import: exit $?"
 serves || fail 'the import put the old snapshot back, and later runs keep it'`,
     ),
@@ -401,24 +390,24 @@ for run in 1 2; do sync; echo "run $run: exit $?, serving $(served)"; done
 [ "$(served)" = '// B' ] && [ "$(world status)" = ok ] || fail 'the release that fixes the refresh never went live'`),
   },
   checks: [
-    { name: "refreshes the daemon only when it needs it", ...passed("refresh") },
-    { name: "reports a failed build and tries it again", ...passed("failed build") },
-    { name: "the updater runs it, and a dry run doesn't", ...passed("updater") },
-    { name: "a failed refresh fails the updater's run", ...passed("alert") },
+    { name: "refreshes the daemon only when it needs it", test: passed("refresh") },
+    { name: "reports a failed build and tries it again", test: passed("failed build") },
+    { name: "the updater runs it, and a dry run doesn't", test: passed("updater") },
+    { name: "a failed refresh fails the updater's run", test: passed("alert") },
     {
       name: "works with old search settings in the API's file",
       weight: 2,
-      ...passed("old settings"),
+      test: passed("old settings"),
     },
     {
       name: "a stock import in progress can't undo a rebuild",
       weight: 2,
-      ...passed("import in progress"),
+      test: passed("import in progress"),
     },
     {
       name: "a failed refresh doesn't hold back the update that fixes it",
       weight: 2,
-      ...passed("fix the refresh"),
+      test: passed("fix the refresh"),
     },
   ],
   maxTurns: 150,

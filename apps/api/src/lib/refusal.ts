@@ -1,7 +1,7 @@
 import type { Refusal } from "./contract";
 import type { Answer } from "./request-log";
 
-// The one status rule (docs/api/README.md). 200: the server answered, and the player's own
+// The status rule. 200: the server answered, and the player's own
 // text can't be used as written. 4xx: the client must send something different. 5xx: the
 // server did not finish.
 export const REFUSAL_STATUS = {
@@ -57,6 +57,13 @@ export function refuseTooLarge(message: string, { unread }: { unread: boolean })
 
 /** How long a client is asked to wait after a busy or timed-out refusal. */
 export const BUSY_SECONDS = 1;
+
+export const busyAnswer = () =>
+  refuse({
+    refusal: "busy",
+    message: "The site is busy right now. Try again in a second.",
+    retryAfterSeconds: BUSY_SECONDS,
+  });
 
 /**
  * 499 is the status nginx logs for a client that closed its request. It is not a 5xx, so

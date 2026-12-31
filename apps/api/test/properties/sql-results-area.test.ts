@@ -1,14 +1,10 @@
-import { sql } from "drizzle-orm";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { inArea, isDistance, isOnEarth, parseArea, type Area, type LatLng } from "@/db/geography";
+import { isDistance, isOnEarth, type Area, type LatLng } from "@/db/geography";
 import type { Db } from "@/db/query";
-import { shop } from "@/db/schema";
 import { search } from "@/db/search/engine";
 import { checkDeck } from "@/lib/deck/check";
 import { runs } from "./runs";
-import { emptyCatalogue } from "./sql-results-catalogue";
-import { databaseRuns } from "./sql-results-model";
 
 const METRES_PER_MILE = 1609.344;
 
@@ -56,8 +52,6 @@ function untouched(): { db: Db; asked: () => number } {
   return { db: { execute: refuse, transaction: refuse } as unknown as Db, asked: () => asked };
 }
 
-const here = emptyCatalogue();
-
 describe("a search area", () => {
   it("is taken only with a place on the earth and a distance above 0 in finite metres, and refused before any query (#796)", async () => {
     await fc.assert(
@@ -85,51 +79,6 @@ describe("a search area", () => {
         }
       }),
       runs(300),
-    );
-  });
-
-  it("reads back from its text as typed, or names the half that is wrong (#796)", () => {
-    fc.assert(
-      fc.property(fc.double(), fc.double(), miles, (lat, lng, distance) => {
-        const [place, length] = [`${lat},${lng}`, String(distance)];
-        const read = parseArea(place, length);
-        // As in the text, where -0 is 0.
-        const typed = { lat: Number(String(lat)), lng: Number(String(lng)) };
-        if (!onEarth(typed)) expect(read).toEqual({ invalid: "place", value: place });
-        else if (!isLength(Number(length)))
-          expect(read).toEqual({ invalid: "miles", value: length });
-        else expect(read).toEqual({ area: { place: typed, miles: Number(length) } });
-      }),
-      runs(300),
-    );
-  });
-
-  it("keeps its place in PostGIS, and reaches the shop there and no shop beyond its miles (#796)", async () => {
-    // A degree of latitude is 110.6 km or more. A metre less for rounding.
-    const nearest = (a: number, b: number) => Math.abs(a - b) * 110_500 - 1;
-    await fc.assert(
-      fc.asyncProperty(
-        fc.record({ lat: degrees, lng: degrees }).filter(onEarth),
-        fc.double({ min: -90, max: 90, noNaN: true }),
-        miles.filter(isLength),
-        async (at, other, distance) => {
-          const place = at as LatLng;
-          const reach = inArea(sql`shop.location`, { place, miles: distance as number });
-          const far = { lat: other, lng: place.lng };
-          const [row] = await here.database.rows<{ stored: string; here: boolean; there: boolean }>(
-            sql`SELECT ${sql.param(place, shop.location)} AS stored,
-              (SELECT ${reach} FROM (SELECT ${sql.param(place, shop.location)} AS location) shop) AS here,
-              (SELECT ${reach} FROM (SELECT ${sql.param(far, shop.location)} AS location) shop) AS there`,
-          );
-          const { lat, lng } = shop.location.mapFromDriverValue(row!.stored) as LatLng;
-          // -0 is sent as 0.
-          expect([lat, lng]).toEqual([place.lat + 0, place.lng + 0]);
-          expect(row!.here).toBe(true);
-          const metres = (distance as number) * METRES_PER_MILE;
-          if (nearest(place.lat, other) > metres) expect(row!.there).toBe(false);
-        },
-      ),
-      databaseRuns(60),
     );
   });
 });

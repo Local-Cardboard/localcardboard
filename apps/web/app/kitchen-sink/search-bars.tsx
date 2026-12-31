@@ -21,7 +21,13 @@ export function SearchBars() {
           <SearchBar
             action={page}
             query="(t:goblin or t:elf"
-            error="Add the missing closing bracket, then search again."
+            invalid
+            errorId="search-refusal"
+            alert={
+              <p id="search-refusal" role="alert" className="text-danger">
+                Add the missing closing bracket, then search again.
+              </p>
+            }
           />
         </Cell>
       </div>

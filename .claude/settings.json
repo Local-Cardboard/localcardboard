@@ -40,11 +40,11 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "^mcp__linear__",
+        "matcher": "^mcp__(linear__|t3[-_]code__pull_request_(create|update|respond|review|merge)$)",
         "hooks": [
           {
             "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && node tools/linear-skill-hook.ts",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && node tools/collaboration-hook.ts",
             "timeout": 10
           }
         ]

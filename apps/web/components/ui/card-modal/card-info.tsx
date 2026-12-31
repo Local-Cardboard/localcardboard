@@ -5,7 +5,7 @@ import { Fragment, memo, type ReactNode, useState } from "react";
 import { NoPrice } from "../shop-prices";
 import { useCardFace, useCardSelection, useCardShops } from "./context";
 import { Caret } from "./icon";
-import { label as nameOf } from "./listings";
+import { FORMATS, label as nameOf } from "./listings";
 
 export const textLink = "underline underline-offset-4 hover:decoration-2";
 
@@ -161,7 +161,6 @@ export function Fold({ title, children }: { title: ReactNode; children: ReactNod
   );
 }
 
-const FORMATS = ["standard", "pioneer", "modern", "legacy", "vintage", "commander", "pauper"];
 const LEGALITY: Record<string, string> = {
   legal: "Legal",
   not_legal: "Not legal",

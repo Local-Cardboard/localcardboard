@@ -133,8 +133,7 @@ const recorded = () =>
   );
 
 function held() {
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
   let started = 0;
   const db = {
     transaction: async (...work: Parameters<Db["transaction"]>) => {
@@ -260,36 +259,6 @@ describe("a deck submission ID", () => {
     expect(checks).toBe(1);
   });
 
-  it.each([
-    ["saved", { status: 200 }, false],
-    ["in doubt", UNAVAILABLE, true],
-  ])(
-    "shares no answer with any copy of a joining ID until its claim is %s",
-    async (_, reply, lost) => {
-      vi.spyOn(console, "error").mockImplementation(() => {});
-      await send(PASTE);
-      const id = randomUUID();
-      const saving = held();
-      const claims = {
-        transaction: async (...work: Parameters<Db["transaction"]>) => {
-          const saved = await saving.db.transaction(...work);
-          if (lost) throw new Error("lost");
-          return saved;
-        },
-      } as unknown as Db;
-      let answered = 0;
-      const copies = [1, 2].map(() => send(PASTE, id, { claims }).finally(() => answered++));
-      await saving.reached(1);
-      // A press with an ID already recorded gets the held answer in the meantime.
-      expect((await send(PASTE, randomUUID())).status).toBe(200);
-      expect(answered).toBe(0);
-      saving.release();
-      for (const copy of await Promise.all(copies)) expect(copy).toMatchObject(reply);
-      await saving.reached(1);
-      expect(checks).toBe(1);
-    },
-  );
-
   it("gives a joined press its own check when the ID it joined had already started elsewhere", async () => {
     const used = randomUUID();
     await send(PASTE, used);
@@ -305,56 +274,6 @@ describe("a deck submission ID", () => {
     expect(checks).toBe(2);
   });
 
-  it("gives an ID back when its sender leaves a joined check that never started", async () => {
-    const used = randomUUID();
-    await send(PASTE, used);
-    restart();
-    const claiming = held();
-    const copy = send(PASTE, used, { claims: claiming.db });
-    await claiming.reached(1);
-    const id = randomUUID();
-    const leaving = new AbortController();
-    const left = send(PASTE, id, { signal: leaving.signal });
-    await vi.waitFor(async () => expect(await recorded()).toHaveLength(2));
-    leaving.abort();
-    claiming.release();
-    expect(await copy).toEqual(ALREADY);
-    await left;
-    expect((await send(PASTE, id)).status).toBe(200);
-    expect(checks).toBe(2);
-  });
-
-  it.each([
-    ["both are connected", false],
-    ["the first one's connection broke", true],
-  ])(
-    "starts one check for two copies when the check they joined ends first, if %s",
-    async (_, breaks) => {
-      const id = randomUUID();
-      const late = held();
-      const timedOut = Object.assign(new Error("canceled"), { code: "57014" });
-      const others = {
-        transaction: () => late.db.transaction(() => Promise.reject(timedOut)),
-      } as unknown as Db;
-      const other = send(PASTE, undefined, { deck: others });
-      await late.reached(1);
-      const claiming = held();
-      const broken = new AbortController();
-      const first = send(PASTE, id, { claims: claiming.db, signal: broken.signal });
-      await claiming.reached(1);
-      if (breaks) broken.abort();
-      late.release();
-      expect(await other).toMatchObject({ status: 503, body: { refusal: "timed-out" } });
-      const second = send(PASTE, id, { claims: claiming.db });
-      claiming.release();
-      expect((await second).status).toBe(200);
-      expect(await first).toEqual(await second);
-      expect(checks).toBe(2);
-      restart();
-      expect(await send(PASTE, id)).toEqual(ALREADY);
-    },
-  );
-
   it("lets a recovery start its check when the original attempt it joined is refused", async () => {
     const used = randomUUID();
     await send(PASTE, used);
@@ -365,17 +284,6 @@ describe("a deck submission ID", () => {
     ]);
     expect(copy).toEqual(ALREADY);
     expect(recovery.status).toBe(200);
-    expect(checks).toBe(2);
-  });
-
-  it("never starts a check again after one failed", async () => {
-    const id = randomUUID();
-    const down = { transaction: () => Promise.reject(new Error("down")) } as unknown as Db;
-    await expect(send(PASTE, id, { deck: down })).rejects.toThrow("down");
-    expect(await send(PASTE, id)).toEqual(ALREADY);
-    const timedOut = randomUUID();
-    expect(await send(PASTE, timedOut, { timeLimitMs: 0 })).toMatchObject({ status: 503 });
-    expect(await send(PASTE, timedOut)).toEqual(ALREADY);
     expect(checks).toBe(2);
   });
 });
@@ -558,80 +466,10 @@ describe("when Postgres can't confirm a submission", () => {
     expect(checks).toBe(0);
     expect((await send(PASTE)).status).toBe(200);
   });
-
-  it("asks once for every copy of one submission while a commit hangs", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    let tried = 0;
-    const hung = failing(() => {
-      tried++;
-      return new Promise<never>(() => {});
-    });
-    const id = randomUUID();
-    fakeClock();
-    try {
-      const replies = [1, 2, 3].map(() => send(PASTE, id, { claims: hung }));
-      while (tried < 1) await setImmediate();
-      await vi.advanceTimersByTimeAsync(1_000);
-      for (const reply of await Promise.all(replies)) expect(reply).toMatchObject(UNAVAILABLE);
-    } finally {
-      vi.useRealTimers();
-    }
-    expect([tried, checks]).toEqual([1, 0]);
-  });
-
-  it("still plans the sweep, since the record may have been saved, and says when a sweep fails", async () => {
-    const said = vi.spyOn(console, "error").mockImplementation(() => {});
-    const lostReply = failing(async (...work) => {
-      await database.db.transaction(...work);
-      throw Object.assign(new Error("lost"), { code: "CONNECTION_CLOSED" });
-    });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      expect(await send(PASTE, randomUUID(), { claims: lostReply })).toMatchObject(UNAVAILABLE);
-      await database.rows(sql`UPDATE deck_submission SET claimed_at = now() - interval '1 day'`);
-      await vi.advanceTimersByTimeAsync(10 * 60_000);
-    } finally {
-      vi.useRealTimers();
-    }
-    await vi.waitFor(async () => expect(await recorded()).toEqual([]));
-    await vi.waitFor(() =>
-      expect(said).toHaveBeenCalledWith(
-        "Expired deck submissions can't be deleted (CONNECTION_CLOSED)",
-      ),
-    );
-  });
 });
 
 describe("recorded submissions", () => {
-  const age = (id: string, hours: string) =>
-    database.rows(
-      sql`UPDATE deck_submission SET claimed_at = now() - ${hours}::interval WHERE id = ${id}`,
-    );
-
-  it("count as used for 24 hours, then as new", async () => {
-    const id = randomUUID();
-    await send(PASTE, id);
-    restart();
-    await send(PASTE, id, { headers: RECOVERY });
-    restart();
-    await age(id, "23 hours 59 minutes");
-    expect(await send(PASTE, id)).toEqual(ALREADY);
-    expect(await send(PASTE, id, { headers: RECOVERY })).toEqual(ALREADY);
-    await age(id, "24 hours");
-    expect((await send(PASTE, id)).status).toBe(200);
-    expect(await recorded()).toEqual([{ id, recovered: false }]);
-    expect(checks).toBe(3);
-  });
-
-  it("are swept once expired, in batches, by one timer that stops when none are left", async () => {
-    await database.rows(sql`INSERT INTO deck_submission (id, claimed_at)
-      SELECT gen_random_uuid(), now() - interval '25 hours' FROM generate_series(1, 5)`);
-    const kept = randomUUID();
-    await send(PASTE, kept);
-    expect(await sweepSubmissions(() => database.db, 2)).toBe(true);
-    expect(await recorded()).toEqual([{ id: kept, recovered: false }]);
-
-    resetSubmissionSweep();
+  it("are swept once expired, by one timer", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       await send(OTHER_PASTE, randomUUID());

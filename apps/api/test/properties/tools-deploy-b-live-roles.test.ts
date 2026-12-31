@@ -1,4 +1,4 @@
-// What the server guide and the recovery rehearsal let the live services do in Postgres.
+// What the seed script and the recovery rehearsal let the live services do in Postgres.
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,9 +45,9 @@ const grantsIn = (block: string) =>
     grant.replace(ROLES, `$1 ${own}$2`),
   );
 
-const preparation = cut(repoFile("docs/agents/server.md"), "### Prepare the copy", "\n### ");
+const preparation = repoFile("deploy/check/verify-restore.sh");
 const GRANTS = {
-  "the server guide": grantsIn(cut(preparation, "<<'SQL'\n", "\nSQL")),
+  "the seed script": grantsIn(preparation),
   "the recovery rehearsal": grantsIn(
     cut(repoFile("deploy/check/recover.sh"), "BEGIN;\nGRANT", "\nCOMMIT;"),
   ),
@@ -115,7 +115,7 @@ afterAll(async () => {
 });
 
 let arrivals = 0;
-// Each thing the guide asks a service to do, through the service's own code.
+// Each thing the scripts ask a service to do, through the service's own code.
 const WORK = {
   async "load stock"() {
     const { db } = database;
@@ -209,7 +209,7 @@ async function withGrants(source: keyof typeof GRANTS, check: () => Promise<void
 describe("the rights a rehearsal copy gives", () => {
   // The guide left out the date a publication sets on each import, so publishing failed (#1167).
   it.each([
-    ["the server guide", ["load stock", "publish search", ...SITE]],
+    ["the seed script", ["load stock", "publish search", ...SITE]],
     ["the recovery rehearsal", ["publish search", ...SITE]],
   ] as const)(
     "cover everything %s then asks of the copy, in any order",
@@ -243,7 +243,7 @@ describe("the rights a rehearsal copy gives", () => {
     );
     expect(units.toSorted()).toEqual(Object.keys(WORK_OF).toSorted());
     const names = made.map(({ name }) => name);
-    await withGrants("the server guide", async () => {
+    await withGrants("the seed script", async () => {
       for (const unit of units) {
         const user = /^User=(.+)$/m.exec(repoFile(`deploy/live/${unit}`))?.[1] ?? "root";
         expect(names, unit).toContain(user);

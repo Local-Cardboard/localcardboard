@@ -40,6 +40,19 @@ jobs:
           key: lcb-search-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.*', 'apps/api/searchd/src/**') }}
           lookup-only: true
 
+      - name: Restore Cargo cache
+        if: steps.saved.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/api/searchd/target
+          key: daemon-cache-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock', 'apps/api/searchd/Cargo.toml') }}
+          restore-keys: |
+            daemon-cache-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
+            cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
+
       - name: Build the search daemon
         if: steps.saved.outputs.cache-hit != 'true'
         working-directory: apps/api/searchd
@@ -49,6 +62,7 @@ jobs:
           # to compile, so a shard that builds its own stays at 0.
           CARGO_PROFILE_DEV_OPT_LEVEL: "1"
         run: |
+          rm -f target/debug/lcb-search target/release/lcb-search
           if ! command -v rustup >/dev/null 2>&1; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION"
             export PATH="$HOME/.cargo/bin:$PATH"

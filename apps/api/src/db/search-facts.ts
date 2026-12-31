@@ -53,11 +53,9 @@ export async function markSearchFactsFresh(
   tx: Db,
   kinds: readonly SearchFactsKind[],
 ): Promise<void> {
-  if (kinds.length === 0) return;
-  // Lock in deterministic order ('cards' before 'prices') to avoid deadlocks.
-  const ordered = [...new Set(kinds)].sort();
+  // The rows lock in this order, so callers list 'cards' before 'prices' to avoid deadlocks.
   const values = sql.join(
-    ordered.map((kind) => sql`(${kind}, true)`),
+    kinds.map((kind) => sql`(${kind}, true)`),
     sql`, `,
   );
   await tx.execute(
@@ -219,12 +217,9 @@ export async function refreshSearchFacts(db: Db): Promise<void> {
     // An import may have just populated card_printing without ANALYZE, so avoid
     // nested-loop joins across the whole table.
     await tx.execute(sql`SET LOCAL enable_nestloop = off`);
-    try {
-      await refreshCardSearchFacts(tx);
-      await refreshPrintingSearchFacts(tx);
-    } finally {
-      await tx.execute(sql`SET LOCAL enable_nestloop TO DEFAULT`);
-    }
+    await refreshCardSearchFacts(tx);
+    await refreshPrintingSearchFacts(tx);
+    await tx.execute(sql`SET LOCAL enable_nestloop TO DEFAULT`);
     await markSearchFactsFresh(tx, ["cards", "prices"]);
   });
 }
@@ -237,24 +232,21 @@ export async function refreshSearchFacts(db: Db): Promise<void> {
 export async function refreshCheapestUsd(db: Db): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.execute(sql`SET LOCAL enable_nestloop = off`);
-    try {
-      await tx.execute(sql`
-        WITH cheapest AS (
-          ${cheapestPrintingIds}
-        ),
-        next_flags AS (
-          SELECT f.scryfall_id, (c.scryfall_id IS NOT NULL) AS cheapest_usd
-          FROM ${printingSearchFacts} f
-          LEFT JOIN cheapest c ON c.scryfall_id = f.scryfall_id
-        )
-        UPDATE ${printingSearchFacts} f
-        SET cheapest_usd = n.cheapest_usd
-        FROM next_flags n
-        WHERE f.scryfall_id = n.scryfall_id
-          AND f.cheapest_usd IS DISTINCT FROM n.cheapest_usd`);
-    } finally {
-      await tx.execute(sql`SET LOCAL enable_nestloop TO DEFAULT`);
-    }
+    await tx.execute(sql`
+      WITH cheapest AS (
+        ${cheapestPrintingIds}
+      ),
+      next_flags AS (
+        SELECT f.scryfall_id, (c.scryfall_id IS NOT NULL) AS cheapest_usd
+        FROM ${printingSearchFacts} f
+        LEFT JOIN cheapest c ON c.scryfall_id = f.scryfall_id
+      )
+      UPDATE ${printingSearchFacts} f
+      SET cheapest_usd = n.cheapest_usd
+      FROM next_flags n
+      WHERE f.scryfall_id = n.scryfall_id
+        AND f.cheapest_usd IS DISTINCT FROM n.cheapest_usd`);
+    await tx.execute(sql`SET LOCAL enable_nestloop TO DEFAULT`);
     await markSearchFactsFresh(tx, ["prices"]);
   });
 }

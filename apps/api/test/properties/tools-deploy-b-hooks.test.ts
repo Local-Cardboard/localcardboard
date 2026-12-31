@@ -4,14 +4,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -19,7 +17,7 @@ import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { gitFixtureEnv } from "../git-fixture";
 import { runs } from "./runs";
-import { bash, eachCase, REPO, repoFile } from "./tools-deploy-b-scripts";
+import { bash, eachCase, REPO, repoFile, write } from "./tools-deploy-b-scripts";
 
 const HOOKS = ["pre-commit", "pre-push"] as const;
 const RUNNERS = ["npx", "npm", "bunx", "bun", "pnpm", "yarn"];
@@ -37,11 +35,6 @@ const NEEDS = { "pre-commit": [...RUNS, ...TYPES], "pre-push": TYPES };
 let dir: string;
 let installed: string;
 let path: string;
-
-function write(file: string, content: string): void {
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, content, { mode: 0o755 });
-}
 
 beforeAll(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), "lcb-hooks-")));
@@ -136,7 +129,15 @@ describe("the pre-commit hook", () => {
       execFileSync("git", args, { cwd: dir, env: gitFixtureEnv(), encoding: "utf8" }).trim();
     git("init", "-q", "--bare", repo);
     const blob = git("--git-dir", repo, "hash-object", "-w", "/dev/null");
-    const names = ["a.md", "docs/b.md", "c.ts", "d.css", "e.json"];
+    const names = [
+      "a.md",
+      "docs/b.md",
+      "apps/api/c.ts",
+      "apps/web/w.tsx",
+      "packages/p.ts",
+      "d.css",
+      "e.json",
+    ];
     const FAILS = ["nothing", "next api", "next web", "lint-staged", "guides"] as const;
     const update = (lines: string[]) => {
       const quoted = lines.map((line) => `'${line}'`).join(" ");
@@ -145,6 +146,9 @@ describe("the pre-commit hook", () => {
     const guidesIn = (api: string, own: boolean) =>
       `${own ? `${api}/src/` : ""}tools/check-guides.ts`;
     const entry = (name: string, mode = "100644") => `${mode} ${blob}\t${name}`;
+    const variantPath = (prefix: string, name: string) =>
+      name.includes("/") ? name.replace(/\/([^/]+)$/, `/${prefix}-$1`) : `${prefix}/${name}`;
+    const isJsTs = (name: string) => /\.(?:[cm]?[jt]s|[jt]sx)$/.test(name);
     const env = `export GIT_DIR="${repo}" GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a`;
     const made = await bash(
       `${env}; git read-tree --empty; ${update(names.map((name) => entry(name)))}; git update-ref HEAD $(git commit-tree -m start $(git write-tree))`,
@@ -183,9 +187,9 @@ describe("the pre-commit hook", () => {
             if (web) write(join(folder, "apps/web/package.json"), "{}");
             const lines = touched.flatMap((name) => {
               if (kind === "changes") return [entry(name, "100755")];
-              if (kind === "adds") return [entry(`new/${name}`)];
+              if (kind === "adds") return [entry(variantPath("new", name))];
               const gone = `0 ${"0".repeat(40)}\t${name}`;
-              return kind === "deletes" ? [gone] : [gone, entry(`moved/${name}`)];
+              return kind === "deletes" ? [gone] : [gone, entry(variantPath("moved", name))];
             });
             const failing: Record<string, string> = {
               "next api": `next ${api}`,
@@ -198,19 +202,43 @@ describe("the pre-commit hook", () => {
           },
         );
         for (const { one, folder, status, err } of results) {
-          const { api, web, ownGuides, fails } = one;
-          const steps = [
-            { name: "next api", call: `next typegen ${api}` },
-            ...(web ? [{ name: "next web", call: "next typegen apps/web" }] : []),
-            { name: "lint-staged", call: "lint-staged" },
-            { name: "guides", call: `node ${guidesIn(api, ownGuides)}` },
+          const {
+            api,
+            web,
+            ownGuides,
+            fails,
+            staged: { kind, touched },
+          } = one;
+          const activePaths =
+            kind === "deletes"
+              ? []
+              : touched.map((name) =>
+                  kind === "changes" ? name : variantPath(kind === "adds" ? "new" : "moved", name),
+                );
+          const needWeb = web && activePaths.some((p) => isJsTs(p) && p.startsWith("apps/web/"));
+          const needApi = activePaths.some(
+            (p) =>
+              isJsTs(p) &&
+              (p.startsWith("apps/api/") || (api === "." && !p.startsWith("apps/web/"))),
+          );
+          const typegen = [
+            ...(needApi ? [{ name: "next api", call: `next typegen ${api}` }] : []),
+            ...(needWeb ? [{ name: "next web", call: "next typegen apps/web" }] : []),
           ];
-          const failed = steps.findIndex(({ name }) => name === fails);
-          const ran = failed < 0 ? steps : steps.slice(0, failed + 1);
-          const stopped = failed >= 0 && fails !== "guides";
-          expect(calls(folder), JSON.stringify(one)).toEqual(ran.map(({ call }) => call));
+          const typegenFailed = typegen.some(({ name }) => name === fails);
+          const recorded = calls(folder);
+          expect(recorded.slice(0, typegen.length).sort(), JSON.stringify(one)).toEqual(
+            typegen.map(({ call }) => call).sort(),
+          );
+          const rest = typegenFailed
+            ? []
+            : fails === "lint-staged"
+              ? ["lint-staged"]
+              : ["lint-staged", `node ${guidesIn(api, ownGuides)}`];
+          expect(recorded.slice(typegen.length), JSON.stringify(one)).toEqual(rest);
+          const stopped = typegenFailed || fails === "lint-staged";
           expect({ one, status }).toMatchObject({ status: stopped ? 1 : 0 });
-          expect(err.includes("Guide check failed")).toBe(fails === "guides");
+          expect(err.includes("Guide check failed")).toBe(!stopped && fails === "guides");
         }
       }),
       {
@@ -220,7 +248,27 @@ describe("the pre-commit hook", () => {
             [
               { ...usual, staged: { kind: "changes", touched: ["a.md"] } },
               { ...usual, staged: { kind: "deletes", touched: ["docs/b.md"] } },
-              { ...usual, fails: "lint-staged", staged: { kind: "changes", touched: ["c.ts"] } },
+              { ...usual, staged: { kind: "changes", touched: ["packages/p.ts"] } },
+              { ...usual, api: ".", staged: { kind: "changes", touched: ["packages/p.ts"] } },
+              {
+                ...usual,
+                fails: "lint-staged",
+                staged: { kind: "changes", touched: ["apps/api/c.ts"] },
+              },
+              {
+                ...usual,
+                fails: "next web",
+                staged: { kind: "changes", touched: ["apps/web/w.tsx"] },
+              },
+              {
+                ...usual,
+                staged: { kind: "changes", touched: ["apps/api/c.ts", "apps/web/w.tsx"] },
+              },
+              {
+                ...usual,
+                fails: "next api",
+                staged: { kind: "changes", touched: ["apps/api/c.ts", "apps/web/w.tsx"] },
+              },
               { ...usual, fails: "guides", staged: { kind: "deletes", touched: ["a.md"] } },
             ],
           ],

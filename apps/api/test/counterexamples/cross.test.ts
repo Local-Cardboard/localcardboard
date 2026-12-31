@@ -76,8 +76,8 @@ describe.skipIf(gate.skip)("two parts of the site", () => {
     return found.cards;
   }
 
-  async function page(key: string, query = "") {
-    const request = new Request(`http://localhost/api/cards/${key}${query}`);
+  async function page(key: string) {
+    const request = new Request(`http://localhost/api/cards/${key}`);
     return (await answerCard(database.db, request, { cardKey: key })).response;
   }
 

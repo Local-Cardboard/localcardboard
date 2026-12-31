@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the real deploy/dev/sync.sh and the shell blocks of docs/agents/local-dev.md where the two
+# Runs the real deploy/dev/sync.sh and its rollout scripts where the two
 # meet an operator, a branch or a stop at a bad moment. Exits 1 if a case breaks its law or never
 # reaches the state it is about. What each case is for is in dev-sync.test.ts.
 #   updater-cases.sh <case> ...
@@ -14,18 +14,18 @@ law() {
   echo "$name $kept: $*"
   if [[ $kept != kept ]]; then broken=1; fi
 }
-# Main gains M2, which adds migration b. It is applied and recorded as the guide says.
+# Main gains M2, which adds migration b. It is applied and recorded by the operator.
 offer_change() {
   migration 20260201000000_b
   backend M2
   T=$(tree)
 }
 apply_and_record() {
-  guide Migrate "$F" "$T" >block.log 2>&1 || { cat block.log >&2; exit 1; }
+  operator migrate "$F" "$T" >block.log 2>&1 || { cat block.log >&2; exit 1; }
   must test "$(applied)" == a,b
   record "$F" "$T"
 }
-# The guide's record blocks start the service.
+# The approval scripts start the service.
 starts_updater() {
   sed -i 's#^  \*) exit 1 ;;#  "--user start lcb-dev-sync.service") cd "$HOME"; exec bin/sync.sh >log 2>\&1 ;;\n&#' bin/systemctl
 }
@@ -67,13 +67,13 @@ SH
   law moved-history "$kept" "exit $status, running $(running) on $(applied)"
 }
 
-# R1 is tried on the new schema and recorded. Then the guide's manual rollback goes to R0,
+# R1 is tried on the new schema and recorded. Then the manual rollback goes to R0,
 # which has the same drizzle folder.
 another_build() {
   offer_change
   apply_and_record
   must test "$(running)" == R1
-  guide 'Manual rollback' </dev/null >block.log 2>&1
+  operator rollback </dev/null >block.log 2>&1
   must test "$(running)" == R0
   local status=0 kept=kept
   sync || status=$?
@@ -85,7 +85,7 @@ another_build() {
   law another-build "$kept" "exit $status, running $(running), to go back to: $(link previous)"
 }
 
-# Another run holds the lock while the guide's migrate block waits for it, and main replaces
+# Another run holds the lock while the migrate block waits for it, and main replaces
 # migration b with c. The wait is the block's only `flock -w`.
 migrate_after_wait() {
   offer_change
@@ -102,7 +102,7 @@ exec /usr/bin/flock "$@"
 SH
   chmod +x bin/flock
   local status=0 kept=kept
-  guide Migrate "$F" "$T" >block.log 2>&1 || status=$?
+  operator migrate "$F" "$T" >block.log 2>&1 || status=$?
   must test "$(git -C api log -1 --format=%s)" == M3
   if [[ $status == 0 || $(applied) != a ]]; then kept=broken; fi
   law migrate-after-wait "$kept" "block exit $status, applied $(applied), main has a,c"
@@ -119,9 +119,9 @@ unfinished_update() {
   offer_change
   local kept=kept at left
   left=$(ls -l "$root")
-  if guide 'Manual rollback' </dev/null >block.log 2>&1; then kept=broken; fi
-  for at in Migrate 'Record and release' 'Record the reviewed pair'; do
-    if guide "$at" "$F" "$T" >block.log 2>&1; then kept=broken; fi
+  if operator rollback </dev/null >block.log 2>&1; then kept=broken; fi
+  for at in migrate approve-migration approve-contract; do
+    if operator "$at" "$F" "$T" >block.log 2>&1; then kept=broken; fi
     grep -q 'Resolve the interrupted update first' block.log || kept=broken
   done
   must test "$(git -C "$root/current" log -1 --format=%s)" == C
@@ -130,7 +130,7 @@ unfinished_update() {
   sync || true
   must test "$(running) $(link pending)" == 'R1 none'
   apply_and_record
-  guide 'Record and release' "$F" "$T" >block.log 2>&1 || kept=broken
+  operator approve-migration "$F" "$T" >block.log 2>&1 || kept=broken
   if [[ $(running) != M2 ]]; then kept=broken; fi
   law unfinished-update "$kept" "running $(running) on $(applied)"
 }
@@ -140,19 +140,41 @@ unfinished_update() {
 record_after_wait() {
   offer_change
   local kept=kept at
-  for at in 'Record and release' 'Record the reviewed pair'; do
-    if printf '%s\n' "$F" "$T" | flock "$root/sync.lock" bash -c "$(block "$at")" >block.log 2>&1; then kept=broken; fi
+  for at in approve-migration approve-contract; do
+    if printf '%s\n' "$F" "$T" | flock "$root/sync.lock" bash "$rollout/$at.sh" >block.log 2>&1; then kept=broken; fi
     grep -q 'An update is running' block.log || kept=broken
     if {
       sleep 0.5
       ln -s "$R1" "$root/pending"
       printf '%s\n' "$F" "$T"
-    } | bash -c "$(block "$at")" >block.log 2>&1; then kept=broken; fi
+    } | bash "$rollout/$at.sh" >block.log 2>&1; then kept=broken; fi
     grep -q 'Resolve the interrupted update first' block.log || kept=broken
     must rm "$root/pending"
   done
   if [[ $(has migration-checked) == yes || $(has contract-checked) == yes ]]; then kept=broken; fi
   law record-after-wait "$kept" "database recorded: $(has migration-checked)"
+}
+
+unsafe_rollback() {
+  local kept=kept id
+  must test "$(running) $(link previous)" == "R1 R0"
+  record "$F" "$F"
+  TIMER_ACTIVE=active operator rollback >block.log 2>&1 && kept=broken
+  grep -q 'Pause lcb-dev-sync.timer' block.log || kept=broken
+  echo changed >>"$R0/src/endpoint.ts"
+  operator rollback >block.log 2>&1 && kept=broken
+  git -C "$R0" restore src/endpoint.ts
+  id=$(cat "$R0/.next/BUILD_ID")
+  echo different >"$R0/.next/BUILD_ID"
+  operator rollback >block.log 2>&1 && kept=broken
+  echo "$id" >"$R0/.next/BUILD_ID"
+  echo "$R0" >running
+  operator rollback >block.log 2>&1 && kept=broken
+  echo "$R1" >running
+  if [[ $(link current) != R1 || $(link previous) != R0 || $(has migration-checked) != yes ]]; then kept=broken; fi
+  operator rollback >block.log 2>&1 || kept=broken
+  if [[ $(running) != R0 || $(link previous) != R1 || $(has migration-checked) != no ]]; then kept=broken; fi
+  law unsafe-rollback "$kept" "running $(running), previous $(link previous)"
 }
 
 # Two commands of the rollback follow each other, and a run could start between them.
@@ -166,7 +188,7 @@ exec "$HOME/bin/bun.real" "$@"
 SH
   chmod +x bin/bun
   # Without its look at the links, only the lock can stop it.
-  block 'Manual rollback' | grep -v 'test ! -L' >rollback
+  grep -v 'test ! -L' "$rollout/rollback.sh" >rollback
   local kept=kept
   sync || kept=broken
   must test -s rollback.log

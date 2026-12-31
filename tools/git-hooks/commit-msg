@@ -1,0 +1,13 @@
+#!/bin/sh
+own=tools/git-hooks/commit-msg
+if [ "$0" != "$own" ]; then
+  [ -f "$own" ] || exit 0
+  exec sh "$own" "$@"
+fi
+set -eu
+pattern='^[a-z]+\([a-z0-9]+(-[a-z0-9]+)*\)!?: [^[:space:]]'
+subject=$(sed -n '1p' "$1")
+if ! printf '%s\n' "$subject" | LC_ALL=C grep -Eq "$pattern"; then
+  echo 'Use a scoped subject such as fix(api): preserve slashes in card names' >&2
+  exit 1
+fi

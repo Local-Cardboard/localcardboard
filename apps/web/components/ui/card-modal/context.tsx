@@ -138,19 +138,7 @@ function saveSort(sort: Sort) {
   }
 }
 
-type Face = Pick<
-  CardFound["faces"][number],
-  | "name"
-  | "typeLine"
-  | "manaCost"
-  | "oracleText"
-  | "flavorText"
-  | "artist"
-  | "power"
-  | "toughness"
-  | "loyalty"
-  | "defense"
->;
+type Face = Omit<ModalFace, "image">;
 
 /** The faces one picture shows. A split card has two on its only side. */
 function facesOn({ card, printing, faces }: CardDetails, side: number): Face[] {
@@ -176,7 +164,6 @@ type SelectionSlice = {
   onPrintingChange: (id: string) => void;
   link: string;
   picture: string | undefined;
-  onClose: () => void;
 };
 
 type FaceSlice = {
@@ -234,7 +221,6 @@ export function CardProvider({
     onMore: onMoreProp,
     onRetry: onRetryProp,
     onPrintingChange: onPrintingChangeProp,
-    onClose: onCloseProp,
   } = props;
   const [filters, setFilters] = useState(NO_FILTERS);
   // Only ever runs in the browser, because the modal renders in a portal.
@@ -244,7 +230,6 @@ export function CardProvider({
   const onMore = useStableCallback(onMoreProp);
   const onRetry = useStableCallback(onRetryProp)!;
   const onPrintingChange = useStableCallback(onPrintingChangeProp)!;
-  const onClose = useStableCallback(onCloseProp)!;
 
   /** The selected printing's details, or nothing until they load. */
   const current = details.printing.scryfallId === printing ? details : undefined;
@@ -269,7 +254,6 @@ export function CardProvider({
       onPrintingChange,
       link,
       picture,
-      onClose,
     }),
     [
       details,
@@ -286,7 +270,6 @@ export function CardProvider({
       onPrintingChange,
       link,
       picture,
-      onClose,
     ],
   );
 

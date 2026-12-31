@@ -1,30 +1,23 @@
 // The parts of the daemon and of Postgres a proof of the daemon client doesn't exercise.
 import { vi } from "vitest";
-import type { Db } from "@/db/query";
 import { DaemonConnection, MESSAGES, type Reply } from "@/db/search/daemon-connection";
 import type { Meta } from "@/db/search/daemon-ops";
+import {
+  publicationDb,
+  publicationOf,
+  type Publication,
+} from "../properties/daemon-client-readers";
 import { TABLES } from "../search-daemon-fixture";
 import type { Plan, Reader, Request } from "./virtual-loop";
 
 export const GENERATION = "ab".repeat(32);
 
-const published = {
-  revision: 1n,
-  publishedRevision: 1n,
-  fullRevision: 1n,
-  generation: GENERATION as string | null,
-};
-export type Publication = typeof published;
+export type { Publication };
 
 /** Postgres with one publication row and no cards. `read` can hold a read up or fail it. */
-export function standInDatabase(read: () => Promise<Publication> = async () => published): Db {
-  const tx = {
-    execute: async () => [],
-    select: () => ({ from: async () => [await read()] }),
-  };
-  const db = { transaction: (work: (session: unknown) => unknown) => work(tx) };
-  return db as unknown as Db;
-}
+export const standInDatabase = (
+  read: () => Promise<Publication> = async () => publicationOf(GENERATION),
+) => publicationDb(read);
 
 export const BODIES = {
   meta: {

@@ -9,7 +9,6 @@ import {
   readPrintings,
   type SetCodes,
 } from "@/lib/scryfall/printings";
-import { fastValidatePrinting, printingShape } from "@/lib/scryfall/shapes";
 import {
   fixtureLines,
   ids,
@@ -247,92 +246,49 @@ describe("processPrintingLine", () => {
       expect(JSON.parse(result.printing.json).brand_new_field).toEqual({ anything: true });
   });
 
-  it("matches printingShape on every fixture printing and rejects every malformed edge case to Zod fallback", () => {
-    for (const raw of fixtureLines) {
-      const parsed = JSON.parse(raw) as unknown;
-      const fast = fastValidatePrinting(parsed);
-      const zod = printingShape.safeParse(parsed);
-      expect(zod.success).toBe(true);
-      expect(fast).toEqual(zod.success ? zod.data : undefined);
-    }
-
-    const bolt = () => JSON.parse(line(ids.bolt)) as Record<string, unknown>;
-    const transform = () => JSON.parse(line(ids.transform)) as Record<string, unknown>;
-    const reversible = () => JSON.parse(line(ids.reversible)) as Record<string, unknown>;
-
-    const cases: Record<string, unknown>[] = [
-      // Boundary valid cases
-      { ...bolt(), released_at: "2024-02-29" },
-      { ...bolt(), released_at: "2000-02-29" },
-      { ...bolt(), tcgplayer_id: 2147483647, tcgplayer_etched_id: -2147483648 },
-      { ...bolt(), mana_cost: "" },
-      { ...bolt(), produced_mana: ["W", "U", "B", "R", "G", "C", "T"] },
-      // Valid non-HTTPS URL falls back to Zod and still passes
-      {
-        ...bolt(),
-        image_uris: {
-          thumb: "http://cards.scryfall.io/thumb.webp",
-          grid: "http://cards.scryfall.io/grid.webp",
-          display: "http://cards.scryfall.io/display.webp",
-        },
-      },
-      // Invalid dates & leap years
-      { ...bolt(), released_at: "0000-01-01" },
-      { ...bolt(), released_at: "2023-02-29" },
-      { ...bolt(), released_at: "1900-02-29" },
-      { ...bolt(), released_at: "2024-04-31" },
-      { ...bolt(), preview: { previewed_at: "2023-02-29" } },
-      // int32 and safe integer bounds
-      { ...bolt(), tcgplayer_id: 2147483648 },
-      { ...bolt(), tcgplayer_etched_id: -2147483649 },
-      { ...bolt(), edhrec_rank: 1.5 },
-      { ...bolt(), arena_id: Number.MAX_SAFE_INTEGER + 1 },
-      { ...bolt(), multiverse_ids: [1.5] },
-      // optional() vs nullish()
-      { ...bolt(), artist_ids: null },
-      { ...bolt(), promo_types: null },
-      { ...bolt(), colors: null },
-      { ...bolt(), cmc: null },
-      { ...bolt(), card_faces: null },
-      {
-        ...transform(),
-        card_faces: (transform().card_faces as Record<string, unknown>[]).map((f, i) =>
-          i === 0 ? { ...f, layout: null } : f,
-        ),
-      },
-      // Byte limits and disallowed characters
-      { ...bolt(), name: "a".repeat(801) },
-      { ...bolt(), name: "€".repeat(267) }, // 801 UTF-8 bytes
-      { ...bolt(), set: "a".repeat(101) },
-      { ...bolt(), type_line: "a".repeat(1001) },
-      { ...bolt(), promo_types: ["a".repeat(800)] },
-      { ...bolt(), keywords: ["a".repeat(201)] },
-      { ...bolt(), flavor_name: "a\x1fb" },
-      // Legalities, URLs, faces, refinements
-      { ...bolt(), legalities: { modern: 123 } },
-      {
-        ...bolt(),
-        image_uris: { thumb: "not-a-url", grid: "https://a.b/c", display: "https://a.b/d" },
-      },
-      { ...reversible(), card_faces: (reversible().card_faces as unknown[]).slice(0, 1) },
-      JSON.parse(`{"__proto__":{"polluted":true},${line(ids.bolt).slice(1)}`) as Record<
-        string,
-        unknown
-      >,
+  it("takes a field at its limit and names one past it", () => {
+    const pictures = (thumb: string) => ({
+      image_uris: { thumb, grid: "https://a.b/grid", display: "https://a.b/display" },
+    });
+    const taken: Record<string, unknown>[] = [
+      { released_at: "2024-02-29" },
+      { released_at: "2000-02-29" },
+      { tcgplayer_id: 2147483647, tcgplayer_etched_id: -2147483648 },
+      { mana_cost: "" },
+      { produced_mana: ["W", "U", "B", "R", "G", "C", "T"] },
+      pictures("http://cards.scryfall.io/thumb.webp"),
+      { name: "€".repeat(266) }, // 798 bytes
     ];
+    for (const changes of taken) expect(odd(changes), JSON.stringify(changes)).toBe("printing");
 
-    for (const candidate of cases) {
-      const fast = fastValidatePrinting(candidate);
-      const zod = printingShape.safeParse(candidate);
-      if (fast !== undefined) {
-        expect(zod.success).toBe(true);
-        expect(fast).toEqual(zod.success ? zod.data : undefined);
-      } else if (zod.success) {
-        // Fallback accepted a valid edge case (e.g. http:// URL or __proto__); processPrintingLine must still accept it.
-        const res = processPrintingLine(JSON.stringify(candidate), 1);
-        expect(res.kind).not.toBe("odd");
-      }
+    const refused: [string, Record<string, unknown>][] = [
+      ["released_at", { released_at: "0000-01-01" }],
+      ["released_at", { released_at: "2023-02-29" }],
+      ["released_at", { released_at: "1900-02-29" }],
+      ["released_at", { released_at: "2024-04-31" }],
+      ["preview.previewed_at", { preview: { previewed_at: "2023-02-29" } }],
+      ["tcgplayer_id", { tcgplayer_id: 2147483648 }],
+      ["tcgplayer_etched_id", { tcgplayer_etched_id: -2147483649 }],
+      ["edhrec_rank", { edhrec_rank: 1.5 }],
+      ["arena_id", { arena_id: Number.MAX_SAFE_INTEGER + 1 }],
+      ["multiverse_ids.0", { multiverse_ids: [1.5] }],
+      ["name", { name: "a".repeat(801) }],
+      ["name", { name: "€".repeat(267) }], // 801 bytes
+      ["set", { set: "a".repeat(101) }],
+      ["type_line", { type_line: "a".repeat(1001) }],
+      ["promo_types", { promo_types: ["a".repeat(800)] }],
+      ["keywords.0", { keywords: ["a".repeat(201)] }],
+      ["legalities.modern", { legalities: { modern: 123 } }],
+      ["image_uris.thumb", pictures("not-a-url")],
+    ];
+    for (const [field, changes] of refused) {
+      expect(odd(changes).startsWith(`${field}: `), `${field}: ${odd(changes)}`).toBe(true);
     }
+    const oneFace = JSON.parse(line(ids.reversible)) as { card_faces: unknown[] };
+    oneFace.card_faces.length = 1;
+    expect(oddPrinting(oneFace)).toContain(
+      "card_faces: reversible_card must have exactly two sides",
+    );
   });
 });
 
@@ -345,24 +301,15 @@ describe("readPrintings", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  // `waitMs` holds the reading back before the first printing is asked for, as COPY's
-  // start does in the real run (Greptile on #188).
-  async function read(lines: string[], waitMs = 0, setCodes?: SetCodes) {
+  async function read(lines: string[], setCodes?: SetCodes) {
     const path = join(dir, `${Math.random()}.jsonl.gz`);
     await writeFile(path, gzipSync(lines.join("\n") + "\n"));
     const tally = new PrintingTally();
     const printings = [];
     const reading = readPrintings(path, tally, setCodes);
-    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
     for await (const printing of reading) printings.push(printing);
     return { printings, tally };
   }
-
-  it("starts reading the file only once a printing is asked for, so none is lost", async () => {
-    const { printings, tally } = await read(fixtureLines, 20);
-    expect(printings).toHaveLength(PAPER_PRINTINGS);
-    expect(tally.lines).toBe(18);
-  });
 
   it("streams the sample file and counts what it skipped", async () => {
     const { printings, tally } = await read(fixtureLines);
@@ -395,7 +342,7 @@ describe("readPrintings", () => {
   it("reads a printing listed with its set's old and new code once, with the set list's", async () => {
     const { set_id } = JSON.parse(line(ids.bolt)) as { set_id: string };
     const lines = [changed(ids.bolt, { set: "old" }), changed(ids.bolt, { set: "new" })];
-    const { printings, tally } = await read(lines, 0, new Map([[set_id, "new"]]));
+    const { printings, tally } = await read(lines, new Map([[set_id, "new"]]));
     expect(printings.map(({ json }) => (JSON.parse(json) as { set: string }).set)).toEqual(["new"]);
     expect(tally.summary()).toMatchObject({ kept: 1, repeated: 1, oddRecords: [] });
   });

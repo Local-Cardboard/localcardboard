@@ -90,7 +90,7 @@ describe("the files the search daemon's tests load", { timeout: 60_000 }, () => 
       ["coverage", "daemon", "publication"].map((name) => `apps/api/test/search-${name}.test.ts`),
     );
     const tests = loaded.filter((file) => /^apps\/api\/test\/[^/]+$/.test(file));
-    const modelled = readRoot(".agents/skills/verify-search-fallback/code-facts.tsv")
+    const modelled = readRoot("tools/proofs/verify-search-fallback/code-facts.tsv")
       .split("\n")
       .filter((line) => line && !line.startsWith("#"))
       .map((line) => line.split("\t")[1]!);
@@ -141,8 +141,17 @@ describe("the documents CI skips", { timeout: 60_000 }, () => {
     expect(paths.filter((_, k) => documents[k] === deploys[k])).toEqual([]);
     expect(paths.filter((_, k) => documents[k])).toEqual(
       expect.arrayContaining([
-        ...["AGENTS.md", "docs/architecture.md", "docs/agents/git.md"],
-        ...["linear/SKILL.md", "linear/agents/openai.yaml"].map((file) => `.agents/skills/${file}`),
+        "AGENTS.md",
+        "CLAUDE.md",
+        "GLOSSARY.md",
+        ...["grill-me", "grilling", "pr"].flatMap((name) => [
+          `.agents/skills/${name}/SKILL.md`,
+          `.agents/skills/${name}/agents/openai.yaml`,
+        ]),
+        ".agents/skills/pr/CREDITS.md",
+        "docs/architecture.md",
+        "README.md",
+        "SECURITY.md",
       ]),
     );
   });
@@ -198,7 +207,7 @@ describe("the documents CI skips", { timeout: 60_000 }, () => {
       {
         ...runs(8),
         // The runner's locale counts é as a letter, and the updater takes only a to z.
-        examples: [[[{ path: "docs/agents/é.md", mode: "100644" }]]],
+        examples: [[[{ path: "docs/research/é.md", mode: "100644" }]]],
       },
     );
   });

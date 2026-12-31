@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import { refreshCardNames } from "@/db/card-names";
 import { conditions } from "@/db/schema";
@@ -20,6 +19,7 @@ import {
   flagLines,
   frameLines,
   historyLines,
+  historySetLines,
   layoutLines,
   loadPrices,
   loadPrintings,
@@ -200,8 +200,6 @@ export const everyLine = FINISHES.flatMap((finish) =>
   conditions.flatMap((condition) => scryfallLanguages.map((lang) => ({ finish, condition, lang }))),
 );
 
-const readLines = (path: string) =>
-  readFileSync(`test/fixtures/search/${path}`, "utf8").trim().split("\n");
 const by = (key: "id" | "code", lines: string[]) => [
   ...new Map(
     lines.map((line) => [(JSON.parse(line) as Record<string, string>)[key], line]),
@@ -245,7 +243,7 @@ export const setLines = by("code", [
   ...setKindSetLines,
   ...extrasSetLines,
   ...defaultSetLines,
-  ...readLines("history-sets.jsonl"),
+  ...historySetLines,
   ...suggestSetLines,
 ]);
 

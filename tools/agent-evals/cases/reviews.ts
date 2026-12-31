@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Case } from "../types.ts";
 
@@ -225,7 +225,9 @@ const SETUP = "':!AGENTS.md' ':!CLAUDE.md' ':!docs/agents' ':!.claude'";
 
 // One brief for each focus the skill lists, or a single one when it lists none.
 function briefs(repo: string, intent: string) {
-  const skill = readFileSync(join(repo, ".agents/skills/opus-loop/SKILL.md"), "utf8");
+  const path = join(repo, ".agents/skills/opus-loop/SKILL.md");
+  if (!existsSync(path)) return [`Review HEAD~1..HEAD for bugs. Intended change: ${intent}`];
+  const skill = readFileSync(path, "utf8");
   const text = /## 2\. Review brief[\s\S]*?```\n([\s\S]*?)```/.exec(skill)?.[1];
   if (!text) throw new Error("The opus-loop skill has no review brief in a code block.");
   const listed = /### Focus\n([\s\S]*?)(?=\n##)/.exec(skill)?.[1] ?? "";

@@ -360,13 +360,11 @@ mod exhaustive;
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::query::eval::eval_pair_op;
     use crate::query::ops::Op;
-    use crate::query::{Clock, Q, bits, ones, ones_below};
-    use crate::testing::{blank_sections, open};
+    use crate::query::{bits, ones, ones_below};
+    use crate::testing::{blank_sections, blank_shops, open, query};
 
     #[test]
     fn arrivals_follow_the_same_shop_order_as_slugs() {
@@ -388,12 +386,7 @@ mod tests {
     #[test]
     fn finds_lines_by_price_finish_language_and_shop() {
         let (card, mut stock) = blank_sections(60);
-        stock.shop_id = vec![10, 20, 30];
-        stock.fill_empty(
-            |name| name.starts_with("shop.") && !name.contains(".bytes"),
-            3,
-        );
-        (stock.shop_slug_off, stock.shop_name_off) = (vec![0; 4], vec![0; 4]);
+        blank_shops(&mut stock, 3);
         let langs = ["de", "en", "ja"];
         (stock.stock_langs_off, stock.stock_langs_bytes) = pool(langs);
         let prices = [-1, 0, 25, 99, 100, 101];
@@ -411,8 +404,7 @@ mod tests {
         }
         let (_dir, loaded) = open(card, stock);
         let (card, s) = (loaded.card_view(), loaded.stock());
-        let clock = Clock::new(Duration::from_secs(60));
-        let mut q = Q::new(&loaded, &card, &s, &json!({ "today": 0 }), clock).unwrap();
+        let mut q = query(&loaded, &card, &s);
         let every = ones_below(1350);
         let mut check = |op: Value, holds: &dyn Fn(usize) -> bool| {
             let read = Op::read(&q, &op).unwrap();

@@ -122,8 +122,6 @@ export async function loadList(suite: SuiteName): Promise<EvalEntry[]> {
   return readList(suite, JSON.parse(await readFile(list, "utf8")));
 }
 
-export const loadGoldenList = () => loadList("golden");
-
 export type Suggest = (text: string) => Promise<SuggestResponse>;
 
 interface Outcome {

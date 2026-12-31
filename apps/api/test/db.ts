@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { postgis } from "@electric-sql/pglite-postgis";
@@ -13,6 +14,12 @@ import { connectForImport } from "@/db/import-client";
 import { rows, type Db } from "@/db/query";
 import { insertRows, type ImportDb } from "@/db/staging";
 import { TAG_FILES } from "@/lib/scryfall/tags";
+import {
+  pgliteSnapshotPath,
+  readPgliteSnapshot,
+  removePgliteSnapshot,
+  writePgliteSnapshot,
+} from "./pglite-snapshot";
 import { assertSafeTestDatabase } from "./test-database";
 
 const migrationsFolder = "./drizzle";
@@ -55,7 +62,7 @@ export async function openTestDatabase(): Promise<TestDatabase> {
 }
 
 // Worker databases are cloned from an already-migrated template in globalSetup, so
-// openTestDatabase skips re-reading and hashing all 83 migration files on every test file.
+// openTestDatabase skips re-reading and hashing every migration on each test file.
 const migratedUrls = new Set<string>();
 
 export function markDatabaseMigrated(url: string): void {
@@ -93,9 +100,7 @@ function getSharedPgliteSlot(): SharedPgliteSlot {
 }
 
 export async function resetSharedPglite(): Promise<void> {
-  const store = globalThis as Record<symbol, SharedPgliteSlot | undefined>;
-  const slot = store[SHARED_PGLITE_KEY];
-  if (!slot) return;
+  const slot = getSharedPgliteSlot();
   const previous = slot.instance;
   slot.instance = undefined;
   slot.state = "idle";
@@ -120,9 +125,33 @@ async function listPublicMatviews(db: Db): Promise<string[]> {
   return found.map(({ name }) => name);
 }
 
-async function bootPglite(): Promise<{ client: PGlite; db: Db & ImportDb }> {
-  const client = new PGlite({ extensions: { postgis, pg_trgm } });
-  const db = drizzlePglite({ client });
+const realTimers = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+
+function onRealTimers<T>(work: () => T): T {
+  const { setTimeout, clearTimeout } = globalThis;
+  const real = (run: () => void, ms?: number) => realTimers.setTimeout(() => onRealTimers(run), ms);
+  Object.assign(globalThis, { setTimeout: real, clearTimeout: realTimers.clearTimeout });
+  try {
+    return work();
+  } finally {
+    Object.assign(globalThis, { setTimeout, clearTimeout });
+  }
+}
+
+// PGlite waits for Postgres's timeouts, such as statement_timeout, on this process's
+// setTimeout, and leaves the timer set after the statement ends. On a test's fake clock it
+// would count as one of the test's own timers. Postgres reads the real time, so if the fake
+// clock ran it early, it would set another each time.
+class RealTimersPGlite extends PGlite {
+  override execProtocolRawSync(message: Uint8Array): Uint8Array {
+    return onRealTimers(() => super.execProtocolRawSync(message));
+  }
+}
+
+function wrapPglite(
+  client: PGlite,
+  db = drizzlePglite({ client }),
+): { client: PGlite; db: Db & ImportDb } {
   // PGlite has one physical session. Reset its locks and temporary tables
   // where a real import would close its connection.
   const connection: ImportDb = {
@@ -134,8 +163,39 @@ async function bootPglite(): Promise<{ client: PGlite; db: Db & ImportDb }> {
       }
     },
   };
-  await migratePglite(db, { migrationsFolder });
   return { client, db: Object.assign(db, connection) };
+}
+
+async function bootPglite(): Promise<{ client: PGlite; db: Db & ImportDb }> {
+  const snapshotPath = pgliteSnapshotPath(migrationsFolder);
+  if (snapshotPath) {
+    const loadDataDir = readPgliteSnapshot(snapshotPath);
+    if (loadDataDir) {
+      let restored: PGlite | undefined;
+      try {
+        restored = new RealTimersPGlite({ loadDataDir, extensions: { postgis, pg_trgm } });
+        await restored.waitReady;
+        await restored.query("SELECT 1");
+        return wrapPglite(restored);
+      } catch {
+        await restored?.close().catch(() => {});
+        removePgliteSnapshot(snapshotPath);
+      }
+    }
+  }
+
+  const client = new RealTimersPGlite({ extensions: { postgis, pg_trgm } });
+  const db = drizzlePglite({ client });
+  await migratePglite(db, { migrationsFolder });
+  if (snapshotPath && !existsSync(snapshotPath)) {
+    try {
+      const dumped = await client.dumpDataDir("none");
+      await writePgliteSnapshot(snapshotPath, dumped);
+    } catch {
+      // Snapshot saving is a best-effort speedup; never fail the test run.
+    }
+  }
+  return wrapPglite(client, db);
 }
 
 async function releaseSharedPglite(slot: SharedPgliteSlot, shared: SharedPglite): Promise<void> {
@@ -148,14 +208,11 @@ async function releaseSharedPglite(slot: SharedPgliteSlot, shared: SharedPglite)
         await shared.db.execute(sql`DROP TABLE IF EXISTS public.${sql.identifier(table)} CASCADE`);
       }
     }
-    const toTruncate = [...shared.baselineTables];
-    if (toTruncate.length > 0) {
-      const list = sql.join(
-        toTruncate.map((name) => sql`public.${sql.identifier(name)}`),
-        sql`, `,
-      );
-      await shared.db.execute(sql`TRUNCATE ${list} RESTART IDENTITY CASCADE`);
-    }
+    const list = sql.join(
+      [...shared.baselineTables].map((name) => sql`public.${sql.identifier(name)}`),
+      sql`, `,
+    );
+    await shared.db.execute(sql`TRUNCATE ${list} RESTART IDENTITY CASCADE`);
     for (const view of shared.baselineMatviews) {
       await shared.db.execute(sql`REFRESH MATERIALIZED VIEW public.${sql.identifier(view)}`);
     }
@@ -167,6 +224,10 @@ async function releaseSharedPglite(slot: SharedPgliteSlot, shared: SharedPglite)
     }
     await shared.client.close().catch(() => {});
   }
+}
+
+function pgliteHandle(db: Db & ImportDb, close: () => Promise<void>): TestDatabase {
+  return { backend: "pglite", db, rows: (query) => rows(db, query), close };
 }
 
 async function connectTestDatabase(): Promise<TestDatabase> {
@@ -203,12 +264,7 @@ async function connectTestDatabase(): Promise<TestDatabase> {
       };
       slot.instance = shared;
       slot.state = "inUse";
-      return {
-        backend: "pglite",
-        db: shared.db,
-        rows: (query) => rows(shared.db, query),
-        close: () => releaseSharedPglite(slot, shared),
-      };
+      return pgliteHandle(shared.db, () => releaseSharedPglite(slot, shared));
     } catch (error) {
       slot.state = "idle";
       await booted?.client.close().catch(() => {});
@@ -219,21 +275,11 @@ async function connectTestDatabase(): Promise<TestDatabase> {
   if (slot.state === "idle" && slot.instance) {
     const shared = slot.instance;
     slot.state = "inUse";
-    return {
-      backend: "pglite",
-      db: shared.db,
-      rows: (query) => rows(shared.db, query),
-      close: () => releaseSharedPglite(slot, shared),
-    };
+    return pgliteHandle(shared.db, () => releaseSharedPglite(slot, shared));
   }
 
   const dedicated = await bootPglite();
-  return {
-    backend: "pglite",
-    db: dedicated.db,
-    rows: (query) => rows(dedicated.db, query),
-    close: () => dedicated.client.close(),
-  };
+  return pgliteHandle(dedicated.db, () => dedicated.client.close());
 }
 
 export const hasRealPostgres = Boolean(process.env.DATABASE_URL);

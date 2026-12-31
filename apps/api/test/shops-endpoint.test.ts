@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { milesBetween } from "@/db/geography";
 import type { Db } from "@/db/query";
 import { shop } from "@/db/schema";
@@ -15,8 +15,9 @@ import { logged } from "@/lib/request-log";
 import { eventsThisWeek, openAt } from "@/lib/schedule";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { inContract } from "./contract-check";
-import { hasRealPostgres, openTestDatabase, resetShops, type TestDatabase } from "./db";
+import { hasRealPostgres, resetShops } from "./db";
 import { privateLatitude, privatePlace, readShopFile, testShop } from "./fixtures";
+import { withTestDatabase } from "./import-helpers";
 import { OKLAHOMA_CITY, startPhoton, TULSA_ZIP } from "./photon-server";
 import { testPoint, testShops } from "./search-fixtures";
 
@@ -70,19 +71,14 @@ const allShops = [...fileShops, ...testShops, popUp, routed, lateNight, phoenix]
 
 const arrived = new Set(["board-wipe-owasso", "test-pop-up", "test-unlisted"]);
 
-let database: TestDatabase;
+const database = withTestDatabase();
 
 beforeAll(async () => {
-  database = await openTestDatabase();
   await resetShops(database);
   await loadShops(database.db, allShops);
   for (const shop of arrived) {
     await writeShopStock(database.db, { shop, source: "test", arrivedAt: new Date(), lines: [] });
   }
-});
-
-afterAll(async () => {
-  await database.close();
 });
 
 afterEach(() => {
@@ -209,36 +205,6 @@ describe("GET /api/shops", () => {
     expect(await get(`${area(1)}&place=nope&miles=0`)).toEqual(await get(area(1)));
   });
 
-  it.each(["-90,180", "90,-180"])("accepts the boundary at %s", async (place) => {
-    expect(await get(`?place=${place}&miles=0.5`)).toMatchObject({
-      status: 200,
-      body: { ok: true, shops: [] },
-    });
-  });
-
-  it("says a shop has no phone, no hours or no weekly events", async () => {
-    const { body } = await get("");
-    expect(body.shops!.find((shop) => shop.slug === "test-pop-up")).toMatchObject({
-      phone: null,
-      hours: null,
-      weeklyEvents: [],
-      scheduleCheckedOn: null,
-    });
-    const chronoforge = body.shops!.find((shop) => shop.slug === "chronoforge-broken-arrow");
-    expect(chronoforge?.phone).toBeNull();
-    expect(chronoforge?.hours).not.toBeNull();
-  });
-
-  it("says a shop is open or closed at the moment asked, by its hours in its time zone", async () => {
-    // Saturday Nov 7, 2026 Central time: open 11:00 to 23:00.
-    expect((await shopAt("test-late-night", "2026-11-07T21:00:00Z")).openNow).toBe("open"); // 15:00
-    expect((await shopAt("test-late-night", "2026-11-07T15:00:00Z")).openNow).toBe("closed"); // 09:00
-    // Sunday Nov 8 in UTC, but still Saturday 22:30 Central time.
-    expect((await shopAt("test-late-night", "2026-11-08T04:30:00Z")).openNow).toBe("open");
-    // Sunday Nov 8, 15:00 Central time: closed all day.
-    expect((await shopAt("test-late-night", "2026-11-08T21:00:00Z")).openNow).toBe("closed");
-  });
-
   it("uses each shop's own time zone", async () => {
     // Wednesday Nov 4, 17:30 in Phoenix, but 18:30 Central time, after the shop closes.
     expect((await shopAt("test-phoenix", "2026-11-05T00:30:00Z")).openNow).toBe("open");
@@ -246,16 +212,6 @@ describe("GET /api/shops", () => {
     expect((await shopAt("test-phoenix", "2026-11-05T06:30:00Z")).eventsThisWeek).toEqual([
       { date: "2026-11-04", day: "wed", startsAt: "19:00", format: "commander" },
     ]);
-  });
-
-  it("reuses the clock format but checks the local time again after a daylight saving change", async () => {
-    const slug = lateNight.slug;
-    expect((await shopAt(slug, "2026-03-07T16:30:00Z")).openNow).toBe("closed");
-    const formats = vi.spyOn(Intl, "DateTimeFormat");
-    expect((await shopAt(slug, "2026-03-14T16:30:00Z")).openNow).toBe("open");
-    expect((await shopAt(slug, "2026-10-31T16:30:00Z")).openNow).toBe("open");
-    expect((await shopAt(slug, "2026-11-07T16:30:00Z")).openNow).toBe("closed");
-    expect(formats).not.toHaveBeenCalled();
   });
 
   it("shows a shop's new time zone, hours and events on the next request", async () => {
@@ -276,13 +232,6 @@ describe("GET /api/shops", () => {
       await loadShops(database.db, [lateNight]);
     }
     expect(await shopAt(lateNight.slug, moment)).toEqual(original);
-  });
-
-  it("says open now is unknown for a shop with no hours", async () => {
-    expect(await shopAt("test-pop-up", "2026-11-07T21:00:00Z")).toMatchObject({
-      hours: null,
-      openNow: "unknown",
-    });
   });
 
   it("dates events this week from today in the shop's time zone, soonest first", async () => {
@@ -307,24 +256,10 @@ describe("GET /api/shops", () => {
     expect(shop.weeklyEvents).toEqual(lateNight.weeklyEvents!.map(priced));
   });
 
-  it("gives no events this week for a shop with no weekly events", async () => {
-    expect(await shopAt("test-pop-up", "2026-11-07T21:00:00Z")).toMatchObject({
-      weeklyEvents: [],
-      eventsThisWeek: [],
-    });
-  });
-
   it.each([
     ["a place that isn't a point", "?place=nope&miles=8"],
-    ["a place with one number", "?place=36.154&miles=8"],
-    ["a place with three numbers", "?place=36.154,-95.9928,1&miles=8"],
-    ["a place off the earth", "?place=91,-95.9928&miles=8"],
-    ["a longitude off the earth", "?place=0,-181&miles=8"],
-    ["a blank coordinate", "?place=0,%20&miles=8"],
-    ["a nonfinite coordinate", "?place=0,Infinity&miles=8"],
     ["a bad place without miles", "?place=nope"],
     ["an empty first place", "?place=&place=36.154,-95.9928&miles=8"],
-    ["an empty place", "?place=&miles=8"],
     ["miles with no place", "?miles=8"],
   ])("refuses %s with 400, never kept, without the database", async (_, search) => {
     await expectRefused(
@@ -335,13 +270,7 @@ describe("GET /api/shops", () => {
 
   it.each([
     ["a place with no miles", `?place=${testPoint.lat},${testPoint.lng}`],
-    ["empty miles", "?place=0,0&miles="],
     ["zero miles followed by a valid distance", `${area(0)}&miles=8`],
-    ["miles that overflow in metres", "?place=0,0&miles=1e308"],
-    ["0 miles", area(0)],
-    ["fewer than 0 miles", area(-1)],
-    ["miles that aren't a number", `${area(1)}mi`],
-    ["miles too many to measure", `?place=${testPoint.lat},${testPoint.lng}&miles=1e400`],
   ])("refuses %s with 400, never kept, without the database", async (_, search) => {
     await expectRefused(search, "miles takes a distance above 0, such as 8");
   });

@@ -10,6 +10,7 @@ import {
   KEY_KIND,
   keyRange,
   magicPhonetic,
+  wordsOf,
   type KeyKind,
 } from "./suggest-keys";
 
@@ -160,13 +161,13 @@ const rangeOf = (kind: KeyKind, text: string) =>
 
 /** The typed words, each once, in the order first typed. */
 export function uniqueWords(spaced: string): string[] {
-  return [...new Set(spaced.split(" ").filter((word) => word !== ""))];
+  return [...new Set(wordsOf(spaced))];
 }
 
 export function planOf(query: SuggestQuery): SuggestPlan {
   const { typedFolded: tf, typedSpaced: ts, markedWords, joinedByOr } = query;
   const words = uniqueWords(ts);
-  const rawWordCount = ts.split(" ").filter((word) => word !== "").length;
+  const rawWordCount = wordsOf(ts).length;
   const checksReadWords =
     query.readWords.length !== words.length || query.readWords.some((word, i) => word !== words[i]);
   const readWords = checksReadWords ? [...new Set(query.readWords.filter(Boolean))] : [];

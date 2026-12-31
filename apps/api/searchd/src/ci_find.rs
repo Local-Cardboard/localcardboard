@@ -140,9 +140,6 @@ impl MultiCiFinder {
                 break;
             }
         }
-        if best_prefix == 0 {
-            return None;
-        }
         let mut prefixes: Vec<Vec<u8>> = Vec::new();
         for n in needles {
             let mut cases = vec![Vec::with_capacity(best_prefix)];
@@ -170,9 +167,6 @@ impl MultiCiFinder {
         }
         prefixes.sort_unstable();
         prefixes.dedup();
-        if prefixes.len() > 64 {
-            return None;
-        }
         let mut builder = aho_corasick::packed::Config::new().builder();
         for p in &prefixes {
             builder.add(p);

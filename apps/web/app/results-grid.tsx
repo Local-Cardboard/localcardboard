@@ -8,7 +8,7 @@ import {
   setShownCardNames,
   warmModal,
 } from "../components/ui/card-modal/card-link";
-import { preloadContent } from "../components/ui/card-modal/load-content";
+import { loadContent } from "../components/ui/card-modal/load-content";
 import { ResultTile } from "../components/ui/result-tile";
 import type { ShopPrice } from "../components/ui/shop-prices";
 
@@ -20,12 +20,8 @@ export type GridCard = {
   prices: ShopPrice[];
 };
 
-function cardLinkFrom(target: EventTarget | null): HTMLAnchorElement | null {
-  return (
-    (target as { closest?: (selector: string) => HTMLAnchorElement | null } | null)?.closest?.(
-      "a[data-card-link]",
-    ) ?? null
-  );
+function cardLinkFrom(target: EventTarget) {
+  return (target as Element).closest<HTMLAnchorElement>("a[data-card-link]");
 }
 
 /**
@@ -60,7 +56,7 @@ export function ResultsGrid({
   ) => {
     if (!cardLinkFrom(event.target)) return;
     warmModal();
-    preloadContent();
+    void loadContent();
   };
 
   return (

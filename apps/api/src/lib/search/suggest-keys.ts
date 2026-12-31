@@ -641,7 +641,6 @@ function sortKindBuffer(buf: KindBuffer): void {
 export class KeyPostings {
   private byKind: (KindBuffer | undefined)[] = [];
   private readonly withRanks: boolean;
-  length = 0;
 
   constructor(withRanks = true) {
     this.withRanks = withRanks;
@@ -657,57 +656,6 @@ export class KeyPostings {
     buf.low[at] = lastLow;
     buf.ids[at] = id;
     if (buf.ranks) buf.ranks[at] = rank;
-    this.length++;
-  }
-
-  // All pairs of one key land in the same part, so each part's keys can be grouped on
-  // their own. Partitions indices in O(N) into a single flat Int32Array so only one
-  // part's string keys live on the heap at a time.
-  *parts(size: number): Generator<{ keys: string[]; ids: number[]; ranks: number[] }> {
-    const count = Math.max(1, Math.ceil(this.length / size));
-    const buffers = this.byKind.filter((buf): buf is KindBuffer => !!buf && buf.length > 0);
-    // Where each buffer's pairs start when the buffers are numbered end to end.
-    const starts = new Int32Array(buffers.length + 1);
-    for (let b = 0; b < buffers.length; b++) starts[b + 1] = starts[b]! + buffers[b]!.length;
-    const total = starts[buffers.length]!;
-    if (total === 0) return;
-
-    const offsets = new Int32Array(count + 1);
-    for (const buf of buffers) {
-      const { low, length } = buf;
-      for (let i = 0; i < length; i++) offsets[(low[i]! % count) + 1]!++;
-    }
-    for (let part = 0; part < count; part++) offsets[part + 1]! += offsets[part]!;
-
-    // Each part's pairs keep the order of the buffers and of the pairs in them.
-    const write = offsets.slice(0, count);
-    const order = new Int32Array(total);
-    for (let b = 0; b < buffers.length; b++) {
-      const { low, length } = buffers[b]!;
-      const start = starts[b]!;
-      for (let i = 0; i < length; i++) order[write[low[i]! % count]!++] = start + i;
-    }
-
-    for (let part = 0; part < count; part++) {
-      const from = offsets[part]!;
-      const length = offsets[part + 1]! - from;
-      if (length === 0) continue;
-      const keys = new Array<string>(length);
-      const ids = new Array<number>(length);
-      const ranks = new Array<number>(length);
-      let b = 0;
-      for (let j = 0; j < length; j++) {
-        const at = order[from + j]!;
-        while (at >= starts[b + 1]!) b++;
-        const buf = buffers[b]!;
-        const i = at - starts[b]!;
-        const id = buf.ids[i]!;
-        keys[j] = keyText(buf.high[i]!, buf.low[i]!);
-        ids[j] = id;
-        ranks[j] = buf.ranks ? buf.ranks[i]! : id;
-      }
-      yield { keys, ids, ranks };
-    }
   }
 
   // Sorts each kind in place and streams deduplicated (key, ids) in strictly ascending k

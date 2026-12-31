@@ -21,7 +21,7 @@ import {
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 import { loadPrintings, markMissing, testShops } from "../search-fixtures";
 import { runs } from "./runs";
-import { rolledBack, rowsRead, stepsOf, storedStock } from "./shops-stock-helpers";
+import { pausing, rolledBack, rowsRead, stepsOf, storedStock } from "./shops-stock-helpers";
 
 const SHOP = "test-downtown";
 // Lightning Bolt's key: every made-up printing here is one of its printings.
@@ -280,27 +280,6 @@ describe("one shop's deliveries", () => {
     );
   });
 });
-
-// A database that runs `after` once each statement of its transactions has answered.
-function pausing(db: Db, after: (statement: number) => Promise<void>): Db {
-  const wrap = (real: Db, inside: boolean): Db =>
-    new Proxy(real, {
-      get(on, key, receiver) {
-        if (key === "transaction")
-          return (work: (tx: Db) => Promise<unknown>) =>
-            on.transaction((tx) => work(wrap(tx, true)));
-        if (key === "execute" && inside)
-          return async (query: SQL) => {
-            const answer: unknown = await on.execute(query);
-            await after(++count);
-            return answer;
-          };
-        return Reflect.get(on, key, receiver) as unknown;
-      },
-    });
-  let count = 0;
-  return wrap(db, false);
-}
 
 describe.runIf(hasRealPostgres)("a shop's stock while a delivery is still being saved", () => {
   const CONNECTIONS = 4;

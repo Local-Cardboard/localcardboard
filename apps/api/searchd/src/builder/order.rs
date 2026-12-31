@@ -6,10 +6,9 @@ use std::sync::Mutex;
 
 use crate::layout::{CardSections, is_printing_column};
 use crate::query::{ones, set};
-use crate::{Error, Result, bail, json_out};
+use crate::{Result, bail, json_out};
 
 const BITSET_CHUNK_ROWS: usize = 32;
-const RENDER_MIN_CHUNK: usize = 4096;
 
 /// Reorders every section that holds or names printings, and gives each printing's new
 /// place by its old one.
@@ -355,16 +354,8 @@ fn permute_sections_parallel(
         rank_atypical,
     ];
 
-    let mut closed_true_out = if words > 0 {
-        vec![0u64; closed_true.len()]
-    } else {
-        Vec::new()
-    };
-    let mut closed_null_out = if words > 0 {
-        vec![0u64; closed_null.len()]
-    } else {
-        Vec::new()
-    };
+    let mut closed_true_out = vec![0u64; closed_true.len()];
+    let mut closed_null_out = vec![0u64; closed_null.len()];
 
     {
         type Task<'a> = Box<dyn FnOnce() + Send + 'a>;
@@ -436,15 +427,14 @@ fn permute_sections_parallel(
         });
     }
 
-    if words > 0 {
-        *closed_true = closed_true_out;
-        *closed_null = closed_null_out;
-    }
+    *closed_true = closed_true_out;
+    *closed_null = closed_null_out;
 }
 
 /// Writes the part of each printing's row that every search gives alike.
 pub fn render_rows(c: &mut CardSections) -> Result<()> {
-    let (off, json) = render_rows_part(c, 1)?;
+    let (mut off, json) = render_rows_range(c, 0, c.p_sid.len())?;
+    off.insert(0, 0);
     (c.row_off, c.row_json) = (off, json);
     Ok(())
 }
@@ -487,41 +477,6 @@ pub(crate) fn join_rendered_rows(
         json.extend_from_slice(&chunk_json);
     }
     Ok((off, json))
-}
-
-/// Renders all printing row prefixes using up to `jobs` threads without mutating `c`.
-pub(crate) fn render_rows_part(c: &CardSections, jobs: usize) -> Result<(Vec<u32>, Vec<u8>)> {
-    let n = c.p_sid.len();
-    let workers = jobs.min(n.div_ceil(RENDER_MIN_CHUNK)).max(1);
-    if workers <= 1 {
-        let (rel_off, json) = render_rows_range(c, 0, n)?;
-        let mut off = Vec::with_capacity(n + 1);
-        off.push(0);
-        off.extend(rel_off);
-        return Ok((off, json));
-    }
-    let chunk = n.div_ceil(workers);
-    let ranges: Vec<(usize, usize)> = (0..n)
-        .step_by(chunk)
-        .map(|s| (s, (s + chunk).min(n)))
-        .collect();
-    let chunks = std::thread::scope(|scope| -> Result<Vec<(Vec<u32>, Vec<u8>)>> {
-        let handles: Vec<_> = ranges[1..]
-            .iter()
-            .map(|&(s, e)| scope.spawn(move || render_rows_range(c, s, e)))
-            .collect();
-        let mut out = Vec::with_capacity(ranges.len());
-        out.push(render_rows_range(c, ranges[0].0, ranges[0].1)?);
-        for handle in handles {
-            out.push(
-                handle
-                    .join()
-                    .map_err(|_| Error("row render worker panicked".into()))??,
-            );
-        }
-        Ok(out)
-    })?;
-    join_rendered_rows(n, chunks)
 }
 
 fn write_row(c: &CardSections, i: usize, out: &mut Vec<u8>) {
@@ -628,14 +583,14 @@ mod tests {
         assert_eq!(serial.image_off, parallel.image_off);
         assert_eq!(serial.image_json, parallel.image_json);
 
-        let (off1, json1) = render_rows_part(&serial, 1).unwrap();
+        render_rows(&mut serial).unwrap();
         let chunks = vec![
             render_rows_range(&parallel, 0, 2).unwrap(),
             render_rows_range(&parallel, 2, 4).unwrap(),
             render_rows_range(&parallel, 4, 6).unwrap(),
         ];
         let (off4, json4) = join_rendered_rows(6, chunks).unwrap();
-        assert_eq!(off1, off4);
-        assert_eq!(json1, json4);
+        assert_eq!(serial.row_off, off4);
+        assert_eq!(serial.row_json, json4);
     }
 }

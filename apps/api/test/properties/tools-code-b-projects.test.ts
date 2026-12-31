@@ -91,10 +91,10 @@ describe("the TypeScript project of a file", { timeout: 60_000 }, () => {
       .tuple(start, fc.array(folder, { maxLength: 3 }), ending)
       .map(([from, folders, end]) => [from, ...folders, `new.${end}`].filter(Boolean).join("/"));
     // TypeScript passes over a folder that starts with a dot. The root project names those
-    // that hold code of ours. .claude links to .agents.
+    // that hold code of ours.
     const dotted = fc
       .tuple(
-        fc.constantFrom(".github", ".agents/skills/new"),
+        fc.constantFrom(".github", ".github/checks"),
         fc.array(folder, { maxLength: 2 }),
         fc.constantFrom("ts", "mts", "cts"),
       )

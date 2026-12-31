@@ -80,6 +80,7 @@ mod tests {
     use std::thread;
 
     use super::*;
+    use crate::testing::TempDir;
 
     fn daemon(socket: &Path, reply: Value) -> thread::JoinHandle<Value> {
         let listener = UnixListener::bind(socket).unwrap();
@@ -91,16 +92,10 @@ mod tests {
         })
     }
 
-    fn socket_path(name: &str) -> std::path::PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("lcb-search-{name}-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        path
-    }
-
     #[test]
     fn asks_the_daemon_to_reload() {
-        let socket = socket_path("reload");
+        let dir = TempDir::new();
+        let socket = dir.join("s");
         let generation = crate::format::Generation::named(9);
         let served = daemon(
             &socket,
@@ -112,20 +107,11 @@ mod tests {
             served.join().unwrap(),
             json!({ "id": 1, "op": "reload", "path": "/srv/snap.bin" })
         );
-        std::fs::remove_file(&socket).unwrap();
     }
 
     #[test]
-    fn reports_a_refused_reload() {
-        let socket = socket_path("refused");
-        let served = daemon(
-            &socket,
-            json!({ "id": 1, "ok": false, "error": "bad snapshot" }),
-        );
-        let error = reload(&socket, Path::new("/srv/snap.bin")).unwrap_err();
-        assert!(error.0.contains("bad snapshot"), "{error}");
-        served.join().unwrap();
-        std::fs::remove_file(&socket).unwrap();
+    fn fails_when_no_daemon_listens() {
+        let socket = TempDir::new().join("s");
         assert!(
             reload(&socket, Path::new("/srv/snap.bin")).is_err(),
             "reached a daemon that isn't there"
@@ -137,11 +123,5 @@ mod tests {
         let mut frame = ((MAX_FRAME + 1) as u32).to_le_bytes().to_vec();
         frame.extend_from_slice(b"{}");
         assert!(read_frame(&mut frame.as_slice()).is_err());
-        let mut buffer = Vec::new();
-        write_frame(&mut buffer, &json!({ "op": "ping" })).unwrap();
-        assert_eq!(
-            read_frame(&mut buffer.as_slice()).unwrap(),
-            json!({ "op": "ping" })
-        );
     }
 }

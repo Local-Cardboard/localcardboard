@@ -22,10 +22,10 @@ def job(number, result="success", attempt=1, name="Checks"):
     ])
 
 
-def fixture(runs, jobs, workflow="ci.yml"):
+def fixture(runs, jobs):
     def api(path):
         if path.startswith("workflows/"):
-            if not path.startswith(f"workflows/{workflow}/"):
+            if not path.startswith("workflows/ci.yml/"):
                 return {"total_count": 0, "workflow_runs": []}
             page = int(path.split("&page=")[1])
             return {"total_count": len(runs), "workflow_runs": runs[(page-1)*100:page*100]}
@@ -35,22 +35,6 @@ def fixture(runs, jobs, workflow="ci.yml"):
 
 
 class WeeklyHealth(unittest.TestCase):
-    def test_warning_steps_and_alert_failures(self):
-        ci = job(1)
-        ci["steps"].extend([
-            dict(name="Secret scan (warning)", conclusion="failure"),
-            dict(name="Dev updater ShellCheck (warning)", conclusion="skipped"),
-        ])
-        text = health.report(NOW, "a" * 40, fixture([run(1)], {1: [ci]}))
-        self.assertIn("| Secret scan (warning) | 0 | 1 | 0 | 0 | 0 | 0 |", text)
-        self.assertIn("| Dev updater ShellCheck (warning) | 0 | 0 | 0 | 0 | 1 | 0 |", text)
-
-        alert = job(2, "failure", name="File it in Linear")
-        api = fixture([run(2, "failure")], {2: [alert]}, "dev-sync-alert.yml")
-        text = health.report(NOW, "a" * 40, api)
-        self.assertIn("| **File it in Linear** | 0 | 1 | 0 | 0 | 0 | 0 |", text)
-        self.assertIn("latest attempt: [2]", text)
-
     def test_window_and_attempts(self):
         runs = [
             run(1, attempt=2, created="2026-12-07T00:00:00Z"),
@@ -76,32 +60,18 @@ class WeeklyHealth(unittest.TestCase):
         self.assertIn("| Lint | 1 | 2 | 0 | 1 | 0 | 0 |", text)
         self.assertIn("| Audit dependencies | 0 | 0 | 0 | 0 | 4 | 0 |", text)
         self.assertIn("| Typecheck | no data", text)
+        self.assertIn("| Search daemon | no data", text)
         self.assertNotIn(UNTRUSTED, text)
 
     def test_web_steps_are_separate_from_backend_checks(self):
-        legacy = job(2)
-        legacy["steps"] = []
         web = job(1, "failure")
         web["steps"] = [dict(name="Lint", conclusion="skipped")]
         for step in ("lint", "typecheck", "test", "build"):
             web["steps"].append(dict(name=f"Web {step}", conclusion="failure"))
-            legacy["steps"].append(dict(name=f"Web {step} (warning)", conclusion="success"))
-        text = health.report(NOW, "a" * 40, fixture([run(1, "failure"), run(2)], {1: [web], 2: [legacy]}))
+        text = health.report(NOW, "a" * 40, fixture([run(1, "failure")], {1: [web]}))
         self.assertIn("| Lint | 0 | 0 | 0 | 0 | 1 | 0 |", text)
         for step in ("lint", "typecheck", "test", "build"):
             self.assertIn(f"| Web {step} | 0 | 1 | 0 | 0 | 0 | 0 |", text)
-            self.assertIn(f"| Web {step} (warning) | 1 | 0 | 0 | 0 | 0 | 0 |", text)
-
-    def test_search_daemon_step_before_and_after_it_blocked(self):
-        old, new = job(1, name="Search daemon"), job(2, "failure", name="Search daemon")
-        old["steps"] = [dict(name="Search daemon (warning)", conclusion="success")]
-        new["steps"] = [dict(name="Search daemon", conclusion="failure")]
-        text = health.report(NOW, "a" * 40, fixture([run(1), run(2, "failure")], {1: [old], 2: [new]}))
-        self.assertIn("| **Search daemon** | 1 | 1 | 0 | 0 | 0 | 0 |", text)
-        self.assertIn("| Search daemon | 0 | 1 | 0 | 0 | 0 | 0 |", text)
-        self.assertIn("| Search daemon (warning) | 1 | 0 | 0 | 0 | 0 | 0 |", text)
-        text = health.report(NOW, "a" * 40, fixture([run(2, "failure")], {2: [new]}))
-        self.assertNotIn("Search daemon (warning)", text)
 
     def test_pagination_and_budget(self):
         api = fixture([run(i) for i in range(101)], {0: [job(1)]})
