@@ -132,9 +132,9 @@ function Notes({ empty }: { empty: boolean }) {
         </p>
       )}
       {moreFailed && (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 border-t border-border px-4 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border px-4 py-2">
           <p>{empty ? "No match so far. " : ""}Some printings didn’t load.</p>
-          <Button variant="quiet" onClick={onMore} className="-me-3">
+          <Button variant="secondary" onClick={onMore}>
             Try again
           </Button>
         </div>

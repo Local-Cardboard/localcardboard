@@ -1,10 +1,24 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { sampleCard } from "../app/card-details/samples";
 import { CardProvider, type ModalPrinting } from "../components/ui/card-modal/context";
 import { arrange, byStock, search, stepTo } from "../components/ui/card-modal/printing-list";
 import { Printings } from "../components/ui/card-modal/printings";
 import { draw } from "./tiny-browser";
+
+// Base UI's own popover needs a real page. This one only shows its content while it's open.
+vi.mock("@base-ui/react/popover", async () => {
+  const { createContext, createElement, use } = await import("react");
+  const Open = createContext(false);
+  type Props = { children: ReactNode };
+  const Root = ({ open, children }: Props & { open: boolean }) => (
+    <Open value={open}>{children}</Open>
+  );
+  const Trigger = (props: Props) => createElement("button", props);
+  const Portal = ({ children }: Props) => use(Open) && children;
+  const Plain = ({ children }: Props) => children;
+  return { Popover: { Root, Trigger, Portal, Positioner: Plain, Popup: Plain } };
+});
 
 const printing = (id: string, changed: Partial<ModalPrinting> = {}): ModalPrinting => ({
   scryfallId: id,
@@ -134,25 +148,39 @@ it("moves by picture and by row, across short rows and sections", () => {
   expect(stepTo([], 0, "ArrowDown")).toBe(0);
 });
 
-// Opening the list needs a real page, so this checks only which keys the control takes.
-it.each([
-  { key: "a", taken: true },
-  { key: "c", metaKey: true, taken: false },
-  { key: " ", taken: false },
-  { key: "Enter", taken: false },
-  { key: "a", count: 8, taken: false },
-])("takes a letter typed on a long list's control for the search: $key, $taken", async (typed) => {
-  const { taken, count = 9, ...pressed } = typed;
-  const view = await mount(many(count));
+type Mounted = Awaited<ReturnType<typeof mount>>;
+async function press(view: Mounted, pressed: { key: string; metaKey?: boolean }) {
   const event = { ...pressed, nativeEvent: {}, preventDefault: vi.fn() };
   const { onKeyDown } = view.control()!.props;
-  try {
-    (onKeyDown as unknown as (press: typeof event) => void)(event);
-  } catch {
-    // Base UI acted on it, which needs more of an event than this.
-  }
-  expect(event.preventDefault).toHaveBeenCalledTimes(taken ? 1 : 0);
+  (onKeyDown as unknown as (press: typeof event) => void)(event);
+  await view.wait();
+  return event.preventDefault.mock.calls.length > 0;
+}
+/** The sheet's search text, when the sheet is open. */
+const typed = (view: Mounted) =>
+  view.page.all().find(({ tagName }) => tagName === "INPUT")?.props.value;
+
+it("opens a long list on the letters typed on its control, and shows what they find", async () => {
+  const view = await mount([...many(9), printing("b", { setName: "Beta" })]);
+  const options = () => view.page.all().filter((one) => one.getAttribute("role") === "option");
+  expect(typed(view)).toBeUndefined();
+  expect(await press(view, { key: "b" })).toBe(true);
+  expect(typed(view)).toBe("b");
+  expect(await press(view, { key: "e" })).toBe(true);
+  expect(typed(view)).toBe("be");
+  expect(options().map((one) => one.getAttribute("aria-label"))).toEqual([
+    "Beta, number b, 1993 · None reported",
+  ]);
 });
+
+it.each([{ key: "c", metaKey: true }, { key: " " }, { key: "Enter" }, { key: "a", count: 8 }])(
+  "leaves other keys on the control to the browser: $key",
+  async ({ count = 9, ...pressed }) => {
+    const view = await mount(many(count));
+    expect(await press(view, pressed)).toBe(false);
+    expect(typed(view)).toBeUndefined();
+  },
+);
 
 it("loads the rest of a long list only once the player reaches for it, a page at a time", async () => {
   const onMore = vi.fn();

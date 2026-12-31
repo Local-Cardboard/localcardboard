@@ -78,6 +78,34 @@ it("leads with the name, then the printing, and opens on the shops", () => {
   expect(text).not.toContain("Card text");
 });
 
+it("shows only the front's cost beside a two-sided card's name, and both of a split card's", () => {
+  const details = sample("bolt");
+  const face = (name: string, manaCost: string) => ({
+    ...{ name, manaCost, typeLine: "Instant", oracleText: null, artist: null, flavorText: null },
+    ...{ power: null, toughness: null, loyalty: null, defense: null, image: null },
+  });
+  const cost = (sides: number, front = "{3}{U}") => {
+    const image = (side: number) => ({ face: side, urls: {} }) as (typeof images)[number];
+    const { images } = details.printing;
+    const text = read(
+      markup({
+        ...details,
+        card: { ...details.card, manaCost: [front, "{2}{R}"].filter(Boolean).join(" // ") },
+        printing: {
+          ...details.printing,
+          images: Array.from({ length: sides }, (_, n) => image(n)),
+        },
+        faces: [face("Front", front), face("Back", "{2}{R}")],
+      }),
+    );
+    return /Mana cost (.*?) (?:Copy|Close)/.exec(text)?.[1]?.trim();
+  };
+  expect(cost(2)).toBe("3 U");
+  expect(cost(1)).toBe("3 U // 2 R");
+  // A front without a cost, such as a land, must not borrow the back's.
+  expect(cost(2, "")).toBeUndefined();
+});
+
 it("says that a printing didn't load, without an empty price box", () => {
   const details = sample("bolt");
   const html = markup(details, undefined, details.printings[1]!.scryfallId);

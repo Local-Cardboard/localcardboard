@@ -22,10 +22,15 @@ export const Credit = memo(function Credit() {
   );
 });
 
-/** The front's cost, so nothing moves when the card is turned over. */
+/**
+ * The front's cost, so nothing moves when the card is turned over. The card's own cost joins those
+ * of both faces, which is right only when they share a side, as on a split card.
+ */
 export const Cost = memo(function Cost() {
-  const { card, faces } = useCardSelection().details;
-  const cost = card.manaCost || faces[0]?.manaCost;
+  const { card, printing, faces } = useCardSelection().details;
+  const [front] = faces;
+  const cost =
+    front && printing.images.length > 1 ? front.manaCost : card.manaCost || front?.manaCost;
   return cost ? <ManaCost cost={cost} /> : null;
 });
 
