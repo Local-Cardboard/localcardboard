@@ -21,6 +21,7 @@ import { importStockFile } from "@/lib/stock-import";
 import { hasRealPostgres, resetShops } from "./db";
 import { withTestDatabase } from "./import-helpers";
 import { testShops } from "./search-fixtures";
+import { withoutCopies } from "./stock-alert-copies";
 
 const database = withTestDatabase(async (opened) => {
   await resetShops(opened);
@@ -55,10 +56,12 @@ const check = (slug = downtown, now = morning) => checkStock(database.db, settin
 const events = (slug = downtown) => {
   const path = join(directory, slug + ".jsonl");
   return existsSync(path)
-    ? readFileSync(path, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line))
+    ? withoutCopies(
+        readFileSync(path, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line)),
+      )
     : [];
 };
 const file = (date: string, data = "[]", name = "stock.json") => {
@@ -726,6 +729,95 @@ describe("a shop that stays overdue", () => {
     expect(events()).toHaveLength(4);
   });
 
+  // The sender as it was before it read `closes`, whose release a server can go back to. It closed
+  // the last alert it had read, and kept the ID of every record that was accepted.
+  const earlierSender = (heard: string[]) => {
+    const path = join(directory, downtown + ".sent.json");
+    const progress = existsSync(path)
+      ? JSON.parse(readFileSync(path, "utf8"))
+      : { sentThrough: null, triedAt: null, failures: 0, sent: [] };
+    const times = new Set<number>();
+    let opened: string | undefined;
+    for (const line of readFileSync(join(directory, downtown + ".jsonl"), "utf8").split("\n")) {
+      if (!line) continue;
+      const { event, checkedAt, ...record } = JSON.parse(line);
+      let time = Date.parse(checkedAt);
+      while (times.has(time)) time++;
+      times.add(time);
+      const id: string = record.id ?? new Date(time).toISOString();
+      if (event === "alert") opened = id;
+      if (!opened || progress.sent.includes(id)) continue;
+      heard.push(`${event} ${opened}`);
+      const { sent, triedAt, failures } = progress;
+      const saved = { sent: [...sent, id], sentThrough: new Date(time), triedAt, failures };
+      return writeFileSync(path, JSON.stringify(saved));
+    }
+  };
+  // Three missed days, the first opened by an older version or not, or one of two left open.
+  it.each<[string, () => Promise<unknown>]>([
+    ["this version opened them all", () => at("01T12:01")],
+    [
+      "an older one gave the first no ID",
+      async () => seed(row("alert", "2026-11-01T12:01:00.000Z")),
+    ],
+  ])("closes each alert once whichever version sends when: %s", async (_, first) => {
+    vi.spyOn(console, "log").mockReturnValue(undefined);
+    await first();
+    await at("02T12:01");
+    await at("03T12:01");
+    await recover("03T12:03");
+    await at("03T12:06");
+    const ids = ["01", "02", "03"].map(
+      (day) =>
+        events().find(({ due, event }) => event === "alert" && due.endsWith(day)).id ??
+        "2026-11-01T12:01:00.000Z",
+    );
+    const all = ["alert", "recovery"].flatMap((event) => ids.map((id) => `${event} ${id}`));
+    const path = join(directory, downtown + ".sent.json");
+    let minute = Date.parse("2027-01-01T00:00:00Z");
+    // This version sends up to `back`, the earlier one up to `again`, and this one the rest.
+    for (let back = 0; back <= 6; back++)
+      for (let again = back; again <= 6; again++) {
+        rmSync(path, { force: true });
+        const heard: string[] = [];
+        for (let run = 0; run < 8; run++) {
+          if (run >= back && run < again) earlierSender(heard);
+          else
+            await sendStockAlerts({
+              directory,
+              url: "http://127.0.0.1/",
+              now: new Date((minute += 360_000)),
+              send: async (_, init) => {
+                const { state, alert_uid } = JSON.parse(init!.body as string);
+                const id = alert_uid.slice("stock:test-downtown:".length);
+                heard.push(`${state === "ok" ? "recovery" : "alert"} ${id}`);
+                return new Response();
+              },
+            });
+        }
+        expect(heard, `back after ${back}, again after ${again}`).toEqual(all);
+      }
+  });
+
+  it("copies an alert only when it isn't the last one that an earlier version reads", async () => {
+    const copies = () => shopFile().split('"copy":true').length - 1;
+    await at("01T12:01");
+    await recover("01T12:03");
+    await at("01T12:06");
+    expect([events().length, copies()]).toEqual([2, 0]);
+    // An earlier version closes only the last of two, so the first is left for this one.
+    const [a, b] = ["a", "b"].map((id, n) =>
+      row("alert", `2026-11-0${n + 1}T12:01:00.000Z`, { id }),
+    );
+    seed(a!, b!, row("recovery", "2026-11-02T12:06:00.000Z", { id: "old" }));
+    await recover("02T12:07");
+    await at("02T12:11");
+    expect([events().at(-1).closes, copies()]).toEqual(["a", 1]);
+    const heard: string[] = [];
+    for (let run = 0; run < 6; run++) earlierSender(heard);
+    expect(heard).toEqual(["alert a", "alert b", "recovery b", "recovery a"]);
+  });
+
   it("closes an alert whose recorded recovery names another", async () => {
     const time = "2026-11-01T12:01:00.000Z";
     seed(row("alert", time, { id: "a" }), row("recovery", time, { id: "r", closes: "gone" }));
@@ -739,10 +831,12 @@ describe("a shop that stays overdue", () => {
   const alert = { id: "a", ...row("alert", "2026-11-01T12:01:00.000Z") };
   const shopFile = () => readFileSync(join(directory, downtown + ".jsonl"), "utf8");
   const readable = () =>
-    shopFile()
-      .split("\n")
-      .filter((line) => line.startsWith('{"id'))
-      .map((line) => JSON.parse(line));
+    withoutCopies(
+      shopFile()
+        .split("\n")
+        .filter((line) => line.startsWith('{"id'))
+        .map((line) => JSON.parse(line)),
+    );
   const damaged = (...lines: (object | string)[]) => {
     const texts = lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line)));
     writeFileSync(join(directory, downtown + ".jsonl"), texts.join("\n") + "\n");
@@ -772,7 +866,8 @@ describe("a shop that stays overdue", () => {
     expect(readable().slice(-2)).toMatchObject(
       added.map(({ id }) => ({ event: "recovery", closes: id })),
     );
-    expect(shopFile().trimEnd().split("\n")).toHaveLength(7);
+    // With a copy of each alert, for an earlier version.
+    expect(shopFile().trimEnd().split("\n")).toHaveLength(9);
   });
 
   // The check still fails, as it always did there, so someone looks at the file.
@@ -906,11 +1001,16 @@ describe("records without an ID", () => {
     }
     const lines = before && !before.endsWith("\n") ? rest.replace(/^\n/, "") : rest;
     expect(rest).toBe((before && !before.endsWith("\n") ? "\n" : "") + lines);
-    const rows = lines
+    const saved = lines
       .split("\n")
       .slice(0, -1)
       .map((line) => JSON.parse(line) as Row & { legacyBasis?: object });
-    expect(lines).toBe(text(...rows));
+    expect(lines).toBe(text(...saved));
+    const earlier = before.split("\n").filter((line) => /^\{.*"due".*\}$/.test(line));
+    const rows = withoutCopies(
+      saved,
+      earlier.map((line) => JSON.parse(line) as Row),
+    );
     for (const { id } of rows) expect(id).toMatch(/^[0-9a-f-]{36}$/);
     return rows;
   };

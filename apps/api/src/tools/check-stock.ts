@@ -146,8 +146,9 @@ export async function checkStock(db: Db, window: StockCheck) {
     const status = { source, checkedAt: now, ...times, issue };
 
     const history = existsSync(file) ? readFileSync(file, "utf8") : "";
-    const { lastCheckedAt, failure, basisFor, ...recorded } = resolveStockHistory(history, () =>
-      readProgress(join(window.directory, window.slug + ".sent.json")),
+    const { lastAlert, lastCheckedAt, failure, basisFor, ...recorded } = resolveStockHistory(
+      history,
+      () => readProgress(join(window.directory, window.slug + ".sent.json")),
     );
     const open = recorded.open.filter((alert) => alert.source === source);
     // The lock puts the checks in order, not the clock, which can be set back. A small step waits
@@ -166,11 +167,16 @@ export async function checkStock(db: Db, window: StockCheck) {
         : []
       : open.map(({ id }) => ({ id: randomUUID(), event: "recovery", ...status, closes: id }));
     let kept = false;
-    const added = (waits ? [] : due).map((record) => {
+    let latest = lastAlert;
+    const added = (waits ? [] : due).flatMap((record) => {
       const closed = open.find(({ id }) => id === record.closes);
       const legacyBasis = basisFor(!kept, closed);
       kept ||= legacyBasis !== undefined;
-      return { ...record, legacyBasis };
+      const saved = { ...record, legacyBasis };
+      if (!closed || closed.id === latest) return [saved];
+      latest = closed.id;
+      const { id, event, checkedAt, due, issue } = closed;
+      return [{ id, event, source, checkedAt, due, issue, copy: true }, saved];
     });
     if (added.length > 0) {
       const lines = added.map((record) => JSON.stringify(record) + "\n").join("");

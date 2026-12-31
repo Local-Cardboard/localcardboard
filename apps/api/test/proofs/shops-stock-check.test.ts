@@ -22,6 +22,7 @@ import { resetScryfall, resetShops } from "../db";
 import { withTestDatabase } from "../import-helpers";
 import { syntheticId } from "../scryfall-fixtures";
 import { loadPrintings, printingId, searchLine, testShops } from "../search-fixtures";
+import { withoutCopies } from "../stock-alert-copies";
 
 // Claim: the stock check reads the right things and writes a history an operator can
 // trust. A shop's latest arrival is its newest accepted file, whatever order its files load
@@ -348,17 +349,27 @@ describe("a shop's history of alerts", () => {
   };
   const services = { publishing: "running", "failed-refresh": "failed" } as const;
 
+  interface Saved {
+    id: string;
+    event: string;
+    checkedAt: string;
+    due: string;
+    issue: string | null;
+    closes?: string;
+  }
   // The records that a check added after `before`, each on a line of its own and nothing else.
   const addedTo = (before: string, label?: string) => {
     const written = existsSync(history()) ? readFileSync(history(), "utf8") : "";
     expect(written.startsWith(before), label).toBe(true);
     const added = written.slice(before.length);
-    const rows = added
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as { id: string; event: string; closes?: string });
+    const parse = (text: string) =>
+      text
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Saved);
+    const rows = parse(added);
     expect(added, label).toBe(rows.map((row) => JSON.stringify(row) + "\n").join(""));
-    return rows;
+    return withoutCopies(rows, parse(before));
   };
 
   // An earlier version kept one incident open at a time and gave its records no ID. Its alert has
@@ -664,12 +675,8 @@ describe("a shop's history of alerts", () => {
       }
       for (let turn = 0; turn < of.extra; turn++) await send();
 
-      const records = readFileSync(history(), "utf8")
-        .trimEnd()
-        .split("\n")
-        .map(
-          (line) => JSON.parse(line) as { id: string; event: string; due: string; closes?: string },
-        );
+      const lines = readFileSync(history(), "utf8").trimEnd().split("\n");
+      const records = withoutCopies(lines.map((line) => JSON.parse(line) as Saved));
       const days = records.slice(0, of.ago.length);
       expect(records.map(({ event, due, closes }) => [event, due, closes])).toEqual([
         ...of.ago.map((ago) => [

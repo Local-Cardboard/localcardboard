@@ -60,8 +60,12 @@ const stockAlertRecord = z
     // The ID of the one alert that a recovery closes. An older version wrote none.
     closes: name.optional(),
     legacyBasis: legacyBasis.optional(),
+    // A copy of an alert, written before its recovery for an earlier version alone. That one closes
+    // the last alert it read, so it would close the wrong one if the server goes back to it.
+    copy: z.literal(true).optional(),
   })
   .refine(({ event, closes }) => event === "recovery" || closes === undefined)
+  .refine(({ event, id, copy }) => !copy || (event === "alert" && id !== undefined))
   .refine(({ source, closes, legacyBasis: basis }) => {
     if (!basis) return true;
     const named = basis.rows.findIndex((row) => row.id === undefined && row.name === closes);
@@ -187,6 +191,7 @@ function readLines(history: string) {
     const line: Line = { number: n + 1 };
     try {
       line.stored = stockAlertRecord.parse(JSON.parse(text));
+      if (line.stored.copy) continue;
     } catch {
       line.trouble = "invalid";
     }
@@ -353,6 +358,8 @@ export interface StockHistory {
   steps: (StockHistoryError | { record: StockAlert; opened?: StockAlert })[];
   // The alerts that no recovery has closed, oldest first.
   open: StockAlert[];
+  // The ID of the last alert of all, which an earlier version closes. Undefined if that isn't sure.
+  lastAlert?: string;
   lastCheckedAt?: Date;
   // What someone has to look at, once a check has recorded what it found.
   failure?: StockHistoryError;
@@ -391,6 +398,7 @@ export function resolveStockHistory(
   // The progress knows a record by its ID alone, so only one of those with the same ID can count.
   const used = new Set<string>();
   const key = (source: string, id: string) => JSON.stringify([source, id]);
+  let lastAlert: string | undefined;
   let lastCheckedAt: Date | undefined;
   let damage: StockHistoryError | undefined;
   let doubt: StockHistoryError | undefined;
@@ -403,6 +411,7 @@ export function resolveStockHistory(
       steps.push(error);
       sequence.push(error);
       damage = error;
+      lastAlert = undefined;
       if (trouble === "ambiguous") {
         doubt ??= error;
         lastCheckedAt = stored!.checkedAt;
@@ -418,6 +427,7 @@ export function resolveStockHistory(
     if (!goneIds.has(id)) sequence.push({ id, time: record.time, older: record.older });
     let opened: StockAlert | undefined;
     if (record.event === "alert") {
+      lastAlert = id;
       if (!used.has(id) || open.has(key(source, id))) opened = record;
       if (opened) {
         latest.set(source, record);
@@ -436,7 +446,7 @@ export function resolveStockHistory(
     steps.push({ record, opened });
   }
   return {
-    ...{ steps, sequence, lastCheckedAt, basis, failure: doubt ?? damage },
+    ...{ steps, sequence, lastAlert, lastCheckedAt, basis, failure: doubt ?? damage },
     open: [...open.values()].map((alerts) => alerts.at(-1)!),
     basisFor: (first, closes) => {
       const rows = binding;

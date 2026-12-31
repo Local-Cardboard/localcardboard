@@ -30,6 +30,7 @@ import { hasRealPostgres, resetShops } from "./db";
 import { withTestDatabase } from "./import-helpers";
 import { onLinux } from "./linux-only";
 import { testShops } from "./search-fixtures";
+import { withoutCopies } from "./stock-alert-copies";
 import { fetchFrom, listeningPort } from "./stock-alert-sender-child";
 
 // The real check, import and sender over several simulated days, against the repo's own stand-in
@@ -65,6 +66,7 @@ interface Row {
   event: string;
   checkedAt: string;
   due: string;
+  issue: string | null;
   closes?: string;
 }
 
@@ -222,10 +224,8 @@ function openGroups() {
 const rowsOf = (slug = downtown): Row[] => {
   const path = join(history, `${slug}.jsonl`);
   if (!existsSync(path)) return [];
-  return readFileSync(path, "utf8")
-    .trimEnd()
-    .split("\n")
-    .map((line) => JSON.parse(line) as Row);
+  const lines = readFileSync(path, "utf8").trimEnd().split("\n");
+  return withoutCopies(lines.map((line) => JSON.parse(line) as Row));
 };
 const progressOf = (slug = downtown) =>
   JSON.parse(readFileSync(join(history, `${slug}.sent.json`), "utf8")) as {
