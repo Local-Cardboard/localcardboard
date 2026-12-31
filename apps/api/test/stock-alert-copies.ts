@@ -12,12 +12,18 @@ interface Saved {
 }
 
 /**
- * A shop's records without the copies of alerts, which only an earlier version reads. Each copy has
- * to be exactly its alert, right before the recovery that closes it. `before` is what came earlier.
+ * A shop's records without those that are only for an earlier version. Each copy of an alert has to
+ * be exactly that alert, right before the recovery that closes it. `before` is what came earlier.
  */
 export function withoutCopies<T extends Saved>(rows: T[], before: Saved[] = []): T[] {
   for (const [at, row] of rows.entries()) {
     if (!row.copy) continue;
+    if (row.event === "recovery") {
+      const last = [...before, ...rows.slice(0, at)].findLast((one) => one.event === "alert");
+      if (last?.id !== undefined) expect(last.id).toBe(row.closes);
+      else expect(last).toBeDefined();
+      continue;
+    }
     expect(rows[at + 1]).toMatchObject({ event: "recovery", closes: row.id });
     const { id, event, source, checkedAt, due, issue } = row;
     expect(row).toEqual({ id, event, source, checkedAt, due, issue, copy: true });

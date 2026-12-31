@@ -67,14 +67,28 @@ function sentRecords({ sequence }: StockHistory, { sent, sentThrough }: StockAle
 
 // The first record the receiver hasn't accepted. Neither times nor places say which that is: the
 // clock can be set back, and a person can delete the file or a part of it. A recovery left without
-// its alert has nothing to close.
+// its alert has nothing to close. An earlier version can have sent a recovery and not its alert, if it
+// had another name for that one. Then the alert is over, and nobody has to hear of it. It can also
+// have sent an alert past a line that stops this one, so a recovery that surely closes it still goes out.
 function nextNotice({ steps }: StockHistory, sent: string[]) {
   const accepted = new Set(sent);
+  const over = new Set<string>();
+  for (const step of steps)
+    if (!(step instanceof StockHistoryError) && step.opened && accepted.has(step.record.id))
+      if (step.record.event === "recovery") over.add(step.opened.id);
+  let stop: StockHistoryError | undefined;
   for (const step of steps) {
-    if (step instanceof StockHistoryError) throw step;
-    const { record, opened } = step;
-    if (opened && !accepted.has(record.id)) return { opened, record };
+    if (step instanceof StockHistoryError) {
+      stop ??= step;
+      continue;
+    }
+    const { record, opened, sure } = step;
+    if (!opened || accepted.has(record.id) || (stop && !sure)) continue;
+    if (stop && record.event === "alert") continue;
+    if (record.event === "alert" ? !over.has(record.id) : accepted.has(opened.id))
+      return { opened, record };
   }
+  if (stop) throw stop;
   return undefined;
 }
 

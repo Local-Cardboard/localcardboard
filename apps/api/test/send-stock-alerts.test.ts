@@ -1277,7 +1277,10 @@ describe("records without an ID", () => {
     write(a, ...pairs(1), alert());
     await drainsWell();
     expect(heard().filter((notice) => notice === "+" + plus(3))).toHaveLength(1);
-    expect(saved().sent).toEqual(expect.arrayContaining(["a", plus(1), plus(2), plus(3)]));
+    // The first of the pair is over if its recovery went out before, so nobody has to hear of it.
+    const over = certain[0] === "-a";
+    const all = ["a", ...(over ? [] : [plus(1)]), plus(2), plus(3)];
+    expect(saved().sent).toEqual(expect.arrayContaining(all));
   });
 
   it("takes no end of a file for its open alert when it was closed", async () => {

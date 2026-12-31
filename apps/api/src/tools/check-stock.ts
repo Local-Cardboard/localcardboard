@@ -146,10 +146,10 @@ export async function checkStock(db: Db, window: StockCheck) {
     const status = { source, checkedAt: now, ...times, issue };
 
     const history = existsSync(file) ? readFileSync(file, "utf8") : "";
-    const { closesNext, lastCheckedAt, failure, basisFor, ...recorded } = resolveStockHistory(
-      history,
-      () => readProgress(join(window.directory, window.slug + ".sent.json")),
-    );
+    const { closesNext, strays, lastCheckedAt, failure, basisFor, ...recorded } =
+      resolveStockHistory(history, () =>
+        readProgress(join(window.directory, window.slug + ".sent.json")),
+      );
     const open = recorded.open.filter((alert) => alert.source === source);
     // The lock puts the checks in order, not the clock, which can be set back. A small step waits
     // for the next check, or it could undo the 6 am deadline for a moment. After a larger one, such
@@ -167,18 +167,27 @@ export async function checkStock(db: Db, window: StockCheck) {
         : []
       : open.map(({ id }) => ({ id: randomUUID(), event: "recovery", ...status, closes: id }));
     let kept = false;
-    let copied = false;
-    const added = (waits ? [] : due).flatMap((record) => {
+    const saved = (waits ? [] : due).map((record) => {
       const closed = open.find(({ id }) => id === record.closes);
       const legacyBasis = basisFor(!kept, closed);
       kept ||= legacyBasis !== undefined;
-      const saved = { ...record, legacyBasis };
-      // Past the first copy, the last alert is always the one before.
-      if (!closed || (!copied && closesNext(closed))) return [saved];
-      copied = true;
-      const { id, event, checkedAt, due, issue } = closed;
-      return [{ id, event, source, checkedAt, due, issue, copy: true }, saved];
+      return { closed, record: { ...record, legacyBasis } };
     });
+    // An earlier version closes the last alert it read, so each one goes right before its recovery.
+    let next = closesNext;
+    const pair = (closed: (typeof strays)[number], record: object) => {
+      const { id, checkedAt, due, issue } = closed;
+      const again = { id, event: "alert", source, checkedAt, due, issue, copy: true };
+      const pairs = next(closed) ? [record] : [again, record];
+      next = () => false;
+      return pairs;
+    };
+    const added = saved.flatMap(({ closed, record }) => (closed ? pair(closed, record) : [record]));
+    if (!waits && !issue)
+      for (const alert of strays.filter((one) => one.source === source)) {
+        const record = { id: randomUUID(), event: "recovery", ...status, closes: alert.id };
+        added.push(...pair(alert, { ...record, copy: true }));
+      }
     if (added.length > 0) {
       const lines = added.map((record) => JSON.stringify(record) + "\n").join("");
       replaceFile(file, (/[^\n]$/.test(history) ? history + "\n" : history) + lines);

@@ -19,6 +19,7 @@ import { loadShops } from "@/db/shops";
 import type { ImportDb } from "@/db/staging";
 import { importStockFile } from "@/lib/stock-import";
 import { hasRealPostgres, resetShops } from "./db";
+import { sendAsEarlier } from "./earlier-stock-sender";
 import { withTestDatabase } from "./import-helpers";
 import { testShops } from "./search-fixtures";
 import { withoutCopies } from "./stock-alert-copies";
@@ -729,30 +730,11 @@ describe("a shop that stays overdue", () => {
     expect(events()).toHaveLength(4);
   });
 
-  // The sender as it was before it read `closes`, whose release a server can go back to. It closed
-  // the last alert it had read, and kept the ID of every record that was accepted.
-  const earlierSender = (heard: string[]) => {
-    const path = join(directory, downtown + ".sent.json");
-    const progress = existsSync(path)
-      ? JSON.parse(readFileSync(path, "utf8"))
-      : { sentThrough: null, triedAt: null, failures: 0, sent: [] };
-    const times = new Set<number>();
-    let opened: string | undefined;
-    for (const line of readFileSync(join(directory, downtown + ".jsonl"), "utf8").split("\n")) {
-      if (!line) continue;
-      const { event, checkedAt, ...record } = JSON.parse(line);
-      let time = Date.parse(checkedAt);
-      while (times.has(time)) time++;
-      times.add(time);
-      const id: string = record.id ?? new Date(time).toISOString();
-      if (event === "alert") opened = id;
-      if (!opened || progress.sent.includes(id)) continue;
-      heard.push(`${event} ${opened}`);
-      const { sent, triedAt, failures } = progress;
-      const saved = { sent: [...sent, id], sentThrough: new Date(time), triedAt, failures };
-      return writeFileSync(path, JSON.stringify(saved));
-    }
-  };
+  // The sender of the release before this one, which a server can go back to.
+  const earlierSender = (heard: string[]) =>
+    sendAsEarlier(directory, downtown, (state, id) =>
+      heard.push(`${state === "ok" ? "recovery" : "alert"} ${id}`),
+    );
   // Three missed days, the first opened by an older version or not, or one of two left open.
   it.each<[string, () => Promise<unknown>]>([
     ["this version opened them all", () => at("01T12:01")],
@@ -1220,6 +1202,8 @@ describe("records without an ID", () => {
       expect([...heard, ...rest.heard]).toEqual([
         ...["+" + open].slice(sent > 2 * count ? 1 : 0),
         ...["+" + next, "-" + open, "-" + next],
+        // An earlier version now calls the open one T, and may have sent it so.
+        ...(sent > 0 ? ["-" + T] : []),
       ]);
     },
     30_000,
@@ -1298,6 +1282,8 @@ describe("records without an ID", () => {
     expect(closed.map(({ closes }) => closes)).toEqual([plus(2)]);
     expect((await send(9)).heard).toEqual([
       ...["+" + T, "-" + T, "+" + plus(2), "+" + added!.id, "-" + added!.id, "-" + plus(2)],
+      // Its name for an earlier version while the damaged line was there.
+      "-" + plus(1),
     ]);
   });
 
@@ -1344,7 +1330,8 @@ describe("records without an ID", () => {
     expect(closed.map(({ closes }) => closes)).toEqual([...(good ? [T] : []), next!.id]);
     expect(await adds(() => checks(heals("2026-11-02T12:16:00Z")))).toEqual([]);
     if (good) return;
-    expect(await send(2)).toEqual({ heard: [], good: false });
+    // Only the ok for the name that an earlier version gives it.
+    expect(await send(2)).toEqual({ heard: ["-" + T], good: false });
     // The deleted lines, put back. The check then closes the one that is still open.
     writeFileSync(history(), text(...pairs(1)) + readFileSync(history(), "utf8"));
     const late = await adds(() => heals("2026-11-02T12:21:00Z"));
@@ -1402,8 +1389,11 @@ describe("records without an ID", () => {
         expect(closed.map(({ closes }) => closes)).toEqual([fresh!.id]);
         expect(closed[0]).not.toHaveProperty("legacyBasis");
         expect(await adds(() => fails(heals(`${day}T12:36:00Z`)))).toEqual([]);
-        expect(await send(2)).toEqual({ heard: [], good: false });
-        expect(readFileSync(progress(), "utf8")).toBe(before);
+        // At most the ok for the names that an earlier version gives them, after the delivery.
+        const { heard, good } = await send(4);
+        expect(good).toBe(false);
+        expect(heard.filter((notice) => !notice.startsWith("-"))).toEqual([]);
+        if (heard.length === 0) expect(readFileSync(progress(), "utf8")).toBe(before);
         // The deleted lines, put back.
         writeFileSync(history(), text(...whole.slice(0, gone)) + readFileSync(history(), "utf8"));
         const late = await adds(() => heals(`${day}T12:41:00Z`));
@@ -1478,7 +1468,9 @@ describe("records without an ID", () => {
     // With the two deleted, the alert is still the one that was closed.
     write(alert(), ...closed);
     expect(await adds(() => heals("2026-11-01T12:11:00Z"))).toEqual([]);
-    expect(await send(4)).toEqual({ heard: ["+" + plus(2), "-" + plus(2)], good: true });
+    // The second ok is for an earlier version, which can have closed another with the first.
+    const ok = "-" + plus(2);
+    expect(await send(4)).toEqual({ heard: ["+" + plus(2), ok, ok], good: true });
   });
 
   // The old record is gone, and an alert has its name for an ID.
@@ -1560,7 +1552,7 @@ describe("records without an ID", () => {
       expect(await adds(() => fails(heals("2026-11-02T12:16:00Z"), line))).toEqual([]);
       const { heard, good } = await send(8);
       expect(good).toBe(false);
-      expect(heard).toEqual(closes.map((id) => "+" + id));
+      expect(heard).toEqual(["+", "-"].flatMap((sign) => closes.map((id) => sign + id)));
     }
   });
 

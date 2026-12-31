@@ -60,12 +60,12 @@ const stockAlertRecord = z
     // The ID of the one alert that a recovery closes. An older version wrote none.
     closes: name.optional(),
     legacyBasis: legacyBasis.optional(),
-    // A copy of an alert, written before its recovery for an earlier version alone. That one closes
-    // the last alert it read, so it would close the wrong one if the server goes back to it.
+    // For an earlier version, if the server goes back to it: an alert again, right before its recovery,
+    // or a recovery of an alert that only that version may have left open.
     copy: z.literal(true).optional(),
   })
   .refine(({ event, closes }) => event === "recovery" || closes === undefined)
-  .refine(({ event, id, copy }) => !copy || (event === "alert" && id !== undefined))
+  .refine(({ event, id, closes, copy }) => !copy || (id && (event === "alert" || closes)))
   .refine(({ source, closes, legacyBasis: basis }) => {
     if (!basis) return true;
     const named = basis.rows.findIndex((row) => row.id === undefined && row.name === closes);
@@ -199,18 +199,33 @@ function readLines(history: string) {
   return lines;
 }
 
-// The last alert that an earlier version reads, copies included, and the ID it gives that one. It
-// closes this one with any recovery that comes next. Undefined if a line stops it before the end.
-function lastAlertBefore(lines: Line[]) {
+type Named = StoredRecord & { id: string };
+const uidOf = (source: string, id: string) => JSON.stringify([source, id]);
+
+// What an earlier version makes of a file, copies included. It closes the last alert before each
+// recovery, whichever one that names, and it names a record without an ID by those that are left.
+// Returns its alerts by ID, the one it closes with each recovery, and the one it closes next.
+function readAsEarlier(lines: Line[]) {
   const taken = new Set<number>();
-  let last: { source: string; id?: string } | undefined;
-  for (const { stored } of lines) {
-    if (!stored) return undefined;
-    const time = freeSlot(taken, stored.checkedAt.getTime());
-    taken.add(time);
-    if (stored.event === "alert") last = { source: stored.source, id: stored.id ?? isoOf(time) };
+  const alerts = new Map<string, Named>();
+  const closes = new Map<Line, string>();
+  let last: string | undefined;
+  let stopped = false;
+  for (const line of lines) {
+    const { stored } = line;
+    const time = stored ? freeSlot(taken, stored.checkedAt.getTime()) : NaN;
+    const id = stored?.id ?? isoOf(time);
+    if (stored) taken.add(time);
+    // It stops here until someone repairs the line, which can turn out to be an alert.
+    if (!stored || id === undefined) stopped = true;
+    else if (stored.event === "alert") {
+      stopped = false;
+      last = uidOf(stored.source, id);
+      alerts.set(last, { ...stored, id });
+      // It may have sent a record of that name before, so one without an ID closes nothing for sure.
+    } else if (last && id === (stored.id ?? line.known?.id)) closes.set(line, last);
   }
-  return last;
+  return { alerts, closes, last: stopped ? undefined : last };
 }
 
 // Gives each record the ID it goes by if nobody deleted one of those before it.
@@ -367,12 +382,16 @@ type Known = Pick<StockAlert, "id" | "time" | "older">;
 
 export interface StockHistory {
   // Each readable record with the alert it opens or closes, if any, and an error for each line that
-  // nothing may be sent past.
-  steps: (StockHistoryError | { record: StockAlert; opened?: StockAlert })[];
+  // nothing may be sent past, but for a recovery that is `sure`: whatever the line is, it closes
+  // that alert.
+  steps: (StockHistoryError | { record: StockAlert; opened?: StockAlert; sure?: boolean })[];
   // The alerts that no recovery has closed, oldest first.
   open: StockAlert[];
   // Whether an earlier version would close this alert with the next recovery.
-  closesNext: (alert: StockAlert) => boolean;
+  closesNext: (alert: Named) => boolean;
+  // The alerts that a delivery closes for an earlier version alone, as the two don't agree on which
+  // recovery closed them. The name can be one that only that version gives.
+  strays: Named[];
   lastCheckedAt?: Date;
   // What someone has to look at, once a check has recorded what it found.
   failure?: StockHistoryError;
@@ -394,9 +413,9 @@ export function resolveStockHistory(
   readProgress: () => StockAlertProgress | "unreadable" | undefined,
 ): StockHistory {
   const lines = readLines(history);
-  const last = lastAlertBefore(lines);
   const own = lines.filter(({ stored }) => !stored?.copy);
   const { gone, basis, binding, recorded, conflict } = identify(own, readProgress);
+  const earlier = readAsEarlier(lines);
   const errorAt = (number: number, trouble: Trouble) =>
     new StockHistoryError(`line ${number} of the stock alerts ${TROUBLES[trouble]}`);
 
@@ -411,18 +430,35 @@ export function resolveStockHistory(
   const open = new Map<string, StockAlert[]>();
   const latest = new Map<string, StockAlert>();
   const alerts = new Map<string, StockAlert>();
+  // The alerts that both versions close with the same recovery.
+  const agreed = new Set<string>();
   // The progress knows a record by its ID alone, so only one of those with the same ID can count.
   const used = new Set<string>();
-  const key = (source: string, id: string) => JSON.stringify([source, id]);
+  const key = uidOf;
   let lastCheckedAt: Date | undefined;
   let damage: StockHistoryError | undefined;
+  // Whether a line since the last alert can have been one too.
+  let hidden = false;
   let doubt: StockHistoryError | undefined;
-  for (const { number, stored, known, trouble } of lines) {
+  for (const line of lines) {
+    const { number, stored, known, trouble } = line;
     if (stored?.copy) {
+      const { source, id, closes } = stored as Named;
+      if (closes !== undefined) {
+        const uid = key(source, closes);
+        const copied = earlier.alerts.get(uid);
+        if (earlier.closes.get(line) === uid) agreed.add(uid);
+        const time = stored.checkedAt.getTime();
+        if (copied) {
+          const opened = { ...copied, time: copied.checkedAt.getTime(), older: false };
+          steps.push({ record: { ...stored, id, time, older: false }, opened, sure: true });
+        }
+        continue;
+      }
       // An earlier version closes this alert with a recovery that names none. So does this one.
-      const copied = alerts.get(key(stored.source, stored.id!));
-      if (copied) latest.set(stored.source, copied);
-      else latest.delete(stored.source);
+      const copied = alerts.get(key(source, id));
+      if (copied) latest.set(source, copied);
+      else latest.delete(source);
       continue;
     }
     // If records are gone, those left can all be certain. Someone still has to look.
@@ -433,6 +469,7 @@ export function resolveStockHistory(
       steps.push(error);
       sequence.push(error);
       damage = error;
+      hidden = true;
       if (trouble === "ambiguous") {
         doubt ??= error;
         lastCheckedAt = stored!.checkedAt;
@@ -448,6 +485,7 @@ export function resolveStockHistory(
     if (!goneIds.has(id)) sequence.push({ id, time: record.time, older: record.older });
     let opened: StockAlert | undefined;
     if (record.event === "alert") {
+      hidden = false;
       if (!used.has(id) || open.has(key(source, id))) opened = record;
       if (opened) {
         alerts.set(key(source, id), record);
@@ -461,15 +499,23 @@ export function resolveStockHistory(
       const named = closes === undefined ? [] : (open.get(key(source, closes)) ?? []);
       if (closes === undefined) opened = latest.get(source);
       else opened = own?.opening === undefined ? named.at(-1) : named.find(({ older }) => older);
-      if (opened) open.delete(key(source, opened.id));
+      if (opened) {
+        const uid = key(source, opened.id);
+        open.delete(uid);
+        if (earlier.closes.get(line) === uid) agreed.add(uid);
+      }
     }
     if (opened) used.add(id);
-    steps.push({ record, opened });
+    const sure = closes !== undefined || (!hidden && opened && agreed.has(key(source, opened.id)));
+    steps.push({ record, opened, sure });
   }
   return {
     ...{ steps, sequence, lastCheckedAt, basis, failure: doubt ?? damage },
     open: [...open.values()].map((alerts) => alerts.at(-1)!),
-    closesNext: ({ source, id }) => last?.source === source && last.id === id,
+    closesNext: ({ source, id }) => earlier.last === key(source, id),
+    strays: [...new Map<string, Named>([...alerts, ...earlier.alerts])]
+      .filter(([uid]) => !agreed.has(uid) && !open.has(uid))
+      .map(([, alert]) => alert),
     basisFor: (first, closes) => {
       const rows = binding;
       if (!rows?.length) return undefined;
