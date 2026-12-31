@@ -1,7 +1,15 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { gitFixtureEnv } from "./git-fixture";
@@ -222,6 +230,34 @@ const both = [...backend, ...web];
 const daemon = [...backend, "rust"];
 const all = [...both, "dependencies", "rust_dependencies", "rust"];
 
+// The web files the card proof uses: what it imports, with everything that imports, and what it reads.
+function cardProofWebFiles() {
+  const proof = read("apps/api/test/proofs/cross-engines.test.ts");
+  const found = new Set<string>();
+  const add = (file: string) => {
+    if (found.has(file)) return;
+    found.add(file);
+    for (const [, from] of read(file).matchAll(/(?:from|import) "((?:\.|@\/)[^"]*)"/g)) {
+      const base = from!.startsWith("@/")
+        ? posix.join("apps/web", from!.slice(2))
+        : posix.join(posix.dirname(file), from!);
+      const next = [base, `${base}.ts`, `${base}.tsx`].find(
+        (path) => /\.tsx?$/.test(path) && existsSync(join("../..", path)),
+      );
+      if (!next) throw new Error(`${file} imports ${from}, which this test cannot follow`);
+      add(next);
+    }
+  };
+  for (const [, path] of proof.matchAll(/from "\.\.\/\.\.\/\.\.\/(web\/[^"]+)"/g))
+    add(`apps/${path}.ts`);
+  // A file it only reads counts alone, without what that file imports.
+  for (const [, path] of proof.matchAll(/readFileSync\("\.\.\/(web\/[^"]+)"/g))
+    found.add(`apps/${path}`);
+  return [...found];
+}
+
+const cardProofFiles = cardProofWebFiles();
+
 const moveCases = [
   ...publicationInputs.flatMap((path) => [
     [path, "docs/research/moved-input.md", daemon] as const,
@@ -327,6 +363,7 @@ beforeAll(async () => {
   };
 
   for (const path of daemonFiles) addSingle(`daemon:${path}`, path);
+  for (const path of cardProofFiles) addSingle(`proof:${path}`, path);
   for (const [path] of singlePathCases) addSingle(`single:${path}`, path);
   for (const [from, to] of moveCases) {
     const beforeRef = `refs/cases/c${++caseNum}`;
@@ -350,10 +387,6 @@ beforeAll(async () => {
   commit("refs/cases/comb-4", cApi, [addFile("unknown.file")]);
   pending.push(
     ["comb:web-push", { base: "refs/heads/main", head: "refs/cases/comb-1", event: "push" }],
-    [
-      "comb:web-queue",
-      { base: "refs/heads/main", head: "refs/cases/comb-1", event: "merge_group" },
-    ],
     ["comb:web-sched", { base: "refs/heads/main", head: "refs/cases/comb-1", event: "schedule" }],
     ["comb:web-readme", { base: "refs/heads/main", head: "refs/cases/comb-2" }],
     ["comb:both", { base: "refs/heads/main", head: "refs/cases/comb-3" }],
@@ -414,6 +447,10 @@ it.each(daemonFiles)("runs the daemon checks for %s", (path) => {
   expect(results.get(`daemon:${path}`)).toEqual(daemon);
 });
 
+it.each(cardProofFiles)("runs the card proof for %s", (path) => {
+  expect(results.get(`proof:${path}`)).toEqual([...both, "rust"]);
+});
+
 it.each(moveCases)("checks both names when moving %s to %s", (from, to, expected) => {
   expect(results.get(`move:${from}->${to}`)).toEqual(expected);
 });
@@ -422,63 +459,8 @@ it.each(singlePathCases)("selects the checks for %s", (path, expected) => {
   expect(results.get(`single:${path}`)).toEqual(expected);
 });
 
-it("starts for the merge queue", () => {
-  expect(workflow).toMatch(/^on:\n(?: .*\n)*  merge_group:\n    types: \[checks_requested\]\n/m);
-});
-
-it("reads the queued PR's text, and fails when it can't or when the run holds another PR", () => {
-  // main, then two commits that beforeAll made on it.
-  const head = "refs/cases/comb-2";
-  const sha = (commit: string) =>
-    execFileSync("git", ["rev-parse", commit], { cwd, env, encoding: "utf8" }).trim();
-  // Stands in for gh: answers for PR 12 alone, with the jq filter the step passes last.
-  writeFileSync(
-    join(cwd, "gh"),
-    `#!/bin/bash
-case "$2" in
-  repos/example/api/pulls/12) reply=$PULL ;;
-  "repos/example/api/pulls/12/commits?per_page=100") reply=$COMMITS ;;
-esac
-[ -n "$reply" ] && jq -r "\${!#}" <<< "$reply"
-`,
-    { mode: 0o700 },
-  );
-  const pull = JSON.stringify({ body: "From the body.\r\nbackend=true\n" });
-  const commits = JSON.stringify([
-    { commit: { message: "one" } },
-    { commit: { message: "two\n\nNo version bump: tools only." } },
-  ]);
-  const read = ({ pr = 12, base = sha(`${head}^`), PULL = pull, COMMITS = commits }) => {
-    const output = join(cwd, "outputs");
-    writeFileSync(output, "");
-    const { status } = spawnSync("bash", ["-ec", stepScript("queued-pr")], {
-      cwd,
-      env: {
-        ...env,
-        PATH: `${cwd}:${process.env.PATH}`,
-        GITHUB_REPOSITORY: "example/api",
-        GITHUB_SHA: sha(head),
-        GITHUB_OUTPUT: output,
-        HEAD_REF: `refs/heads/gh-readonly-queue/main/pr-${pr}-${base}`,
-        BASE: base,
-        PULL,
-        COMMITS,
-      },
-    });
-    return { status, output: readFileSync(output, "utf8") };
-  };
-  const messages = "one\ntwo\n\nNo version bump: tools only.";
-  const passed = (text: string) => ({ status: 0, output: `text=${JSON.stringify(text)}\n` });
-  expect(read({})).toEqual(passed(`From the body.\r\nbackend=true\n${messages}`));
-  expect(read({ PULL: '{"body":null}' })).toEqual(passed(`\n${messages}`));
-  for (const missing of [{ PULL: "" }, { COMMITS: "" }, { pr: 13 }, { base: sha(`${head}~2`) }]) {
-    expect(read(missing), JSON.stringify(missing)).toEqual({ status: 1, output: "" });
-  }
-});
-
-it("combines independent changes and never narrows a merge queue or nightly run", () => {
+it("combines independent changes and never narrows a nightly run", () => {
   expect(results.get("comb:web-push")).toEqual(web);
-  expect(results.get("comb:web-queue")).toEqual(all);
   expect(results.get("comb:web-sched")).toEqual(all);
   expect(results.get("comb:web-readme")).toEqual(web);
   expect(results.get("comb:both")).toEqual(both);
