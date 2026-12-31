@@ -127,7 +127,7 @@ async function report(commits: Commit[], depth: number | null) {
   for (const folder of [skill, join(repo, ".git/objects"), join(repo, ".git/refs")])
     mkdirSync(folder, { recursive: true });
   writeFileSync(join(repo, ".git/HEAD"), "ref: refs/heads/main\n");
-  for (const file of ["check.sh", "tlc-passes.sh"])
+  for (const file of ["check.sh", "tlc-passes.sh", "../workers.sh"])
     copyFileSync(join(ROOT, FALLBACK, file), join(skill, file));
   for (const file of ["Any.tla", "Any.cfg"]) writeFileSync(join(skill, file), "");
   for (const [path, content] of Object.entries(filesAt(commits, commits.length - 1))) {
@@ -359,6 +359,7 @@ describe("a model check that passed before", { timeout: 60_000 }, () => {
     const file = (path: string) => join(repo, path);
     for (const skill of [FALLBACK, INVARIANTS])
       cpSync(join(ROOT, skill), file(skill), { recursive: true });
+    copyFileSync(join(ROOT, "tools/proofs/workers.sh"), file("tools/proofs/workers.sh"));
     mkdirSync(file("src"), { recursive: true });
     writeFileSync(file("src/fact.ts"), "fact\n");
     writeFileSync(
@@ -711,8 +712,7 @@ case "$*" in
       done
       [ "$(ls "${tlcBarrier}" | wc -l)" -ge 2 ] || { echo "no concurrent TLC overlap"; exit 1; }
     fi
-    if [ "\${TERM_FIRST_MUTANT:-}" = "1" ] && [ ! -f "${termMarker}" ]; then
-      : >"${termMarker}"
+    if [ "\${TERM_FIRST_MUTANT:-}" = "1" ] && mkdir "${termMarker}" 2>/dev/null; then
       echo "$$" >"${termJavaPid}"
       kill -TERM "$PPID"
       sleep 30
@@ -720,8 +720,7 @@ case "$*" in
     if [ "\${TERM_FIRST_MUTANT:-}" = "mutant-dir" ]; then
       case "$(basename "$PWD")" in
         mutant-*)
-          if [ ! -f "${termMarker}" ]; then
-            : >"${termMarker}"
+          if mkdir "${termMarker}" 2>/dev/null; then
             echo "$$" >"${termJavaPid}"
             kill -TERM "$PPID"
             sleep 30
@@ -763,19 +762,45 @@ esac
     });
     expect(tlcOverlap.status, detail(tlcOverlap)).toBe(0);
 
+    // Let Bash report completed jobs before wait -n. It can then return 127 without a PID,
+    // even though wait by PID still has the worker's status.
+    const completedJobs = file("completed-jobs.sh");
+    writeFileSync(
+      completedJobs,
+      `waits=0
+wait() {
+  if [[ \${1:-} == -n ]]; then
+    # One wait per worker at most. Fail here if reaping stops making progress.
+    (( ++waits <= 9 )) || exit 124
+    local deadline=$((SECONDS + 10))
+    while [[ -n $(jobs -pr) ]]; do
+      (( SECONDS < deadline )) || exit 124
+      sleep 0.01
+    done
+    jobs >/dev/null
+  fi
+  builtin wait "$@"
+}
+`,
+    );
+
     // Worker receiving SIGTERM during TLC terminates its Java child, releases its slot, and fails cleanly.
     const termBudget = { JAVA: javaCapture, TLC_WORKERS: "4", TLC_HEAP: "3g", LCB_TLC_JOBS: "2" };
     expect(check(INVARIANTS, ["tla/SearchSlots.cfg"], termBudget).status).toBe(0);
-    rmSync(termMarker, { force: true });
+    rmSync(termMarker, { recursive: true, force: true });
     rmSync(termJavaPid, { force: true });
     const invTerm = check(INVARIANTS, ["mutant/SearchSlots.cfg/"], {
       ...termBudget,
+      BASH_ENV: completedJobs,
       TERM_FIRST_MUTANT: "1",
     });
     expect(invTerm.status, detail(invTerm)).toBe(1);
-    expect(invTerm.stderr).not.toContain("Bad file descriptor");
-    expect(invTerm.stdout).toContain("worker exited with status 143");
-    expect(invTerm.stdout).toContain("PASS  mutant/SearchSlots.cfg/");
+    expect(invTerm.stderr, detail(invTerm)).not.toContain("Bad file descriptor");
+    expect(invTerm.stdout, detail(invTerm)).toContain("worker exited with status 143");
+    expect(
+      invTerm.stdout.match(/^PASS  mutant\/SearchSlots\.cfg\//gm),
+      detail(invTerm),
+    ).toHaveLength(8);
     expect(isAlive(Number(readFileSync(termJavaPid, "utf8").trim()))).toBe(false);
 
     // Parallel verify-search-fallback --mutants batches prep, caches passes, terminates orphaned
@@ -813,7 +838,7 @@ esac
       .slice(0, 2)
       .join("\n");
     writeFileSync(fbMutantsFile, `${twoFbMutants}\n`);
-    rmSync(termMarker, { force: true });
+    rmSync(termMarker, { recursive: true, force: true });
     rmSync(termJavaPid, { force: true });
     rmSync(concurrentViolation, { force: true });
     const fbTerm = check(FALLBACK, ["--mutants"], {
@@ -821,12 +846,13 @@ esac
       TLC_WORKERS: "4",
       TLC_HEAP: "4g",
       LCB_TLC_JOBS: "1",
+      BASH_ENV: completedJobs,
       TERM_FIRST_MUTANT: "mutant-dir",
     });
     expect(fbTerm.status, detail(fbTerm)).toBe(1);
-    expect(fbTerm.stderr).not.toContain("Bad file descriptor");
-    expect(fbTerm.stdout).toContain("worker exited with status 143");
-    expect(fbTerm.stdout).toContain("caught  ");
+    expect(fbTerm.stderr, detail(fbTerm)).not.toContain("Bad file descriptor");
+    expect(fbTerm.stdout, detail(fbTerm)).toContain("worker exited with status 143");
+    expect(fbTerm.stdout, detail(fbTerm)).toContain("caught  ");
     expect(existsSync(concurrentViolation)).toBe(false);
     expect(isAlive(Number(readFileSync(termJavaPid, "utf8").trim()))).toBe(false);
 

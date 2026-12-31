@@ -1,6 +1,6 @@
 ---
 name: pr
-description: "Use when writing a PR body."
+description: "Use when writing a PR body or choosing a Greptile tier."
 metadata:
   credits:
     skill: show-me
@@ -9,7 +9,17 @@ metadata:
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
 
-Use this template for writing the PR body:
+## Choose a Greptile review
+
+Inspect the full diff against the target branch. Record the choice and reason under Merge Danger. Reassess after pushes. Respect explicit maintainer tier choices. Stop and ask if labels conflict.
+
+- **Base** is the default for isolated fixes, tests and routine refactors. Use neither Greptile label.
+- **Plus** (`greptile: plus`) covers consequential changes such as inventory accuracy, search behavior, migrations, shared contracts, production infrastructure or agent behavior. Consider consequences even for a one-line change. Never select Apex.
+- **Skip** (`greptile: skip`) can be proposed for purely editorial changes. Only a maintainer can approve an exemption for the current head. A label alone, a docs title or a generic skipped status is insufficient.
+
+Before triggering a paid review, confirm the tier fits the approved budget. Otherwise stay in draft. Base can open ready. For Plus or an approved skip, verify the single matching label on the draft before marking ready. Remove stale skips after a push. Leave area and type labels to automation.
+
+## PR body
 
 ```markdown
 ## Summary
@@ -30,6 +40,8 @@ Use this template for writing the PR body:
 **Blast Radius:** <one-word description>
 
 <optional: potential ramifications of merge>
+
+**Greptile:** <Base, Plus or Skip and why. Note any pending approval.>
 ```
 
 ## Sections

@@ -52,7 +52,7 @@ function found() {
       { ...face, oracleId: "oracle-1", illustrationId: "illus-1", image },
       { ...face, oracleId: "oracle-2", illustrationId: "illus-2", image: null },
     ],
-    rulings: [{ source: "wotc", publishedAt: "2024-01-01", comment: "Long ruling text" }],
+    rulings: [{ source: "wotc", publishedAt: "2024-01-01", text: "It can target {R}." }],
     shops: [{ ...shop, goPath: "/api/go?shop=lantern&from=card&printing=one" }],
     printings: [
       { ...summary, setSymbol: SYMBOL, thumbnail: "/i/t.webp?v=2", listings: [listing] },
@@ -136,7 +136,7 @@ it("offers the card's printings when only the printing's ID is damaged", async (
 });
 
 // The API sends every listing of up to 48 printings unless opted out, and nothing in the modal reads them.
-it("leaves each printing's listings, rulings and unused metadata out of what the player downloads", async () => {
+it("leaves each printing's listings and unused metadata out of what the player downloads", async () => {
   const reply = found();
   const gone = {
     ok: false,
@@ -151,7 +151,7 @@ it("leaves each printing's listings, rulings and unused metadata out of what the
     expect(one).toMatchObject({ setCode: "clu", shopCount: 2 });
     expect(one).not.toHaveProperty("listings");
   }
-  expect(details).not.toHaveProperty("rulings");
+  expect(details.rulings).toEqual(reply.rulings);
   expect(details).not.toHaveProperty("ok");
   expect(details.card).not.toHaveProperty("oracleId");
   expect(details.card).not.toHaveProperty("keywords");

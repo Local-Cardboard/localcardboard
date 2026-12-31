@@ -27,6 +27,7 @@
   --color-content-on-shops: #0c0c0c;
   --color-content-on-shops-secondary: #454545;
   --color-content-on-accent: #0c0c0c;
+  --color-content-open: #007f51;
   --color-border: #dbdbdb;
   --color-border-strong: #0c0c0c;
   --color-accent: #fbb040;
@@ -36,6 +37,9 @@
   --font-title: var(--font-barlow-condensed);
   --font-weight-normal: 400;
   --font-weight-semibold: 600;
+  --text-name: 2.1875rem;
+  --text-name--line-height: 1.05;
+  --text-name--font-weight: 600;
   --text-title: 1.6875rem;
   --text-title--line-height: 1.1;
   --text-title--font-weight: 600;
@@ -76,6 +80,7 @@
     --color-content-on-shops: #eeeeee;
     --color-content-on-shops-secondary: #c4c4c4;
     --color-content-on-accent: #0c0c0c;
+    --color-content-open: #5dc28f;
     --color-border: #3a3a3a;
     --color-border-strong: #b1b1b1;
     --color-accent: #fbb040;
@@ -99,6 +104,7 @@
   --color-content-on-shops: #eeeeee;
   --color-content-on-shops-secondary: #c4c4c4;
   --color-content-on-accent: #0c0c0c;
+  --color-content-open: #5dc28f;
   --color-border: #3a3a3a;
   --color-border-strong: #b1b1b1;
   --color-accent: #fbb040;

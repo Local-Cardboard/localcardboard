@@ -2,7 +2,7 @@ name: Daemon cache
 
 # Builds main's lcb-search once and saves it for CI's shards of Tests. A run can restore only
 # what its own branch or main saved, and main seldom runs those shards: Tree check
-# reuses the merge queue's result. Without this, each new PR builds the same lcb-search in
+# reuses the PR's result. Without this, each new PR builds the same lcb-search in
 # all four shards. Nothing waits on this run. If it fails, the shards build their own.
 on:
   push:
