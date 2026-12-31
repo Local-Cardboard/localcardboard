@@ -1,19 +1,26 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 
 // Finds the files that Claude Code's last tool call edited. A shell command doesn't say, so this
-// remembers, for each session, when every uncommitted file last changed. What a background command
-// writes after its call returns is found after the next call.
+// remembers, for each session, when every uncommitted file had last changed when it was checked.
+// Before a session's first shell command, startTracking records the files already there. What a
+// background command writes after its call returns is found after the next shell command.
 
 export type HookInput = {
   session_id?: string;
   cwd?: string;
   tool_name?: string;
   tool_input?: { file_path?: string };
-  duration_ms?: number;
 };
 
 function git(cwd: string, ...args: string[]) {
@@ -54,37 +61,69 @@ function uncommitted(root: string) {
   );
 }
 
-export function editedFiles(input: HookInput, root: string, memory = tmpdir()): string[] {
-  const now = Date.now();
-  const key = createHash("sha256")
-    .update(`${input.session_id}\0${root}`)
-    .digest("hex")
-    .slice(0, 16);
-  const path = join(memory, `lcb-ds-edited-${key}.json`);
-  let seen: Record<string, number> | undefined;
-  try {
-    seen = JSON.parse(readFileSync(path, "utf8")) as Record<string, number>;
-  } catch {
-    // The session's first call.
-  }
-  const files = uncommitted(root);
-  const remember = (record: Record<string, number>) => writeFileSync(path, JSON.stringify(record));
+type Seen = Record<string, number>;
 
-  if (input.tool_name !== "Bash") {
+function memoryOf({ session_id: session }: HookInput, root: string, folder: string) {
+  const key = createHash("sha256").update(`${session}\0${root}`).digest("hex").slice(0, 16);
+  const path = join(folder, `lcb-ds-edited-${key}.json`);
+  return {
+    read(): Seen | undefined {
+      try {
+        return JSON.parse(readFileSync(path, "utf8")) as Seen;
+      } catch {
+        return undefined;
+      }
+    },
+    // Renamed into place, so a hook running at the same time never reads half of it.
+    write(seen: Seen) {
+      writeFileSync(`${path}.${process.pid}`, JSON.stringify(seen));
+      renameSync(`${path}.${process.pid}`, path);
+    },
+  };
+}
+
+/** Run before each shell command. Only the session's first in a checkout records anything. */
+export function startTracking(input: HookInput, root: string, folder = tmpdir()) {
+  const memory = memoryOf(input, root, folder);
+  if (!memory.read()) memory.write(Object.fromEntries(uncommitted(root)));
+}
+
+/**
+ * The files to check, and `checked` to call once they have been. Until then, they come back after
+ * every shell command, so a check that couldn't run isn't lost.
+ */
+export function editedFiles(input: HookInput, root: string, folder = tmpdir()) {
+  const memory = memoryOf(input, root, folder);
+  const now = uncommitted(root);
+  const seen = memory.read();
+  const shell = input.tool_name === "Bash";
+  let files: string[];
+  if (shell) {
+    files = [...now].flatMap(([file, at]) => (seen?.[file] === at ? [] : [file]));
+  } else {
     const target = String(input.tool_input?.file_path ?? "");
-    const file = relative(root, existsSync(target) ? realpathSync(target) : target);
-    const at = files.get(file);
-    // Leaves the others for the next shell command, as one may be writing in the background.
-    remember({
-      ...(seen ?? Object.fromEntries(files)),
-      ...(at === undefined ? {} : { [file]: at }),
-    });
-    return [file];
+    files = [relative(root, existsSync(target) ? realpathSync(target) : target)];
   }
-  remember(Object.fromEntries(files));
-  // With nothing to compare with, only the time tells this command's edits from older ones.
-  const since = now - (input.duration_ms ?? 0) - 2000;
-  return [...files].flatMap(([file, at]) =>
-    (seen ? seen[file] !== at : at >= since) ? [file] : [],
-  );
+  const checked = () => {
+    const latest = memory.read();
+    // Only a shell command starts the record. An edit says nothing about the other files.
+    if (!latest && !shell) return;
+    const done = files.flatMap((file) => {
+      const at = now.get(file);
+      return at === undefined ? [] : [[file, at] as const];
+    });
+    memory.write({ ...latest, ...Object.fromEntries(done) });
+  };
+  return { files, checked };
+}
+
+/** True once for each session and checkout. */
+export function firstNotice({ session_id: session }: HookInput, root: string, folder = tmpdir()) {
+  const key = createHash("sha256").update(`${session}\0${root}`).digest("hex").slice(0, 16);
+  try {
+    writeFileSync(join(folder, `lcb-ds-notice-${key}`), "", { flag: "wx" });
+    return true;
+  } catch {
+    return false;
+  }
 }

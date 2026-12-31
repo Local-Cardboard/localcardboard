@@ -56,6 +56,11 @@
             "type": "command",
             "command": "cd \"$CLAUDE_PROJECT_DIR\" && node tools/foreground-wait-hook.ts",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && node apps/web/scripts/ds-validate.ts --before",
+            "timeout": 10
           }
         ]
       }

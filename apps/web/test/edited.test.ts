@@ -3,7 +3,14 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { checkoutOf, editedFiles, type HookInput, sameRepository } from "../scripts/ds-edited.ts";
+import {
+  checkoutOf,
+  editedFiles,
+  firstNotice,
+  type HookInput,
+  sameRepository,
+  startTracking,
+} from "../scripts/ds-edited.ts";
 
 const PAGE = "apps/web/app/page.tsx";
 const NEW = "apps/web/app/new.tsx";
@@ -15,19 +22,17 @@ const write = (file: string, text: string) => {
   mkdirSync(dirname(join(root, file)), { recursive: true });
   writeFileSync(join(root, file), text);
 };
-const bash = (more: HookInput = {}) =>
-  editedFiles({ session_id: "one", tool_name: "Bash", cwd: root, ...more }, root, folder);
-const edit = (file: string) =>
-  editedFiles(
-    { session_id: "one", tool_name: "Edit", tool_input: { file_path: join(root, file) } },
-    root,
-    folder,
-  );
-/** Moves the clock past the first call's allowance, so what is there already counts as old. */
-const later = () => {
-  const now = Date.now();
-  vi.spyOn(Date, "now").mockReturnValue(now + 60_000);
+const before = () =>
+  startTracking({ session_id: "one", tool_name: "Bash", cwd: root }, root, folder);
+/** What the hook would check after a call, which it then does unless told not to. */
+const after = (input: HookInput, check = true) => {
+  const { files, checked } = editedFiles({ session_id: "one", ...input }, root, folder);
+  if (check) checked();
+  return files;
 };
+const bash = (check?: boolean) => after({ tool_name: "Bash", cwd: root }, check);
+const edit = (file: string) =>
+  after({ tool_name: "Edit", tool_input: { file_path: join(root, file) } });
 
 beforeEach(() => {
   // Git sets these for its hooks, and they would point at this repository.
@@ -46,7 +51,6 @@ beforeEach(() => {
   git("add", "-A");
   git("commit", "-qm", "start");
   onTestFinished(() => {
-    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     rmSync(folder, { recursive: true, force: true });
   });
@@ -54,7 +58,7 @@ beforeEach(() => {
 
 describe("what a shell command edited", () => {
   it("includes files it changed, added, staged and moved", () => {
-    expect(bash()).toEqual([]);
+    before();
     write(PAGE, "changed");
     write(NEW, "new");
     git("add", NEW);
@@ -63,29 +67,53 @@ describe("what a shell command edited", () => {
     expect(bash()).toEqual(["apps/web/app/moved.tsx"]);
   });
 
-  it("leaves out edits from before the session, with or without a duration", () => {
+  it("leaves out what was there before the first command, however long that takes", () => {
     write(PAGE, "old");
-    later();
-    expect(bash({ session_id: "without" })).toEqual([]);
-    expect(bash({ session_id: "with", duration_ms: 5 })).toEqual([]);
+    before();
+    write(NEW, "new");
+    expect(bash()).toEqual([NEW]);
+  });
+
+  it("checks everything once if nothing was noted before the first command", () => {
+    write(PAGE, "changed");
+    expect(bash()).toEqual([PAGE]);
+    expect(bash()).toEqual([]);
   });
 
   it("reports an edit once, however soon the next command runs", () => {
-    bash();
+    before();
     write(PAGE, "changed");
     expect(bash()).toEqual([PAGE]);
+    before();
     expect(bash()).toEqual([]);
     write(PAGE, "again");
     expect(edit(PAGE)).toEqual([PAGE]);
     expect(bash()).toEqual([]);
   });
 
-  it("finds a background command's edit after the next command, past an edit between", () => {
-    bash();
-    write(NEW, "written in the background");
+  it("keeps a file until a check has run on it", () => {
+    before();
+    write(PAGE, "changed");
+    expect(bash(false)).toEqual([PAGE]);
+    before();
+    expect(bash()).toEqual([PAGE]);
+    expect(bash()).toEqual([]);
+  });
+
+  it("isn't hidden by an edit that finishes first, on a session's first calls or later", () => {
+    before();
+    write(NEW, "from the shell, or from a background command");
     write(PAGE, "changed");
     expect(edit(PAGE)).toEqual([PAGE]);
     expect(bash()).toEqual([NEW]);
+  });
+
+  it("doesn't start with an edit, which leaves older files for the first command to note", () => {
+    write(NEW, "old");
+    write(PAGE, "changed");
+    expect(edit(PAGE)).toEqual([PAGE]);
+    before();
+    expect(bash()).toEqual([]);
   });
 });
 
@@ -105,6 +133,12 @@ describe("the checkout a call worked in", () => {
     symlinkSync(root, join(folder, "link"));
     expect(checkoutOf({ tool_name: "Bash", cwd: join(folder, "link") })).toBe(root);
     expect(checkoutOf({ tool_name: "Bash", cwd: folder })).toBeUndefined();
+  });
+
+  it("is mentioned once for each session", () => {
+    expect(firstNotice({ session_id: "one" }, root, folder)).toBe(true);
+    expect(firstNotice({ session_id: "one" }, root, folder)).toBe(false);
+    expect(firstNotice({ session_id: "two" }, root, folder)).toBe(true);
   });
 
   it("tells another repository apart", () => {
