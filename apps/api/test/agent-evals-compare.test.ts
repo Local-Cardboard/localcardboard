@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -83,7 +84,11 @@ function compare(labels: string[], saved: Saved) {
   }
 }
 
-describe("agent-evals compare", { timeout: 90_000 }, () => {
+// An eval's own clone hides the harness but keeps this file. CI always has it, so a moved run.ts
+// fails there instead of skipping.
+const hidden = !existsSync(RUN) && !process.env.CI;
+
+describe.skipIf(hidden)("agent-evals compare", { timeout: 90_000 }, () => {
   it("compares only the cases that every label ran, and says how many", () => {
     const found = compare(["mine", "main"], {
       "main/case-a/1": [scored(0.6)],
