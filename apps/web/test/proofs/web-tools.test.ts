@@ -53,7 +53,7 @@ function read(props: CardModalProps & { details: CardDetails }) {
 describe("an open card", () => {
   // A card with printings a and b on its first page and c on its second. From three addresses,
   // every order of up to `steps` things a player or the API can do: choose a printing in the
-  // strip or with a missing one's button, ask for more, try again, and answer or drop any request,
+  // list or with a missing one's button, ask for more, try again, and answer or drop any request,
   // also in the moment between a choice and React drawing it.
   type Page = Awaited<ReturnType<typeof openCard>>;
   /** What the API has said: the printings that are missing, and whether the last page came. */
@@ -105,18 +105,15 @@ describe("an open card", () => {
     await page.wait(80);
     const said: Said = { missing: new Set(), last: false };
     let before: string[] = [];
-    let stepped = false;
     for (const move of path) {
-      const { printing } = page.shown();
       before = page.shown().printings.map(({ scryfallId }) => scryfallId);
       moves(page, said)[move]!();
       await page.wait(80);
-      stepped ||= printing !== undefined && page.shown().printing !== printing;
     }
     const { status, details, printing, printings, more } = page.shown();
     const listed = printings.map(({ scryfallId }) => scryfallId);
     if (status === "gone") expect(listed).not.toContain(printing);
-    // Printings keep their places, so stepping and the count stay right. Only a missing one may go.
+    // Printings keep their places, so the list and the count stay right. Only a missing one may go.
     const kept = before.filter((id) => !said.missing.has(id) || listed.includes(id));
     expect(listed.slice(0, kept.length)).toEqual(kept);
     expect(new Set(listed).size).toBe(listed.length);
@@ -139,18 +136,14 @@ describe("an open card", () => {
     const waiting = page.asked
       .filter(({ over, cursor }) => !over && !cursor)
       .map((one) => one.printing);
-    if (status === "ready" && waiting.length) {
-      // After a step, one printing beside the chosen one can be on its way.
-      expect(stepped).toBe(true);
-      expect(waiting).toHaveLength(1);
-      expect(Math.abs(listed.indexOf(waiting[0]!) - listed.indexOf(printing!))).toBe(1);
-    } else expect(waiting).toEqual(status === "loading" ? [printing ?? null] : []);
+    // Nothing loads but the chosen printing.
+    expect(waiting).toEqual(status === "loading" ? [printing ?? null] : []);
     const next = moves(page, said).length;
     await page.close();
     return next;
   }
 
-  it("lists the selected printing once, with its own shops, and loads just that and one beside it", async () => {
+  it("lists the selected printing once, with its own shops, and loads nothing else", async () => {
     const steps = full ? 6 : 3;
     let paths = 0;
     const explore = async (address: string, path: number[]) => {
@@ -433,8 +426,8 @@ describe("the shops with a printing", () => {
         }
         const known = lines.every(({ quantity }) => quantity !== null);
         const copies = lines.reduce((sum, { quantity }) => sum + (quantity ?? 0), 0);
-        expect(count.split(" · ")[1]).toBe(
-          known ? `${copies} ${copies === 1 ? "copy" : "copies"}` : "In stock",
+        expect(count.split(", ")[1]).toBe(
+          known ? `${copies} ${copies === 1 ? "copy" : "copies"}` : "in stock",
         );
         checked++;
       }

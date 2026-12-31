@@ -27,7 +27,8 @@ const card = (id: string, list: string[]) =>
   found(id, list, { images: [{ face: 0, name: "Bolt", urls: urls(id) }] });
 /** The pictures on the selected card, such as "grid/a", from the bottom up. */
 const pictures = (page: Page) =>
-  page.page
+  page
+    .card()
     .all()
     .filter(({ tagName }) => tagName === "IMG")
     .map(
@@ -82,7 +83,7 @@ async function tap(image: { complete: boolean; naturalWidth: number }, delegated
   return pushState.mock.calls[0]![0];
 }
 
-const opened = (state: unknown) => openCardOnce("/?card=bolt&printing=a", { strip: true, state });
+const opened = (state: unknown) => openCardOnce("/?card=bolt&printing=a", { card: true, state });
 
 it("hands over the result tile's card image, unless it failed and would be asked for again", async () => {
   const picture = urls("a").grid;
@@ -135,7 +136,7 @@ it("keeps that image under the large one until that can be drawn, for its own pr
   expect(page.shown().picture).toBeUndefined();
   page.asked[1]!.answer(card("b", ["b"]));
   await page.wait(200);
-  expect(names(page)).toEqual(["thumb/a", "thumb/b", "display/b"]);
+  expect(names(page)).toEqual(["thumb/b", "display/b"]);
   // Going back and forward opens b from this entry.
   expect(page.history.state).toEqual({ fromResults: true });
 });
@@ -169,67 +170,6 @@ it("covers a broken large picture with the good ones, until it loads after all",
   expect(raised()).toEqual([]);
 });
 
-/** Opens b, then steps to c, whose details then load. The next printing's are asked for. */
-async function steppedOnce(connection?: { saveData: boolean }) {
-  const loads: { src: string; fetchPriority?: string }[] = [];
-  vi.stubGlobal("navigator", { connection });
-  vi.stubGlobal(
-    "Image",
-    class {
-      src = "";
-      constructor() {
-        loads.push(this);
-      }
-    },
-  );
-  const page = await openCardOnce("/?card=bolt&printing=b", { strip: true });
-  page.asked[0]!.answer(card("b", ["a", "b", "c", "d"]));
-  await page.wait();
-  await arrive(page);
-  await page.wait(400);
-  expect(loads).toEqual([]);
-  page.shown().onPrintingChange("c");
-  await page.wait(160);
-  page.asked[1]!.answer(card("c", ["c"]));
-  await page.wait(160);
-  return { page, loads };
-}
-
-/** The same, and then the next printing's details load too. */
-async function stepped(connection?: { saveData: boolean }) {
-  const { page, loads } = await steppedOnce(connection);
-  page.asked[2]!.answer(card("d", ["d"]));
-  await page.wait(400);
-  return { page, loads };
-}
-
-it("loads the next large picture ahead only after a step, once the one on screen is here", async () => {
-  const { page, loads } = await stepped();
-  expect(loads).toEqual([]);
-  await arrive(page);
-  expect(loads).toEqual([{ src: urls("d").display, fetchPriority: "low" }]);
-});
-
-it("stops loading it when the player steps elsewhere or closes the card", async () => {
-  const { page, loads } = await stepped();
-  await arrive(page);
-  page.shown().onPrintingChange("b");
-  await page.wait();
-  expect(loads.map(({ src }) => src)).toEqual([""]);
-  page.shown().onPrintingChange("c");
-  await page.wait();
-  expect(loads.map(({ src }) => src)).toEqual(["", urls("d").display]);
-  await page.close();
-  expect(loads.map(({ src }) => src)).toEqual(["", ""]);
-});
-
-it("never loads it when the player's browser asks to save data", async () => {
-  const { page, loads } = await stepped({ saveData: true });
-  await arrive(page);
-  expect(names(page)).toContain("display/c");
-  expect(loads).toEqual([]);
-});
-
 it("prioritizes the front card image and holds off on the back face until it draws or turns over", async () => {
   const images = ["front", "back"].map((id, face) => ({ face, name: id, urls: urls(id) }));
   const page = await opened(null);
@@ -261,18 +201,4 @@ it("prioritizes the front card image and holds off on the back face until it dra
     ["display/front", "high"],
     ["display/back", "low"],
   ]);
-});
-
-it("starts preloading immediately when prefetch arrives after the current picture decoded, without re-rendering the modal", async () => {
-  const { page, loads } = await steppedOnce();
-  // Current picture finishes decoding before prefetch d arrives.
-  await arrive(page);
-  expect(loads).toEqual([]);
-
-  const before = page.shown();
-  page.asked[2]!.answer(card("d", ["d"]));
-  await page.wait(200);
-  // Preload starts imperatively without triggering a new CardModal props object / re-render.
-  expect(loads).toEqual([{ src: urls("d").display, fetchPriority: "low" }]);
-  expect(page.shown()).toBe(before);
 });

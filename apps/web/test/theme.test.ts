@@ -39,6 +39,7 @@ it.each(["light", "dark"] as const)("keeps %s text and outlines readable", (mode
   check("content-on-shops", "surface-shops", 4.5);
   check("content-on-shops-secondary", "surface-shops", 4.5);
   check("content-on-accent", "accent", 4.5);
+  check("content-open", "surface-raised", 4.5);
   expect(failures).toEqual([]);
 });
 

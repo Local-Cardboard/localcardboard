@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
-import { setTimeout as delay } from "node:timers/promises";
+import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { NodeNextRequest, NodeNextResponse } from "next/dist/server/base-http/node";
@@ -622,12 +622,15 @@ describe("repeated deck submissions", () => {
   });
 
   it("leaves no timer holding a submission beyond the repeat window", async () => {
+    // Node's fetch sets a keep-alive timer a turn after its reply ends. One from the test
+    // before must not land on this test's fake clock.
+    await setImmediate();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const bytes = new TextEncoder().encode("1 Shock");
       const work = async () => ({ response: Response.json({ ok: true }), late: false });
       await answerOnce(bytes, new AbortController().signal, work, {});
-      await vi.advanceTimersByTimeAsync(2_000);
+      vi.advanceTimersByTime(2_000);
       expect(keptDeckSubmissions()).toEqual({ answers: 0, bytes: 0 });
       expect(vi.getTimerCount()).toBe(0);
     } finally {

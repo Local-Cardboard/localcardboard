@@ -12,3 +12,5 @@
 **Door:** <!-- One-way or two-way. Explain what a rollback can undo. -->
 
 **Blast Radius:** <!-- Who or what could be affected if this goes wrong? -->
+
+**Greptile:** <!-- Base, Plus or Skip and why. Note any pending approval. -->

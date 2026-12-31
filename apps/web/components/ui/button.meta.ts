@@ -18,6 +18,16 @@ export const buttonMeta = {
       why: "The search bar already includes its button.",
       instead: "<SearchBar>",
     },
+    {
+      when: "Using quiet for the only way on, such as Try again",
+      why: "Without an outline, it reads as text.",
+      instead: '<Button variant="secondary">',
+    },
+    {
+      when: "Using quiet on a shop area",
+      why: "Its fill is gray, not cream.",
+      instead: '<Button variant="secondary">',
+    },
   ],
   limits: {
     maxLabelChars: 24,

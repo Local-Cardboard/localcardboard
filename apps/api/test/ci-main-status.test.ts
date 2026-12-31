@@ -85,7 +85,7 @@ it.each([
     expect(output).toContain(state);
     expect(output).toContain(sha);
     expect(output).toContain(link);
-    expect(output).toContain("merge queue");
+    expect(output).toContain("does not test changes that reach main");
   }
 });
 
