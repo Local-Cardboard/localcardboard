@@ -1,43 +1,37 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { relative } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkoutOf, editedFiles, type HookInput, sameRepository } from "./ds-edited.ts";
 
 // Checks the design system as a whole. Oxlint checks each file (ds-rules.ts and @shadcn/lint).
 // With --hook, reads what Claude Code just did, runs Oxlint on the files it edited too, and exits
-// 2 to send any errors back. A shell command doesn't say what it edited, so Git and the clock do.
+// 2 to send any errors back.
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const hook = process.argv.includes("--hook");
 let edited: string[] = [];
 
-/** Uncommitted files that changed since the command started. */
-function editedByShell(duration = Infinity) {
-  // Allows for the time between the command's end and this check.
-  const since = Date.now() - duration - 2000;
-  const { stdout } = spawnSync(
-    "git",
-    ["ls-files", "-z", "--modified", "--others", "--exclude-standard", "--", "apps/web"],
-    { cwd: repo, encoding: "utf8" },
-  );
-  // A move keeps the time of the last edit, but not ctime.
-  return [...new Set(stdout.split("\0"))].filter(
-    (file) => file && existsSync(repo + file) && statSync(repo + file).ctimeMs >= since,
-  );
-}
-
 if (hook) {
-  const {
-    tool_name: tool,
-    tool_input: input,
-    duration_ms: duration,
-  } = JSON.parse(readFileSync(0, "utf8"));
-  const path = String(input?.file_path ?? "");
-  edited = (
-    tool === "Bash"
-      ? editedByShell(duration)
-      : [relative(repo, existsSync(path) ? realpathSync(path) : path)]
-  ).filter((file) => /^apps\/web\/(?:DESIGN\.md|.+\.(?:tsx?|css))$/.test(file));
+  const text = readFileSync(0, "utf8");
+  const input = JSON.parse(text) as HookInput;
+  const root = checkoutOf(input);
+  if (!root) process.exit();
+  if (join(root, "/") !== repo) {
+    // Each checkout has its own rules. One without its packages can't check anything yet.
+    const script = join(root, "apps/web/scripts/ds-validate.ts");
+    const ready = existsSync(script) && existsSync(join(root, "node_modules/.bin/oxlint"));
+    if (!ready || !sameRepository(root, repo)) process.exit();
+    const { status } = spawnSync(process.execPath, [script, "--hook"], {
+      cwd: root,
+      input: text,
+      stdio: ["pipe", "inherit", "inherit"],
+    });
+    process.exit(status ?? 2);
+  }
+  edited = editedFiles(input, root).filter((file) =>
+    /^apps\/web\/(?:DESIGN\.md|.+\.(?:tsx?|css))$/.test(file),
+  );
   if (edited.length === 0) process.exit();
   // Claude Code only passes errors back on 2, and a crash exits 1.
   process.on("uncaughtException", (error) => {
