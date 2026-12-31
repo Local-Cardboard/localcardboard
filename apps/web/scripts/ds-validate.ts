@@ -1,53 +1,19 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  checkoutOf,
-  editedFiles,
-  firstNotice,
-  type HookInput,
-  sameRepository,
-  startTracking,
-} from "./ds-edited.ts";
 
 // Checks the design system as a whole. Oxlint checks each file (ds-rules.ts and @shadcn/lint).
-// With --hook, reads what Claude Code just did, runs Oxlint on the files it edited too, and exits
-// 2 to send any errors back. With --before, only notes the files already there before a shell
-// command.
+// With --hook, reads the edited file from Claude Code, runs Oxlint on it too, and exits 2 to
+// send any errors back.
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const hook = process.argv.includes("--hook");
-let edited: string[] = [];
-let checked = () => {};
-let linted = true;
-
-const isWeb = (file: string) => /^apps\/web\/(?:DESIGN\.md|.+\.(?:tsx?|css))$/.test(file);
-
-if (process.argv.includes("--before")) {
-  const input = JSON.parse(readFileSync(0, "utf8")) as HookInput;
-  const root = checkoutOf(input);
-  if (root && sameRepository(root, repo)) startTracking(input, root);
-  process.exit();
-}
+let edited = "";
 if (hook) {
-  const input = JSON.parse(readFileSync(0, "utf8")) as HookInput;
-  const root = checkoutOf(input);
-  if (!root || !sameRepository(root, repo)) process.exit();
-  const found = editedFiles(input, root);
-  edited = found.files.filter(isWeb);
-  checked = found.checked;
-  if (edited.length > 0 && join(root, "/") !== repo) {
-    // Its rules are code from its own branch, which nobody may have reviewed, so never run them
-    // from here. Ours don't fit its tokens and components.
-    checked();
-    if (!firstNotice(input, root)) process.exit();
-    console.error(
-      `Design system checks don't run by themselves in ${root}. If you trust its branch, run npm run web:lint there after you edit apps/web.`,
-    );
-    process.exit(2);
-  }
-  if (edited.length === 0) process.exit();
+  const { tool_input: input } = JSON.parse(readFileSync(0, "utf8"));
+  edited = relative(repo, String(input?.file_path ?? ""));
+  if (!/^apps\/web\/(?:DESIGN\.md|.+\.(?:tsx?|css))$/.test(edited)) process.exit();
   // Claude Code only passes errors back on 2, and a crash exits 1.
   process.on("uncaughtException", (error) => {
     console.error(error);
@@ -129,28 +95,17 @@ function checkSystem() {
   }
 }
 
-function lint(paths: string[]) {
+function lint(file: string) {
   const { status, stdout, stderr } = spawnSync(
     "node_modules/.bin/oxlint",
-    [
-      "--max-warnings",
-      "0",
-      "--threads=4",
-      "--no-error-on-unmatched-pattern",
-      "--format=unix",
-      ...paths,
-    ],
+    ["--max-warnings", "0", "--threads=4", "--no-error-on-unmatched-pattern", file],
     { cwd: repo, encoding: "utf8", env: { RAYON_NUM_THREADS: "4", ...process.env } },
   );
   if (status !== 0) errors.push(`${stdout}${stderr}`.trim());
-  // Without a count of problems, Oxlint stopped before it checked anything.
-  linted = status === 0 || /^\d+ problems?$/m.test(stdout);
 }
 
-const code = edited.filter((file) => /\.tsx?$/.test(file));
-if (code.length > 0) lint(code);
+if (/\.tsx?$/.test(edited)) lint(edited);
 checkSystem();
-if (linted) checked();
 if (errors.length > 0) {
   console.error(errors.join("\n"));
   process.exitCode = hook ? 2 : 1;

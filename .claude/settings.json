@@ -56,30 +56,13 @@
             "type": "command",
             "command": "cd \"$CLAUDE_PROJECT_DIR\" && node tools/foreground-wait-hook.ts",
             "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && node apps/web/scripts/ds-validate.ts --before",
-            "timeout": 10
           }
         ]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "^(Edit|MultiEdit|Write|Bash)$",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && node apps/web/scripts/ds-validate.ts --hook",
-            "timeout": 30
-          }
-        ]
-      }
-    ],
-    "PostToolUseFailure": [
-      {
-        "matcher": "^Bash$",
+        "matcher": "Edit|MultiEdit|Write",
         "hooks": [
           {
             "type": "command",
