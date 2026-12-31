@@ -1,77 +1,32 @@
 "use client";
 
 import type { Finish } from "@localcardboard/contracts";
-import { Fragment, memo, type ReactNode, useState } from "react";
+import { memo, type ReactNode, useState } from "react";
 import { NoPrice } from "../shop-prices";
 import { useCardFace, useCardSelection, useCardShops } from "./context";
 import { Caret } from "./icon";
-import { FORMATS, label as nameOf } from "./listings";
+import { FORMATS } from "./listings";
+import { ManaCost, Symbols } from "./symbols";
 
 export const textLink = "underline underline-offset-4 hover:decoration-2";
-
-/** Rules text with each {symbol} as its letters. */
-export function Symbols({ text }: { text: string }) {
-  return text.split(/(\{[^}]+\})/).map((part, index) =>
-    /^\{.+\}$/.test(part) ? (
-      <span
-        // The parts of one text never reorder.
-        key={index}
-        className="mx-px inline-block min-w-5 rounded-full border border-border bg-surface-sunken px-1 text-center text-label leading-4.5 font-semibold"
-      >
-        {part.slice(1, -1)}
-      </span>
-    ) : (
-      <Fragment key={index}>{part}</Fragment>
-    ),
-  );
-}
-
-export const ManaCost = memo(function ManaCost() {
-  const { faces } = useCardFace();
-  const costs = faces.flatMap(({ manaCost }) => (manaCost ? [manaCost] : []));
-  if (costs.length === 0) return null;
-  return (
-    <p>
-      <span className="sr-only">Mana cost </span>
-      <Symbols text={costs.join(" // ")} />
-    </p>
-  );
-});
 
 export const Credit = memo(function Credit() {
   const { current } = useCardSelection();
   const { faces } = useCardFace();
   const artists = [...new Set(faces.flatMap(({ artist }) => (artist ? [artist] : [])))];
   return (
-    <p className="text-label text-content-tertiary">
+    <p className="text-center text-label text-pretty text-content-tertiary">
       {/* Another printing's artist would be wrong, so this waits for the right one. */}
-      {current && artists.length > 0 ? <i>Illus. {artists.join(" and ")}</i> : "\u00a0"}
-      <br />™ &amp; © Wizards of the Coast
+      {current && artists.length > 0 ? <i>Illustrated by {artists.join(" and ")}</i> : "\u00a0"}
     </p>
   );
 });
 
-export const SetLine = memo(function SetLine() {
-  const { current, selected, status } = useCardSelection();
-  const printing = current?.printing;
-  const label = selected && `${selected.setCode.toUpperCase()} #${selected.collectorNumber}`;
-  // Holds the line while the set's name loads.
-  const waiting = status === "failed" ? "Printing details unavailable" : "\u00a0";
-  const facts = [
-    label,
-    printing?.rarity,
-    selected?.releasedAt.slice(0, 4),
-    selected && selected.language !== "en" && nameOf("language", selected.language),
-    printing?.finishes.join(", "),
-  ].filter(Boolean);
-  return (
-    <div className="min-w-0" aria-live="polite" aria-atomic="true">
-      <h3 className="font-semibold">
-        {printing ? (printing.setName ?? printing.setCode.toUpperCase()) : waiting}
-      </h3>
-      <p className="text-label text-content-tertiary">{facts.join(" · ")}</p>
-    </div>
-  );
+/** The front's cost, so nothing moves when the card is turned over. */
+export const Cost = memo(function Cost() {
+  const { card, faces } = useCardSelection().details;
+  const cost = card.manaCost || faces[0]?.manaCost;
+  return cost ? <ManaCost cost={cost} /> : null;
 });
 
 const dateFormat = new Intl.DateTimeFormat("en-US", {
@@ -86,7 +41,7 @@ export const MarketPrices = memo(function MarketPrices() {
   const { filters, options } = useCardShops();
   if (!current) {
     // Holds the space while the printing loads. A failure is explained below.
-    return status === "loading" ? <div className="h-16" /> : null;
+    return status === "loading" ? <div className="h-10.5" /> : null;
   }
   const { finishes, marketPrices } = current.printing;
   // A shop can report a finish the printing doesn't list. Its market price is unknown, even
@@ -113,11 +68,11 @@ export const MarketPrices = memo(function MarketPrices() {
   }));
   const dates = [...new Set(prices.flatMap(({ market }) => (market ? [market.priceDate] : [])))];
   return (
-    <div className="grid gap-1">
-      <dl className="flex flex-wrap gap-x-6 gap-y-1">
+    <div>
+      <dl>
         {prices.map(({ finish, market }) => (
-          <div key={finish}>
-            <dt className="text-label text-content-tertiary">
+          <div key={finish} className="flex justify-between gap-4">
+            <dt>
               Market price, {finish}
               {market && dates.length > 1 && `, ${date(market.priceDate)}`}
             </dt>
@@ -147,7 +102,7 @@ export function Fold({ title, children }: { title: ReactNode; children: ReactNod
   const [opened, setOpened] = useState(false);
   return (
     <details
-      className="group/fold"
+      className="group/fold peer"
       onToggle={(event) => {
         if (event.currentTarget.open) setOpened(true);
       }}
@@ -205,7 +160,7 @@ export const Links = memo(function Links() {
     { site: "EDHREC", href: `https://edhrec.com/route/?${new URLSearchParams({ cc: name })}` },
   ].filter((one) => one !== undefined);
   return (
-    <p className="flex flex-wrap gap-x-4">
+    <p className="flex shrink-0 gap-x-4 text-label text-content-secondary">
       {elsewhere.map(({ site, href }) => (
         <a
           key={site}
@@ -238,7 +193,15 @@ export const RulesText = memo(function RulesText() {
           <div key={face.name} className="grid gap-3">
             <div>
               {details.faces.length > 1 && <p className="font-semibold">{face.name}</p>}
-              <p className="text-content-secondary">{face.typeLine}</p>
+              <p className="flex flex-wrap items-center gap-x-2 text-content-secondary">
+                {face.typeLine}
+                {face.manaCost && (
+                  <span>
+                    <span className="sr-only">Mana cost </span>
+                    <Symbols text={face.manaCost} />
+                  </span>
+                )}
+              </p>
             </div>
             {face.oracleText?.split("\n").map((line, index) => (
               // One face's lines never reorder.

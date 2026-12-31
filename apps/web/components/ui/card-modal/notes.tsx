@@ -1,8 +1,9 @@
 "use client";
 
 import type { Ruling } from "@localcardboard/contracts";
-import { date, RulesText, Symbols } from "./card-info";
+import { date, RulesText } from "./card-info";
 import { useCardSelection } from "./context";
+import { Symbols } from "./symbols";
 
 const SOURCE = { wotc: "Wizards of the Coast", scryfall: "Scryfall" };
 

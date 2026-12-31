@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: Local Cardboard
-description: A hand-cut wordmark, sturdy condensed card names and thin outlines on neutral gray. Anything from a shop sits on a warm area.
+description: A hand-cut wordmark, sturdy condensed card names and thin outlines on neutral gray. Shops are warm in the results, and their prices are amber in the card modal.
 omitted:
   - section: spacing
     reason: Tailwind's default spacing scale.
@@ -23,6 +23,9 @@ colors:
   cream: "#ffe8c5"
   umber: "#40352e"
   amber: "#fbb040"
+  emerald:
+    "300": "#5dc28f"
+    "600": "#007f51"
   scrim: "#0c0c0c99"
   red:
     "300": "#f6897c"
@@ -42,6 +45,7 @@ colors:
     content-on-shops: "{colors.ink.900}"
     content-on-shops-secondary: "{colors.ink.700}"
     content-on-accent: "{colors.ink.900}"
+    content-open: "{colors.emerald.600}"
     border: "{colors.ink.200}"
     border-strong: "{colors.ink.900}"
     accent: "{colors.amber}"
@@ -62,12 +66,18 @@ colors:
     content-on-shops: "{colors.ink.100}"
     content-on-shops-secondary: "{colors.ink.300}"
     content-on-accent: "{colors.ink.900}"
+    content-open: "{colors.emerald.300}"
     border: "{colors.ink.750}"
     border-strong: "{colors.ink.400}"
     accent: "{colors.amber}"
     backdrop: "{colors.scrim}"
     danger: "{colors.red.300}"
 typography:
+  name:
+    fontFamily: Barlow Condensed
+    fontSize: 35px
+    fontWeight: 600
+    lineHeight: 1.05
   title:
     fontFamily: Barlow Condensed
     fontSize: 27px
@@ -113,13 +123,13 @@ This file is the source of truth for how the site looks. `app/theme.css` is gene
 
 Players use the site to find Magic cards at nearby shops and compare prices, often on a phone. Keep search and navigation calm, and make prices compact and easy to compare.
 
-The hand-cut wordmark is the one loud thing on the page. Card names are plain, sturdy and condensed, so long ones fit narrow result tiles. Outlines are thin and most surfaces are flat. Each kind of information keeps its own color area. Card images bring the color, so everything else is neutral gray apart from a warm area for shops and amber for highlights.
+The hand-cut wordmark is the one loud thing on the page. Card names are plain, sturdy and condensed, so long ones fit narrow result tiles. Outlines are thin and most surfaces are flat. Each kind of information keeps its own color area. Card images bring the color, so everything else is neutral gray apart from a warm area for shops in the results, amber for highlights and shop prices, and green for a shop that is open.
 
 The wordmark is `components/ui/logo.tsx`. It takes the color of the text around it.
 
 ## Colors
 
-`ink`, `cream`, `umber`, `amber`, `red` and `scrim` are primitives. Components use only the roles below. Roles switch between light and dark on their own with the device's setting, so components never need `dark:`.
+`ink`, `cream`, `umber`, `amber`, `emerald`, `red` and `scrim` are primitives. Components use only the roles below. Roles switch between light and dark on their own with the device's setting, so components never need `dark:`.
 
 ### Surfaces
 
@@ -131,8 +141,8 @@ The wordmark is `components/ui/logo.tsx`. It takes the color of the text around 
   - Use: Hovered secondary and quiet buttons.
 - **surface-sunken**: An empty space, or a control that can't be used yet.
   - Use: Card image placeholders and disabled buttons.
-- **surface-shops**: Anything a shop reports. Cream in light mode and a warm gray in dark mode, so it never competes with card images.
-  - Use: Shop names, shop prices and stock.
+- **surface-shops**: What shops report, in the results. Cream in light mode and a warm gray in dark mode, so it never competes with card images.
+  - Use: Shop names and prices in result tiles, and the number of shops in the list of printings.
 - **surface-inverse**: The strongest contrast with the page.
   - Use: Main buttons and art panels.
 - **surface-inverse-hover**: `surface-inverse` under the pointer.
@@ -153,11 +163,13 @@ The wordmark is `components/ui/logo.tsx`. It takes the color of the text around 
 - **content-inverse**: Text on `surface-inverse` and `surface-inverse-hover`.
   - Use: Main button labels.
 - **content-on-shops**: Text on `surface-shops`.
-  - Use: Shop names and shop prices.
+  - Use: Shop names and shop prices in result tiles.
 - **content-on-shops-secondary**: Supporting text on `surface-shops`.
-  - Use: Unknown prices and listing details, such as condition.
+  - Use: Unknown prices in result tiles.
 - **content-on-accent**: Text on `accent`.
-  - Use: Highlighted text and selected text.
+  - Use: Highlighted text, selected text and shop prices in the card modal.
+- **content-open**: Green, for a shop that is open. It goes only on `surface-raised`, and always with the words.
+  - Use: “Open now” in the card modal.
 - **danger**: Errors.
   - Use: Error messages and the outline of a field with an error.
 
@@ -168,18 +180,20 @@ The wordmark is `components/ui/logo.tsx`. It takes the color of the text around 
 - **border-strong**: Outlines a player needs to see. It reaches 3:1 on `surface`, `surface-raised` and `surface-sunken`.
   - Use: Fields, secondary buttons, art panels, the focus ring and a hovered result tile.
 - **accent**: Amber highlight, as a fill only. As text on white it reaches just 1.84:1.
-  - Use: Highlights and selection.
+  - Use: Highlights, selection and shop prices in the card modal.
 
 ## Typography
 
-`text-title` goes with `font-title`. The other three use `font-sans`, which is already the default.
+`text-name` and `text-title` go with `font-title`. The other three use `font-sans`, which is already the default.
 
+- **name**: Barlow Condensed at weight 600, at the largest size that keeps “Asmoranomardicadaistinaculdacar” on one line.
+  - Use: The card's name in the card modal, from 64rem.
 - **title**: Barlow Condensed at weight 600.
-  - Use: Card names.
+  - Use: Other card names, and shop prices in the card modal.
 - **heading**: Host Grotesk at weight 600.
   - Use: Section headings.
 - **body**: Host Grotesk.
-  - Use: Text, fields and prices. Prices use `tabular-nums` so digits line up.
+  - Use: Text, fields and prices elsewhere. Prices use `tabular-nums` so digits line up.
 - **label**: Host Grotesk.
   - Use: Set codes and notes.
 
@@ -236,24 +250,29 @@ Button and the card modal start from shadcn/ui and use Base UI for behavior. Aft
 
 - **primary**: The page's main action, once per view.
 - **secondary**: Outlined. Any other action.
-- **quiet**: No outline, and no fill until it is hovered or pressed. For the card modal, where many buttons share the space with the card and its prices.
+- **quiet**: No outline, regular weight, and no fill until it is hovered or pressed. For the card modal, where many buttons share the space with the card and its prices.
 
 ### Card modal
 
 In `CardModal`, one card leads at every width.
 
-- **Printings.** A control next to **Close** shows the selected printing: a small card image, its set's name and how many printings there are. It has a soft fill and no outline. It opens a sheet of card images, five across or three on phones, with those in shops first. Set codes and collector numbers aren't shown, as they're hard to scan, but the search finds both. A card with one printing shows it without a control.
+- **Name.** The card's name leads the window, with the copy icon and **Close** in the corner. Nothing goes above it. The mana cost follows the name in card symbols. A two-sided card keeps its front's cost when it is turned over, so nothing moves.
+- **Printings.** A line under the name gives the selected printing's set symbol, set and number, its language unless it's English, and how many printings there are. It is the only place that names the set. It has no outline and no small card image, because the large one is right there. It opens a sheet of card images, five across or three on phones, with those in shops first. The sheet doesn't show set codes and collector numbers, as they're hard to scan, but its search finds both. A card with one printing shows it without a control.
 - **Naming a printing.** The images have no captions. A strong outline marks the highlighted printing, and a check mark the selected one. One line under them names the highlighted printing, with its year and shops. A finger can't point first, so the first tap names a printing, and a second tap or **Choose** picks it.
 - **Finding a printing.** Lists of more than eight have a search. Typing on the control searches too. The arrow keys move through the images by row and column. The rest of a long list loads once the player reaches for the control. Printings that load while the list is open go after those already there, so no image moves under a pointer, and a set can appear in more than one place until the list is opened again. If some of it fails, the list says so and offers **Try again**.
-- **Card.** The selected printing's card image, with its credit, **Turn over** and the Scryfall and EDHREC links below. The links are about the card, so they stay away from the price and shops.
-- **Details.** The name, set and market price come next. Then the tabs **Shops**, **Notes & Rules** and **Format legality**, opening on shops. The tabs stay in view while the details scroll.
+- **Card.** The selected printing's card image, then its credit, centered, and under that **Turn over** and small Scryfall and EDHREC links. The links are about the card, so they stay away from the price and shops. The card image already carries the copyright line, so it isn't repeated.
+- **Details.** The tabs **Shops**, **Notes & Rules** and **Format legality**, opening on shops. The tabs stay in view while the details scroll.
+- **Shops.** The market price comes first, with each finish on its own line and its price in the same column as the shops' prices, so players can compare them. Then the shops, with a thin line under each. Amber sits behind each shop price and nowhere else in the details. Those prices use the card names' type, as the largest text after the name. The amber hangs into the margin, so the digits line up with the other prices. A shop with several prices shows its lowest after “from”. “Open now” is green. Directions and the phone number are plain links in each row. English copies don't name their language.
+- **Card symbols.** Mana costs and card text show Scryfall's symbols, in their own colors, from our copies in `public/card-symbols`. A symbol we have no picture for shows as its letters. To add one, save it there with `npm run scryfall:get` and list it in `components/ui/card-modal/symbols.tsx`.
+- **Made-up stock.** When all the stock is made up, one line above the shops says so. Otherwise each made-up listing does.
+- **Only what helps.** A filter shows when it has at least two choices, and sorting when there are at least two shops. A single listing has neither. The line about stock coverage shows only when some shops' stock is unknown. Facts are joined with commas, not dots.
 - **Notes & Rules.** The card's rulings, oldest first, under who wrote them and the date, then the card's text. About a third of cards have no rulings, and the API can't tell none from not loaded. Those show only the card's text, and nothing says that a card has no rulings.
-- **Buttons.** They are quiet. One copy icon beside the card's name opens **Copy name** and **Copy link**. The line below the filters says how the shops are sorted. A message's own button, such as **Try again**, is outlined.
+- **Buttons.** They are quiet. One copy icon beside **Close** opens **Copy name** and **Copy link**, so it stays put however long the name is. The sort button says how the shops are sorted. The tabs are semibold and the filters regular, so the tabs lead. A message's own button, such as **Try again**, is outlined.
 
 The width decides only where these go:
 
-- **From 64rem.** The card fills the left side at 340px wide, with 20px around it. The printings head the right side, in line with the details below. Their list is as wide as the control and up to 580px tall. The sort icon shares the filters' line. The window is 1040 by 720px, so it doesn't resize between printings.
-- **Below 64rem.** Everything is in one column. The printings and **Close** stay at the top while it scrolls, and the tabs stop under them. The card is 200px wide on phones and 260px from 48rem. The window is as tall as the screen and at most 640px wide. On phones, the sort icon sits beside the line that says how the shops are sorted, because the filters fill theirs.
+- **From 64rem.** The card image is 400px wide on the left, with 24px around it. Its top lines up with the name's on the right. Nothing but space divides the two sides. The list of printings is as wide as its control and up to 580px tall. The sort button shares the filters' line. The window is 1040 by 684px, just enough for the card and its links, so it doesn't resize between printings.
+- **Below 64rem.** Everything is in one column. The name, copy icon and **Close** stay at the top while it scrolls, and the tabs stop under them. The card is 200px wide on phones and 260px from 48rem. The window is as tall as the screen and at most 640px wide. On phones, the sort button goes under the filters when they fill their line.
 
 At every width:
 
@@ -297,3 +316,11 @@ The maintainer chose the buttons the same day, also from working prototypes. The
 - **Buttons that stay gray until the pointer comes near.** Gray can look disabled.
 - **Filters as a sentence to edit,** and **as full-width rows.** The sentence moved with every choice, and the rows were tall.
 - **Two copy icons side by side,** in the corner with Close, or each on what it copies.
+
+The maintainer chose how the modal uses color on December 30, 2026, from two rounds of working prototypes. The design before it put the shops on one warm area to the window's edges. With one shop, that was a large empty brown slab, and the brightest thing in the window. These were turned down:
+
+- **Blue behind the card, with blue links.**
+- **Each shop as an ivory and amber price tag.**
+- **Only the lowest price in amber,** large, above the other shops.
+- **One amber column down the side** that holds every price.
+- **Shops grouped by whether they are open,** under a green band.

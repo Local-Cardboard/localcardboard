@@ -15,11 +15,11 @@ import {
 } from "react";
 import { Button } from "../button";
 import { type ModalPrinting, useCardSelection } from "./context";
-import { Icon } from "./icon";
+import { Caret, Icon } from "./icon";
+import { label } from "./listings";
 import {
   arrange,
   byStock,
-  facts,
   search,
   setName,
   shopCount,
@@ -329,6 +329,20 @@ function Choices({
   );
 }
 
+/** The selected printing's set and number. Its card image is already beside or below this. */
+const Selected = ({ of }: { of: ModalPrinting }) => (
+  <>
+    <SetSymbol of={of} />
+    <span className="flex min-w-0 grow flex-wrap items-baseline gap-x-2">
+      <span className="font-semibold">{setName(of)}</span>
+      <span className="text-label text-content-secondary">
+        {of.setCode.toUpperCase()} {of.collectorNumber}
+        {of.language !== "en" && `, ${label("language", of.language)}`}
+      </span>
+    </span>
+  </>
+);
+
 /** The selected printing, and the list of every other one. */
 function Switcher({ selected }: { selected: ModalPrinting }) {
   const { printings, more, moreFailed, onMore, onPrintingChange } = useCardSelection();
@@ -381,16 +395,11 @@ function Switcher({ selected }: { selected: ModalPrinting }) {
         onKeyDown={type}
         onPointerEnter={() => setWanted(true)}
         onFocus={() => setWanted(true)}
-        className="flex min-w-0 grow cursor-pointer touch-manipulation items-center gap-3 rounded-control bg-surface-sunken py-1.5 ps-1.5 pe-3 text-start transition-colors duration-feedback ease-feedback select-none hover:bg-surface-raised-hover data-popup-open:bg-surface-raised-hover"
+        className="-mx-3 flex min-h-11 w-[calc(100%+24px)] cursor-pointer touch-manipulation items-center gap-2 rounded-control px-3 py-1 text-start transition-colors duration-feedback ease-feedback select-none hover:bg-surface-raised-hover data-popup-open:bg-surface-raised-hover"
       >
-        <Picture of={selected} className="w-9" />
-        <span className="min-w-0 grow">
-          <span className="block truncate text-label text-content-tertiary tabular-nums">
-            {count} printings
-          </span>
-          <span className="block truncate font-semibold">{setName(selected)}</span>
-        </span>
-        <Icon name="choose" />
+        <Selected of={selected} />
+        <span className="shrink-0 tabular-nums">{count} printings</span>
+        <Caret />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner sideOffset={6} align="start">
@@ -413,21 +422,24 @@ function Switcher({ selected }: { selected: ModalPrinting }) {
   );
 }
 
-/** Beside Close. A card with one printing shows it without a list. */
+/** Under the card's name. A card with one printing shows it without a list. */
 export const Printings = memo(function Printings() {
-  const { printings, selected, more } = useCardSelection();
+  const { printings, selected, more, current, status } = useCardSelection();
   if (!selected) return null;
-  if (printings.length > 1 || more) return <Switcher selected={selected} />;
   return (
-    <div className="flex min-w-0 grow items-center gap-3">
-      <Picture of={selected} className="w-9" />
-      <div className="min-w-0 grow">
-        <p className="truncate font-semibold">{setName(selected)}</p>
-        <p className="flex items-center gap-1.5 text-label text-content-tertiary">
-          <SetSymbol of={selected} />
-          <span className="truncate">{facts(selected)}</span>
-        </p>
-      </div>
-    </div>
+    <>
+      {printings.length > 1 || more ? (
+        <Switcher selected={selected} />
+      ) : (
+        <div className="flex min-h-11 items-center gap-2">
+          <Selected of={selected} />
+        </div>
+      )}
+      {/* Tells screen readers when another printing is there. */}
+      <p className="sr-only" aria-live="polite">
+        {current && `${setName(selected)}, ${current.printing.finishes.join(", ")}`}
+        {!current && status === "failed" && "Printing details unavailable"}
+      </p>
+    </>
   );
 });

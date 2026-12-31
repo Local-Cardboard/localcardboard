@@ -3,7 +3,7 @@ import { Profiler } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { sampleContacts } from "../app/card-details/samples";
-import { ManaCost, MarketPrices, RulesText } from "../components/ui/card-modal/card-info";
+import { MarketPrices, RulesText } from "../components/ui/card-modal/card-info";
 import {
   type CardDetails,
   type CardModalProps,
@@ -34,7 +34,6 @@ function bolt(printing: Partial<CardFound["printing"]> = {}): CardDetails {
 function read(details: CardDetails, props: Partial<CardModalProps> = {}) {
   const html = renderToStaticMarkup(
     <CardProvider {...cardProps(details)} {...props}>
-      <MarketPrices />
       <Shops />
     </CardProvider>,
   );
@@ -58,7 +57,7 @@ it("shows a market price for each finish and never turns a missing one into zero
 });
 
 it("keeps a shop's price for a finish that the printing no longer lists", () => {
-  expect(read(bolt({ finishes: ["nonfoil"] }))).toContain("$1.50–$111.11");
+  expect(read(bolt({ finishes: ["nonfoil"] }))).toMatch(/Lantern Games from \$1\.50/);
 });
 
 it("shows an unknown market price for a shop's finish that the printing doesn't list", () => {
@@ -101,11 +100,16 @@ it("opens when the browser blocks site storage", () => {
 
 it("labels made-up stock, even while a shop's listings are folded, and says how many shops have reported", () => {
   const madeUp = [line({ madeUp: true }), line({ finish: "foil", madeUp: true })];
-  expect(read({ ...bolt(), shops: [shop("Folded", ...madeUp)] })).toContain(
-    "2 listings · 2 copies Includes made-up stock",
-  );
+  const folded = shop("Folded", ...madeUp);
+  const single = shop("Single", line({ madeUp: true }));
+  const mixed = read({ ...bolt(), shops: [folded, single, shop("Real", line({}))] });
+  expect(mixed).toContain("2 listings, 2 copies Includes made-up stock");
+  expect(mixed.match(/Made-up stock/g)).toHaveLength(1);
+  expect(mixed).not.toContain("All of this stock");
+  // When all of it is, one line above the shops says so instead.
   const text = read(bolt());
-  expect(text).toContain("Made-up stock");
+  expect(text).toMatch(/All of this stock is made up for testing\..*Lantern Games/);
+  expect(text).not.toMatch(/Made-up stock|Includes/);
   expect(text).toContain("7 of 9 shops have reported stock. Stock at the others is unknown.");
 });
 
@@ -133,12 +137,12 @@ it("keeps a chosen filter on offer when the next printing has nothing for it", (
 
 it("never guesses at unknown counts or prices", () => {
   expect(summary([line({ quantity: 2 }), line({ quantity: null })])).toEqual({
-    count: "2 listings · In stock",
+    count: "2 listings, in stock",
     range: false,
     unpriced: undefined,
   });
   expect(summary([line({ shopPrice: "2.00" }), line({ shopPrice: "10.00" }), line({})])).toEqual({
-    count: "3 listings · 3 copies",
+    count: "3 listings, 3 copies",
     range: "$2.00–$10.00",
     unpriced: "1 without a price",
   });
@@ -157,7 +161,7 @@ it("names every language a card can be printed in, in Chrome too", () => {
   expect(languages.filter((code) => label("language", code) === code)).toEqual([]);
 });
 
-it("mounts folded shop listings only when expanded and keeps action/price triggers lightweight", async () => {
+it("mounts folded shop listings only when expanded and links to each shop", async () => {
   const details = bolt();
   const page = await draw(
     <CardProvider {...cardProps(details)} contacts={sampleContacts}>
@@ -168,16 +172,13 @@ it("mounts folded shop listings only when expanded and keeps action/price trigge
 
   // Folded multi-listing shop (Lantern Games) doesn't mount hidden Listing rows until toggled open.
   expect(page.page.textContent).not.toContain("Near Mint, nonfoil");
-  expect(page.page.textContent).toContain("3 listings · In stock");
+  expect(page.page.textContent).toContain("3 listings, in stock");
 
-  // Shop actions render a plain menu button with ARIA state before any Menu popup is opened.
-  const more = page.page.all().find((el) => {
-    const props = el.props as Record<string, unknown>;
-    return el.tagName === "BUTTON" && props["aria-label"] === "More for Lantern Games";
-  });
-  const moreProps = more?.props as Record<string, unknown> | undefined;
-  expect(moreProps?.["aria-haspopup"]).toBe("menu");
-  expect(moreProps?.["aria-expanded"]).toBe(false);
+  // Directions and the phone number are plain links. A shop without a number has no empty one.
+  const links = page.page.all().filter(({ tagName }) => tagName === "A");
+  const hrefs = links.map(({ props }) => String((props as Record<string, unknown>).href));
+  expect(hrefs.filter((href) => href.startsWith("tel:"))).toEqual(["tel:9185550101"]);
+  expect(hrefs.filter((href) => href.includes("/maps/dir/"))).toHaveLength(2);
 
   // Expanding Lantern Games' fold mounts its listings on demand.
   const fold = page.page.all().find((el) => el.tagName === "DETAILS")!;
@@ -224,7 +225,6 @@ it("isolates double-faced card flips and shop contact updates from unrelated sub
   const page = await draw(
     <CardProvider {...cardProps(details)} contacts={sampleContacts}>
       <TurnBridge />
-      <ManaCost />
       <SelectedCard />
       <RulesText />
       <Profiler

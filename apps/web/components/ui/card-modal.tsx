@@ -4,7 +4,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useRef, useState } from "react";
 import { Button } from "./button";
 import type { CardModalProps } from "./card-modal/context";
-import { cardWidth, Header, Layout, NameRow, Title } from "./card-modal/frame";
+import { cardWidth, Header, Layout, Title } from "./card-modal/frame";
 import { useContent } from "./card-modal/load-content";
 import { Loading } from "./card-modal/loading";
 
@@ -28,22 +28,24 @@ function WaitingCard({ picture }: { picture?: string }) {
 function Waiting({ picture, name }: { picture?: string; name: string }) {
   return (
     <Layout
+      title={<Title>{name}</Title>}
+      printings={
+        <div className="h-11 rounded-control bg-surface-sunken motion-safe:animate-pulse" />
+      }
       card={
         <>
           <div className={`grid aspect-63/88 ${cardWidth}`}>
             <WaitingCard picture={picture} />
           </div>
           {/* The credit and links. */}
-          <div className="h-14 lg:h-22.5" />
+          <div className="h-18.5" />
         </>
       }
     >
-      <div className="grid gap-37.5 px-4 pt-3 md:px-6 lg:pt-4">
-        <NameRow>
-          <Title>{name}</Title>
-        </NameRow>
-        <Loading />
-      </div>
+      {/* The tabs, then the market price. */}
+      <div className="h-11 shrink-0 border-b border-border" />
+      <div className="mx-4 h-16.75 shrink-0 border-b border-border md:mx-6" />
+      <Loading />
     </Layout>
   );
 }
@@ -116,7 +118,7 @@ export function CardModal(given: CardModalProps) {
             ref={popup}
             // Otherwise it opens with a focus ring on a printing.
             initialFocus={() => (lost ? true : popup.current)}
-            className={`flex max-h-full w-full flex-col overflow-hidden rounded-panel border border-border bg-surface-raised text-content-primary shadow-modal outline-none transition-[opacity,scale] duration-modal ease-modal data-ending-style:opacity-0 motion-safe:data-ending-style:scale-97 starting:opacity-0 motion-safe:starting:scale-97 ${lost ? "max-w-xl" : "h-full max-w-160 lg:h-180 lg:max-w-260"}`}
+            className={`flex max-h-full w-full flex-col overflow-hidden rounded-panel border border-border bg-surface-raised text-content-primary shadow-modal outline-none transition-[opacity,scale] duration-modal ease-modal data-ending-style:opacity-0 motion-safe:data-ending-style:scale-97 starting:opacity-0 motion-safe:starting:scale-97 ${lost ? "max-w-xl" : "h-full max-w-160 lg:h-171 lg:max-w-260"}`}
           >
             {lost ? (
               <Problem {...props} />

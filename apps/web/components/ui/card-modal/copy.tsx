@@ -4,7 +4,7 @@ import { Menu } from "@base-ui/react/menu";
 import { memo, useEffect, useRef, useState } from "react";
 import { Button } from "../button";
 import { useCardSelection } from "./context";
-import { Caret, Icon } from "./icon";
+import { Icon } from "./icon";
 import { item, popup } from "./menu";
 
 /** Keeps every label's width, so nothing moves when one replaces another. */
@@ -66,19 +66,18 @@ function CopyItem({
   );
 }
 
-/** Beside the card's name. */
+/** In the corner with Close, so it stays put however long the card's name is. */
 export const CopyMenu = memo(function CopyMenu() {
   const { name, link } = useTexts();
   return (
     <Menu.Root>
       <Menu.Trigger
-        render={<Button variant="quiet" aria-label="Copy" title="Copy" className="-ms-1" />}
+        render={<Button variant="quiet" aria-label="Copy" title="Copy" className="w-11" />}
       >
         <Icon name="copy" />
-        <Caret />
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Positioner sideOffset={4} align="start">
+        <Menu.Positioner sideOffset={4} align="end">
           <Menu.Popup className={popup}>
             <CopyItem icon="copy" label="Copy name" text={name} />
             <CopyItem icon="link" label="Copy link" text={link} />

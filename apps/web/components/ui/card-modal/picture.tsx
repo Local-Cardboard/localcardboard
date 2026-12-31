@@ -1,8 +1,7 @@
 "use client";
 
 import { memo, useCallback, useRef, useState } from "react";
-import { Button } from "../button";
-import { Credit, Links } from "./card-info";
+import { Credit, Links, textLink } from "./card-info";
 import { type ModalPrinting, useCardFace, useCardSelection } from "./context";
 import { cardWidth } from "./frame";
 
@@ -97,9 +96,13 @@ function TurnOverButton() {
   const { hasBack, turn } = useCardFace();
   if (!hasBack) return null;
   return (
-    <Button variant="quiet" onClick={turn}>
+    <button
+      type="button"
+      onClick={turn}
+      className={`min-h-11 cursor-pointer touch-manipulation text-label font-semibold ${textLink}`}
+    >
       Turn over
-    </Button>
+    </button>
   );
 }
 
@@ -123,12 +126,12 @@ export const SelectedCard = memo(function SelectedCard() {
           />
         )}
       </div>
-      <div className="mt-2 flex flex-wrap items-center justify-center gap-x-6 lg:flex-col lg:*:last:-mt-1.5">
-        <div className="flex min-h-11 items-center gap-4 text-center">
-          <Credit />
+      <div className="mt-3 grid justify-items-center">
+        <Credit />
+        <div className="flex gap-x-4">
           <TurnOverButton />
+          <Links />
         </div>
-        <Links />
       </div>
     </>
   );

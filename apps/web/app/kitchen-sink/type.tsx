@@ -5,6 +5,7 @@ const prices = ["$1.50", "$14.25", "$111.11", "$888.88", "$—"];
 export function Type() {
   return (
     <>
+      <TypeSample className="max-w-sm font-title text-name">Lightning Bolt</TypeSample>
       <TypeSample className="max-w-sm font-title text-title">
         Asmoranomardicadaistinaculdacar and Lim-Dûl’s Vault
       </TypeSample>

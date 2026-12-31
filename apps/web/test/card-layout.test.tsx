@@ -43,7 +43,12 @@ function markup(details: CardDetails, content?: ReactNode, printing?: string) {
     </Dialog.Root>,
   );
 }
-const read = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+// A picture reads as its description, as it does to a screen reader.
+const read = (html: string) =>
+  html
+    .replace(/<img[^>]* alt="([^"]*)"[^>]*>/g, " $1 ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
 
 it("lists a card's rulings under who wrote them and when, before the card's text", () => {
   const details = sample("asmor");
@@ -58,15 +63,18 @@ it("lists a card's rulings under who wrote them and when, before the card's text
 
 it("shows only the card's text without rulings, as it can't know that there are none", () => {
   const text = read(markup(sample("bolt"), <Notes />)).trim();
-  expect(text).toMatch(/^Card text Instant Lightning Bolt deals 3 damage/);
+  expect(text).toMatch(/^Card text Instant Mana cost R Lightning Bolt deals 3 damage/);
   expect(text).not.toMatch(/ruling/i);
 });
 
-it("opens on the shops, with the links and every tab in view", () => {
+it("leads with the name, then the printing, and opens on the shops", () => {
   const text = read(markup(sample("bolt")));
-  expect(text).toMatch(/Wizards of the Coast.*Scryfall.*EDHREC.*Lightning Bolt/);
-  expect(text).toMatch(/Market price, nonfoil.*Shops Notes &amp; Rules Format legality/);
-  expect(text).toContain("Lantern Games");
+  expect(text).toMatch(
+    /^ Lightning Bolt Mana cost R .*Ravnica: Clue Edition.*3 printings.*Illustrated by Christopher Moeller.*Scryfall.*EDHREC/,
+  );
+  expect(text).toMatch(
+    /Shops Notes &amp; Rules Format legality Market price, nonfoil.*Lantern Games/,
+  );
   expect(text).not.toContain("Card text");
 });
 

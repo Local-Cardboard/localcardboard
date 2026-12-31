@@ -426,8 +426,8 @@ describe("the shops with a printing", () => {
         }
         const known = lines.every(({ quantity }) => quantity !== null);
         const copies = lines.reduce((sum, { quantity }) => sum + (quantity ?? 0), 0);
-        expect(count.split(" · ")[1]).toBe(
-          known ? `${copies} ${copies === 1 ? "copy" : "copies"}` : "In stock",
+        expect(count.split(", ")[1]).toBe(
+          known ? `${copies} ${copies === 1 ? "copy" : "copies"}` : "in stock",
         );
         checked++;
       }

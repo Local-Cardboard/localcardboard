@@ -3,11 +3,20 @@
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import type { PrintingShop, StockCoverage, StockLine } from "@localcardboard/contracts";
-import { memo, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
+import {
+  createContext,
+  memo,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "../button";
 import { NoPrice } from "../shop-prices";
-import { Fold, textLink } from "./card-info";
-import { type ShopContact, useCardContacts, useCardSelection, useCardShops } from "./context";
+import { Fold, MarketPrices, textLink } from "./card-info";
+import { useCardContacts, useCardSelection, useCardShops } from "./context";
 import { Caret, Icon } from "./icon";
 import {
   age,
@@ -19,15 +28,14 @@ import {
   SORTS,
   summary,
 } from "./listings";
-import { area, Loading } from "./loading";
+import { Loading } from "./loading";
 import { item, popup } from "./menu";
-
-const rule = "not-first:border-t not-first:border-content-on-shops/14";
 
 function FilterMenu({ name, title }: { name: FilterName; title: string }) {
   const { options, filters, toggle } = useCardShops();
   const count = filters[name].length;
-  if (options[name].length === 0) return null;
+  // One option can't narrow anything.
+  if (options[name].length < 2 && count === 0) return null;
   return (
     <Menu.Root>
       {/* The number takes the arrow's place, so these still fit on one line. */}
@@ -84,23 +92,23 @@ function useSorts(): Record<Sort, string> {
   return { shop: near ? "Distance" : "Shop name", price: "Price", freshness: "Freshness" };
 }
 
-/** Phones have no room for it beside the filters, so it goes last, beside how the shops are sorted. */
+/** Says how the shops are sorted. */
 function SortMenu() {
   const { sort, setSort } = useCardShops();
   const sorts = useSorts();
-  const name = `Sort, now by ${sorts[sort].toLowerCase()}`;
   return (
     <Menu.Root>
       <Menu.Trigger
         render={
           <Button
             variant="quiet"
-            aria-label={name}
+            aria-label={`${sorts[sort]}, sort shops`}
             title="Sort"
-            className="-me-3 w-11 max-md:order-last"
+            className="ms-auto"
           />
         }
       >
+        {sorts[sort]}
         <Icon name="sort" />
       </Menu.Trigger>
       <Menu.Portal>
@@ -153,22 +161,22 @@ function ChosenFilters() {
   );
 }
 
+/** Only what this printing's listings can use, so one listing shows no controls. */
 const Toolbar = memo(function Toolbar() {
-  const { sort, shops } = useCardShops();
-  const sorts = useSorts();
-  const count = shops.length === 0 ? "No shops" : plural(shops.length, "shop");
+  const { current } = useCardSelection();
+  const { shops, filtering } = useCardShops();
+  const reports = current?.shops ?? [];
+  const listings = reports.reduce((sum, { lines }) => sum + lines.length, 0);
+  if (listings < 2 && !filtering) return null;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-y-1">
-      <div className="-ms-3 flex flex-wrap items-center max-md:col-span-2 max-md:-me-3">
+    <div className="px-4 pt-1 md:px-6">
+      <div className="-mx-3 flex flex-wrap items-center">
         <Filters />
+        {reports.length > 1 && <SortMenu />}
       </div>
-      <SortMenu />
-      <div className="col-span-2 empty:hidden">
-        <ChosenFilters />
-      </div>
-      <p className="text-label text-content-tertiary md:col-span-2">
-        <span role="status">{count}</span>
-        {shops.length > 0 && `, by ${sorts[sort].toLowerCase()}`}
+      <ChosenFilters />
+      <p role="status" className="sr-only">
+        {shops.length === 0 ? "No shops" : plural(shops.length, "shop")}
       </p>
     </div>
   );
@@ -243,7 +251,7 @@ function UnknownPrice({ confirmId }: { confirmId: string }) {
           if (event.currentTarget.matches(":focus-visible")) show();
         }}
         onBlur={hide}
-        className="relative cursor-help text-content-on-shops-secondary underline decoration-dotted underline-offset-4 before:absolute before:-inset-y-2.5 before:end-0 before:-start-6"
+        className="relative cursor-help text-content-tertiary underline decoration-dotted underline-offset-4 before:absolute before:-inset-y-2.5 before:end-0 before:-start-6"
       >
         <NoPrice />
       </button>
@@ -292,29 +300,32 @@ function ListingPrice({ price, confirmId }: { price: string | null; confirmId: s
   return <UnknownPrice confirmId={confirmId} />;
 }
 
-function Listing({
-  line,
-  confirmId,
-  className = "",
-}: {
-  line: StockLine;
-  confirmId: string;
-  className?: string;
-}) {
-  const { condition, finish, language, quantity, shopPrice, madeUp } = line;
+/** False when one line above the shops says that all their stock is made up. */
+const Tagged = createContext(true);
+
+/** English goes without saying, as nearly every copy is. */
+function Copies({ line }: { line: StockLine }) {
+  const tagged = useContext(Tagged);
+  const { condition, finish, language, quantity, madeUp } = line;
   return (
-    <li className={`flex items-start justify-between gap-3 pt-2 pe-2 ${className}`}>
-      <div className="min-w-0">
-        <p>
-          {label("condition", condition)}, {finish}
-        </p>
-        <p className="text-label text-content-on-shops-secondary">
-          {label("language", language)} ·{" "}
-          {quantity === null ? "In stock" : plural(quantity, "copy", "copies")}
-          {madeUp && " · Made-up stock"}
-        </p>
-      </div>
-      <ListingPrice price={shopPrice} confirmId={confirmId} />
+    <>
+      {label("condition", condition)}, {finish}
+      {language !== "en" && `, ${label("language", language)}`},{" "}
+      {quantity === null ? "in stock" : plural(quantity, "copy", "copies")}
+      {tagged && madeUp && (
+        <span className="block text-label text-content-secondary">Made-up stock</span>
+      )}
+    </>
+  );
+}
+
+function Listing({ line, confirmId }: { line: StockLine; confirmId: string }) {
+  return (
+    <li className="flex items-start justify-between gap-4 border-t border-border py-2">
+      <p className="min-w-0">
+        <Copies line={line} />
+      </p>
+      <ListingPrice price={line.shopPrice} confirmId={confirmId} />
     </li>
   );
 }
@@ -327,138 +338,38 @@ function ShopListings({ lines, confirmId }: { lines: StockLine[]; confirmId: str
           key={`${line.finish} ${line.condition} ${line.language}`}
           line={line}
           confirmId={confirmId}
-          className="border-t border-content-on-shops/14 pb-2"
         />
       ))}
     </ul>
   );
 }
 
-function ShopActionsMenu({
-  id,
-  shop,
-  contact,
-  anchor,
-  open,
-  onOpenChange,
-  onOpenChangeComplete,
-}: {
-  id: string;
-  shop: string;
-  contact: ShopContact;
-  anchor: RefObject<HTMLButtonElement | null>;
-  open: boolean;
-  onOpenChange: (next: boolean, details: Menu.Root.ChangeEventDetails) => void;
-  onOpenChangeComplete: (next: boolean) => void;
-}) {
+const contactLink = `inline-flex min-h-11 items-center ${textLink}`;
+
+/** Holds its space from the start, so nothing moves when the contacts arrive. */
+function ShopContacts({ slug, shop }: { slug: string; shop: string }) {
+  const contact = useCardContacts()?.[slug];
+  if (!contact) return <div className="h-11" />;
   const { phone, address } = contact;
   const directions = new URLSearchParams({ api: "1", destination: `${shop}, ${address}` });
   return (
-    <Menu.Root open={open} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>
-      <Menu.Portal>
-        <Menu.Positioner anchor={anchor} sideOffset={2} align="end">
-          <Menu.Popup id={id} aria-label={`More for ${shop}`} finalFocus={anchor} className={popup}>
-            <Menu.LinkItem
-              href={`https://www.google.com/maps/dir/?${directions}`}
-              target="_blank"
-              rel="noreferrer"
-              className={item}
-            >
-              Directions<span className="sr-only"> (new tab)</span>
-            </Menu.LinkItem>
-            {phone && (
-              <Menu.LinkItem href={`tel:${phone.replace(/[^\d+]/g, "")}`} className={item}>
-                Call {phone}
-              </Menu.LinkItem>
-            )}
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
-  );
-}
-
-/** Mounts the Base UI Menu only when the player opens this shop's actions. */
-const ShopActionsButton = memo(function ShopActionsButton({
-  shop,
-  contact,
-}: {
-  shop: string;
-  contact: ShopContact;
-}) {
-  const [open, setOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const skipClick = useRef(false);
-  const menuId = useId();
-
-  const openMenu = () => {
-    setMounted(true);
-    setOpen(true);
-  };
-
-  return (
-    <>
-      <button
-        ref={trigger}
-        type="button"
-        aria-label={`More for ${shop}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        data-popup-open={open ? "" : undefined}
-        onPointerDown={() => {
-          if (!open) skipClick.current = false;
-        }}
-        onClick={() => {
-          if (skipClick.current) {
-            skipClick.current = false;
-            return;
-          }
-          if (open) setOpen(false);
-          else openMenu();
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            openMenu();
-          }
-        }}
-        className="-my-1 grid size-11 shrink-0 cursor-pointer place-content-center rounded-control text-label transition-colors duration-feedback ease-feedback hover:bg-content-on-shops/10 data-popup-open:bg-content-on-shops/10"
+    <div className="flex gap-x-4">
+      <a
+        href={`https://www.google.com/maps/dir/?${directions}`}
+        target="_blank"
+        rel="noreferrer"
+        className={contactLink}
       >
-        <span aria-hidden="true">•••</span>
-      </button>
-      {mounted && (
-        <ShopActionsMenu
-          id={menuId}
-          shop={shop}
-          contact={contact}
-          anchor={trigger}
-          open={open}
-          onOpenChange={(next, details) => {
-            if (!next && details.reason === "outside-press") {
-              const target = details.event?.target;
-              if (target instanceof Node && trigger.current?.contains(target)) {
-                skipClick.current = true;
-              }
-            }
-            setOpen(next);
-          }}
-          onOpenChangeComplete={(next) => {
-            if (!next) setMounted(false);
-          }}
-        />
+        Directions<span className="sr-only"> to {shop} (new tab)</span>
+      </a>
+      {phone && (
+        <a href={`tel:${phone.replace(/[^\d+]/g, "")}`} className={contactLink}>
+          <span className="sr-only">Call {shop}, </span>
+          {phone}
+        </a>
       )}
-    </>
+    </div>
   );
-});
-
-/** Holds its space from the start, so names don't move when the contacts arrive. */
-function ShopActions({ slug, shop }: { slug: string; shop: string }) {
-  const contacts = useCardContacts();
-  const contact = contacts?.[slug];
-  if (!contact) return <span className="size-11 shrink-0" />;
-  return <ShopActionsButton shop={shop} contact={contact} />;
 }
 
 const OPEN = { open: "Open now", closed: "Closed now", unknown: "Hours unknown" };
@@ -472,64 +383,62 @@ const ShopRow = memo(function ShopRow({
 }) {
   const { slug, name, distanceMiles, openNow, goPath, lines } = shop;
   const { count, range, unpriced } = summary(lines);
+  // Cheapest first, with unknown prices last.
+  const [first] = lines;
+  const low = first?.shopPrice;
+  const tagged = useContext(Tagged);
   return (
-    <li className={`py-3 ps-4 pe-2 ${rule}`}>
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 grow">
-          {goPath ? (
-            // A plain link, so nothing prefetches it. The API counts every visit as a click.
-            <a
-              href={goPath}
-              className={`relative font-semibold before:absolute before:-inset-x-1 before:-inset-y-3 ${textLink}`}
-            >
-              {name}
-            </a>
-          ) : (
-            <span className="font-semibold">{name}</span>
-          )}
-          <p className="text-label text-content-on-shops-secondary tabular-nums">
-            {distanceMiles !== undefined && `${distanceMiles.toFixed(1)} mi · `}
-            {OPEN[openNow]} · Reported {age(reported(shop))}
-          </p>
-        </div>
-        <ShopActions slug={slug} shop={name} />
+    <li className="border-b border-border pt-4 pb-1">
+      <div className="flex items-baseline justify-between gap-4">
+        {goPath ? (
+          // A plain link, so nothing prefetches it. The API counts every visit as a click.
+          <a
+            href={goPath}
+            className={`relative min-w-0 font-semibold before:absolute before:-inset-x-1 before:-inset-y-2.5 ${textLink}`}
+          >
+            {name}
+          </a>
+        ) : (
+          <span className="min-w-0 font-semibold">{name}</span>
+        )}
+        {low ? (
+          <span className="flex shrink-0 items-baseline gap-3">
+            {range !== `$${low}` && <span className="text-label text-content-secondary">from</span>}
+            {/* The amber hangs into the margin, so the digits line up with the other prices. */}
+            <span className="-me-2 bg-accent px-2 pt-px pb-0.5 font-title text-title text-content-on-accent tabular-nums selection:bg-surface-inverse selection:text-content-inverse">
+              ${low}
+            </span>
+          </span>
+        ) : (
+          <UnknownPrice confirmId={confirmId} />
+        )}
       </div>
-      {lines.length === 1 ? (
-        <ul>
-          <Listing line={lines[0]!} confirmId={confirmId} />
-        </ul>
+      {lines.length === 1 && first ? (
+        <p>
+          <Copies line={first} />
+        </p>
       ) : (
-        <Fold
-          title={
-            <>
-              <span className="min-w-0 grow">
-                {count}
-                {lines.some(({ madeUp }) => madeUp) && (
-                  <span className="block text-label text-content-on-shops-secondary">
-                    Includes made-up stock
-                  </span>
-                )}
-              </span>
-              <span className="text-end tabular-nums">
-                {range ? (
-                  <span className="font-semibold">{range}</span>
-                ) : (
-                  <span className="text-content-on-shops-secondary">
-                    <NoPrice />
-                  </span>
-                )}
-                {unpriced && (
-                  <span className="block text-label text-content-on-shops-secondary">
-                    {unpriced}
-                  </span>
-                )}
-              </span>
-            </>
-          }
-        >
-          <ShopListings lines={lines} confirmId={confirmId} />
-        </Fold>
+        <>
+          <Fold title={unpriced ? `${count}, ${unpriced}` : count}>
+            <ShopListings lines={lines} confirmId={confirmId} />
+          </Fold>
+          {tagged && lines.some(({ madeUp }) => madeUp) && (
+            <p className="text-label text-content-secondary peer-open:hidden">
+              Includes made-up stock
+            </p>
+          )}
+        </>
       )}
+      <div className="flex justify-between gap-x-4 text-label text-content-secondary tabular-nums max-md:flex-col md:items-center">
+        <p>
+          {distanceMiles !== undefined && `${distanceMiles.toFixed(1)} mi away. `}
+          <span className={openNow === "open" ? "font-semibold text-content-open" : ""}>
+            {OPEN[openNow]}
+          </span>
+          , reported {age(reported(shop))}
+        </p>
+        <ShopContacts slug={slug} shop={name} />
+      </div>
     </li>
   );
 });
@@ -542,7 +451,7 @@ const ShopList = memo(function ShopList() {
       <span id={confirmId} hidden>
         {CONFIRM}
       </span>
-      <ul className={area}>
+      <ul className="px-4 md:px-6">
         {shops.map((shop) => (
           <ShopRow key={shop.slug} shop={shop} confirmId={confirmId} />
         ))}
@@ -553,7 +462,7 @@ const ShopList = memo(function ShopList() {
 
 function Notice({ children }: { children: ReactNode }) {
   return (
-    <div role="status" className={`grid justify-items-start gap-3 p-4 ${area}`}>
+    <div role="status" className="grid justify-items-start gap-3 px-4 py-5 md:px-6">
       {children}
     </div>
   );
@@ -568,9 +477,7 @@ function coverageNote({ status, countedShops, shopsWithArrivals }: StockCoverage
     case "partial":
       return `${shopsWithArrivals} of ${countedShops} shops have reported stock. Stock at the others is unknown.`;
     case "all-reported":
-      return countedShops === 1
-        ? "The only shop has reported stock."
-        : `All ${countedShops} shops have reported stock.`;
+      return undefined;
   }
 }
 
@@ -607,13 +514,29 @@ function Nobody() {
 export const Shops = memo(function Shops() {
   const { current, status, message, onRetry } = useCardSelection();
   const { shops } = useCardShops();
+  const lines = current?.shops.flatMap((shop) => shop.lines) ?? [];
+  const allMadeUp = lines.length > 0 && lines.every(({ madeUp }) => madeUp);
   return (
-    <section aria-label="Shops" className="grid min-w-0 content-start gap-4">
+    <section aria-label="Shops" className="min-w-0">
+      {/* First, and in the shops' price column, so it reads as a comparison. */}
+      <div className="mx-4 border-b border-border py-3 empty:hidden md:mx-6">
+        <MarketPrices />
+      </div>
       {current ? (
         <>
-          {current.shops.length > 0 && <Toolbar />}
-          {shops.length > 0 ? <ShopList /> : <Nobody />}
-          <p className="text-label text-content-tertiary">{coverageNote(current.coverage)}</p>
+          <Toolbar />
+          {allMadeUp && (
+            <p className="px-4 pt-3 text-label text-content-secondary md:px-6">
+              All of this stock is made up for testing.
+            </p>
+          )}
+          <Tagged value={!allMadeUp}>{shops.length > 0 ? <ShopList /> : <Nobody />}</Tagged>
+          {/* Worth saying only when some stock is unknown. */}
+          {current.coverage.status !== "all-reported" && (
+            <p className="px-4 py-4 text-label text-content-secondary md:px-6">
+              {coverageNote(current.coverage)}
+            </p>
+          )}
         </>
       ) : status === "failed" ? (
         <Notice>
