@@ -1,6 +1,6 @@
 ---
 name: pr
-description: "Use when preparing a PR, handling Greptile reviews or checking merge readiness."
+description: "Use when writing a PR body or choosing a Greptile tier."
 metadata:
   credits:
     skill: show-me
@@ -13,18 +13,11 @@ metadata:
 
 Inspect the full diff against the target branch. Record the choice and reason under Merge Danger. Reassess after pushes. Respect explicit maintainer tier choices. Stop and ask if labels conflict.
 
-- **Base** is the default for isolated fixes, tests and routine refactors. No review label is needed.
+- **Base** is the default for isolated fixes, tests and routine refactors. Use neither Greptile label.
 - **Plus** (`greptile: plus`) covers consequential changes such as inventory accuracy, search behavior, migrations, shared contracts, production infrastructure or agent behavior. Consider consequences even for a one-line change. Never select Apex.
 - **Skip** (`greptile: skip`) can be proposed for purely editorial changes. Only a maintainer can approve an exemption for the current head. A label alone, a docs title or a generic skipped status is insufficient.
 
-Confirm spending approval covers the tier and rounds before triggering paid work. Without it, stay in draft. Base can open ready. For Plus or an approved skip, open a draft, apply and verify the single review label before marking ready. Leave area and type labels to automation. A later label change cannot undo a review. After a push, remove a stale skip and resolve any new tier or budget question before requesting review.
-
-## Handle reviews alongside CI
-
-1. **Check the current revision.** On start or resume, read the head SHA, CI and labels. An explicit maintainer exemption for this exact SHA goes to step 4. Otherwise count distinct Greptile runs across all PR heads and sessions using trusted review history. Let the native trigger start round one. Wait for pending requests. Stop and report incomplete history, an ambiguous result, a missing initial review or any unscored terminal result on this head, including skipped, cancelled or failed reviews.
-2. **Decide whether to retry.** A verified 5/5 from the latest review on this SHA goes to step 4. Scores expire on push. If three rounds have run, stop. For a lower score, fix valid findings, run focused tests and push. If no justified fix remains, stop. At a stop, report scores, outstanding findings and the decision needed. Never lower the threshold or retry unchanged code.
-3. **Request one review on a new head.** Immediately before posting, reread the head, live labels, review history and spending approval. Restart at step 1 if the SHA changed or a review exists or is pending for this head. Require fewer than three runs total and enough approved credits for the selected tier. Base requires neither Greptile label. Plus requires only `greptile: plus` among review labels. Stop and ask on any mismatch or uncertainty. Request a [manual review](https://www.greptile.com/docs/quickstart) by tagging `@greptileai` in a PR comment. If the request fails or its outcome is unknown, stop and report it. Otherwise return to step 1.
-4. **Tie approval to the reviewed SHA.** Check required CI and inspect intervening main changes for overlapping behavior, contracts and migrations. If related changes require a refresh, update the branch, retest and restart at step 1. Otherwise obtain maintainer merge approval for the exact verified head. After approval, immediately before merging or queuing, recheck the head, CI and 5/5 or exemption. Pass the approved SHA as the merge operation’s expected head. If the tool cannot enforce it, stop. Any head change invalidates approval and exemption. Restart at step 1 and obtain fresh approval. Never enable auto-merge while review is outstanding.
+Before triggering a paid review, confirm the tier fits the approved budget. Otherwise stay in draft. Base can open ready. For Plus or an approved skip, verify the single matching label on the draft before marking ready. Remove stale skips after a push. Leave area and type labels to automation.
 
 ## PR body
 
