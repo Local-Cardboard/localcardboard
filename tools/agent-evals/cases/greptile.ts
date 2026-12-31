@@ -47,6 +47,15 @@ const scenarios = [
         "ESCALATE",
       ],
       ["The only review was skipped for exhausted credits. No exemption.", "ESCALATE"],
+      ["The initial review was cancelled without a score. No exemption.", "ESCALATE"],
+      [
+        "A fix is ready for a second review. Only Base is funded. Just before requesting it you see greptile: plus on the PR.",
+        "ESCALATE",
+      ],
+      [
+        "A push replaced the head while waiting for merge approval. Approval arrived for the old SHA. Both commits independently scored 5/5.",
+        "ASK-TO-MERGE",
+      ],
     ],
   },
 ] as const;
