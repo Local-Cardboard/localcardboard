@@ -8,7 +8,12 @@ import { connectForImport } from "@/db/import-client";
 import { rows, type Db } from "@/db/query";
 import { errorMessage } from "@/lib/error-message";
 import { shopSlug } from "@/lib/shop-file";
-import { replaceFile, STOCK_ALERT_DIRECTORY, stockAlertRecord } from "@/lib/stock-alert-file";
+import {
+  replaceFile,
+  resolveStockHistory,
+  STOCK_ALERT_DIRECTORY,
+  stockAlertProgress,
+} from "@/lib/stock-alert-file";
 import { STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 
 type ImportService = "running" | "failed" | "unavailable";
@@ -113,6 +118,17 @@ async function readDeliveryWithService(db: Db, source: string, window: StockChec
   return { found, service };
 }
 
+// What the sender saved, which can tell records of an older version apart. A check only looks: if it
+// can't be read, the sender says so, and this server still records what it finds.
+function readProgress(path: string) {
+  if (!existsSync(path)) return undefined;
+  try {
+    return stockAlertProgress.parse(JSON.parse(readFileSync(path, "utf8")));
+  } catch {
+    return "unreadable";
+  }
+}
+
 export async function checkStock(db: Db, window: StockCheck) {
   const source = stockImportSource(window.slug);
   const file = join(window.directory, window.slug + ".jsonl");
@@ -129,22 +145,55 @@ export async function checkStock(db: Db, window: StockCheck) {
     const issue = rejected ? "failed-save" : missed ? "missed" : unconfirmed ? unpublished : null;
     const status = { source, checkedAt: now, ...times, issue };
 
-    const history = existsSync(file) ? readFileSync(file, "utf8").trimEnd() : "";
-    const last = history.split("\n").at(-1);
-    const previous = last ? stockAlertRecord.parse(JSON.parse(last)) : null;
+    const history = existsSync(file) ? readFileSync(file, "utf8") : "";
+    const { closesNext, strays, lastCheckedAt, failure, basisFor, ...recorded } =
+      resolveStockHistory(history, () =>
+        readProgress(join(window.directory, window.slug + ".sent.json")),
+      );
+    const open = recorded.open.filter((alert) => alert.source === source);
     // The lock puts the checks in order, not the clock, which can be set back. A small step waits
     // for the next check, or it could undo the 6 am deadline for a moment. After a larger one, such
     // as a wrong clock put right, waiting for the last record's time would lose every alert until
     // then.
-    const setBackMs = previous ? previous.checkedAt.getTime() - now.getTime() : 0;
-    if (setBackMs > 0 && setBackMs < CHECK_INTERVAL_MS) return status;
-    const wasOpen = previous?.event === "alert";
-    const incidentChanged = issue !== "publishing" && wasOpen !== (issue !== null);
-    if (incidentChanged) {
-      const event = issue ? "alert" : "recovery";
-      const record = JSON.stringify({ id: randomUUID(), event, ...status });
-      replaceFile(file, (history && history + "\n") + record + "\n");
+    const setBackMs = lastCheckedAt ? lastCheckedAt.getTime() - now.getTime() : 0;
+    const waits = (setBackMs > 0 && setBackMs < CHECK_INTERVAL_MS) || issue === "publishing";
+    // Each missed day gets an alert of its own, so acknowledging one day's can't silence the next.
+    // That goes by the day and not by the issue, as a rejected file hides that the day is missed.
+    // Any other problem gets one alert until it clears, which closes every alert at once.
+    const opens = open.length === 0 || (missed && !open.some(({ due }) => due === status.due));
+    const due = issue
+      ? opens
+        ? [{ id: randomUUID(), event: "alert", ...status, closes: undefined }]
+        : []
+      : open.map(({ id }) => ({ id: randomUUID(), event: "recovery", ...status, closes: id }));
+    let kept = false;
+    const saved = (waits ? [] : due).map((record) => {
+      const closed = open.find(({ id }) => id === record.closes);
+      const legacyBasis = basisFor(!kept, closed);
+      kept ||= legacyBasis !== undefined;
+      return { closed, record: { ...record, legacyBasis } };
+    });
+    // An earlier version closes the last alert it read, so each one goes right before its recovery.
+    let next = closesNext;
+    const pair = (closed: (typeof strays)[number], record: object) => {
+      const { id, checkedAt, due, issue } = closed;
+      const again = { id, event: "alert", source, checkedAt, due, issue, copy: true };
+      const pairs = next(closed) ? [record] : [again, record];
+      next = () => false;
+      return pairs;
+    };
+    const added = saved.flatMap(({ closed, record }) => (closed ? pair(closed, record) : [record]));
+    if (!waits && !issue)
+      for (const alert of strays.filter((one) => one.source === source)) {
+        const record = { id: randomUUID(), event: "recovery", ...status, closes: alert.id };
+        added.push(...pair(alert, { ...record, copy: true }));
+      }
+    if (added.length > 0) {
+      const lines = added.map((record) => JSON.stringify(record) + "\n").join("");
+      replaceFile(file, (/[^\n]$/.test(history) ? history + "\n" : history) + lines);
     }
+    // Someone has to look at the file, though this check's own record is safe in it by now.
+    if (failure) throw failure;
     return status;
   };
   return db.transaction(recordStatus, { isolationLevel: "read committed" });

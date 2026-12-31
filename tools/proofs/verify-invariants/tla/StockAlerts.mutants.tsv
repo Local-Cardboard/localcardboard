@@ -1,9 +1,21 @@
 # Each line: config, the invariant TLC must then report broken, a name, text in the model, what
 # replaces it.
-StockAlertsClock.cfg	NothingIgnored	a check waits for the last record's time, however far behind it is	waits == behind > 0 /\ behind < Interval	waits == behind > 0
-StockAlertsClock.cfg	NothingSkipped	the sender goes by a record's time	Sendable(i) /\ file[i].id \notin sent	Sendable(i) /\ \A j \in 1..Len(file) : file[j].id \in sent => file[i].at > file[j].at
-StockAlerts.cfg	NothingRepeated	the sender goes by the place of the last record sent	Sendable(i) /\ file[i].id \notin sent	Sendable(i) /\ ~\E j \in i..Len(file) : file[j].id \in sent /\ \A k \in sent : k <= file[j].id
+StockAlertsClock.cfg	NothingIgnored	a problem waits for the last record's time, however far behind the clock is	waits == behind > 0 /\ behind < Interval	waits == behind > 0 /\ (behind < Interval \/ check.found # "none")
+StockAlertsClock.cfg	HealthyCloses	a delivery waits for the last record's time, however far behind the clock is	waits == behind > 0 /\ behind < Interval	waits == behind > 0 /\ (behind < Interval \/ check.found = "none")
+StockAlertsClock.cfg	NothingLeftOpen	the sender goes by a record's time	Sendable(i) /\ file[i].id \notin sent	Sendable(i) /\ file[i].id \notin sent /\ \A j \in 1..Len(file) : file[j].id \in sent => file[i].at >= file[j].at
+StockAlerts.cfg	NothingSkipped	the sender goes by the place of the last record sent	Sendable(i) /\ file[i].id \notin sent	Sendable(i) /\ ~\E j \in i..Len(file) : file[j].id \in sent /\ \A k \in sent : k <= file[j].id
 StockAlerts.cfg	NothingSkipped	the progress is saved for a refused notice	Save(s, sender[s].sent)	Save(s, sender[s].sent \cup {sender[s].id})
 StockAlerts.cfg	NothingSkipped	the newest notice goes first	\A j \in S : i <= j	\A j \in S : i >= j
 StockAlerts.cfg	RecoveryWaits	no wait after a try	\/ now - progress.tried >= Wait	\/ now >= progress.tried
+StockAlerts.cfg	NothingRepeated	a check that writes back what a person deleted loses the progress	/\ UNCHANGED <<now, person, confirmed, repeated, progress, sender, receiver, wrong, upsets>>	/\ progress' = [progress EXCEPT !.sent = IF file' # file /\ file # check.file THEN {} ELSE @] /\ UNCHANGED <<now, person, confirmed, repeated, sender, receiver, wrong, upsets>>
 StockAlertsTwo.cfg	NothingRepeated	a request may outlast the wait	Limit == 1	Limit == 4
+StockAlertsClock.cfg	NothingExtra	a check compares only the last alert's day	covered == \E n \in 1..Len(open) : open[n].due = day	covered == open # <<>> /\ open[Len(open)].due = day
+StockAlertsClock.cfg	NothingRepeated	saving A drops B saved after restoration	Save(s, sender[s].sent \cup {sender[s].id})	Save(s, IF sender[s].id = 1 /\ 2 \in sender[s].sent /\ 2 \in unsure THEN {1} ELSE sender[s].sent \cup {sender[s].id})
+StockAlerts.cfg	HealthyCloses	a delivery closes only the last alert	IF check.found = "none" THEN recoveries	IF check.found = "none" THEN SelectSeq(recoveries, LAMBDA r : r.closes = open[Len(open)].id)
+StockAlerts.cfg	NothingExtra	a delivery writes an ok with nothing open	IF check.found = "none" THEN recoveries	IF check.found = "none" THEN IF open = <<>> THEN <<[id |-> made + 1, event |-> "recovery", at |-> Stamp(check.at), due |-> 0, closes |-> 1]>> ELSE recoveries
+StockAlerts.cfg	NothingExtra	a delivery closes the newest alert first	closes |-> open[n].id	closes |-> open[Len(open) + 1 - n].id
+StockAlertsDaily.cfg	NothingIgnored	the second missed day stays silent	opens == open = <<>> \/ (check.found = "missed" /\ ~covered)	opens == open = <<>>
+StockAlertsDaily.cfg	NothingExtra	a missed day alerts at every check	opens == open = <<>> \/ (check.found = "missed" /\ ~covered)	opens == open = <<>> \/ check.found = "missed"
+StockAlertsDaily.cfg	NothingExtra	another problem alerts each day too	opens == open = <<>> \/ (check.found = "missed" /\ ~covered)	opens == open = <<>> \/ ~covered
+StockAlertsDaily.cfg	OkAfterAlert	a recovery goes before an alert	\A j \in S : i <= j	\A j \in S : IF file[i].event = file[j].event THEN i <= j ELSE file[i].event = "recovery"
+StockAlertsDaily.cfg	NothingLeftOpen	a recovery closes the latest alert, which shows only once all is sent	Closes(i) == file[i].closes	Closes(i) == IF file[i].event = "alert" THEN 0 ELSE file[CHOOSE j \in 1..(i - 1) : file[j].event = "alert" /\ \A k \in (j + 1)..(i - 1) : file[k].event # "alert"].id
