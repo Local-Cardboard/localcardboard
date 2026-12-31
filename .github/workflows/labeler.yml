@@ -1,0 +1,62 @@
+name: PR labels
+
+# Fork PRs need a write token. Never check out or run PR code here.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# Serialize updates and read live PR data so rapid edits converge.
+concurrency:
+  group: pr-labels-${{ github.event.pull_request.number }}
+
+jobs:
+  label:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Sync areas from changed paths
+        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          sync-labels: true
+
+      - name: Sync type from the scoped PR title
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          data=$(gh pr view "$PR" --json title,labels)
+          title=$(jq -r .title <<< "$data")
+          pattern='^([a-z]+)\([a-z0-9]+(-[a-z0-9]+)*\)!?: [^[:space:]]'
+          type=
+          if [[ "$title" =~ $pattern ]]; then
+            case "${BASH_REMATCH[1]}" in
+              feat) type=feature ;;
+              fix) type=fix ;;
+              perf) type=performance ;;
+              refactor) type=refactor ;;
+              test) type=test ;;
+              chore|build|ci) type=maintenance ;;
+              docs) type=docs ;;
+            esac
+          fi
+
+          # Remove only managed types. Unknown or invalid titles clear stale types.
+          edits=()
+          for label in feature fix performance refactor test maintenance docs; do
+            if jq -e --arg name "type: $label" 'any(.labels[]; .name == $name)' <<< "$data" >/dev/null; then
+              if [[ "$label" != "$type" ]]; then
+                edits+=(--remove-label "type: $label")
+              fi
+            elif [[ "$label" == "$type" ]]; then
+              edits+=(--add-label "type: $label")
+            fi
+          done
+          if (( ${#edits[@]} )); then
+            gh pr edit "$PR" "${edits[@]}"
+          fi
