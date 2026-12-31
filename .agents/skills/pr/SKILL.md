@@ -1,6 +1,6 @@
 ---
 name: pr
-description: "Use when writing a PR body."
+description: "Use when preparing a PR, handling Greptile reviews or checking merge readiness."
 metadata:
   credits:
     skill: show-me
@@ -9,7 +9,24 @@ metadata:
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
 
-Use this template for writing the PR body:
+## Choose a Greptile review
+
+Inspect the full diff against the target branch. Record the choice and reason under Merge Danger. Reassess after pushes. Respect explicit maintainer tier choices. Stop and ask if labels conflict.
+
+- **Base** is the default for isolated fixes, tests and routine refactors. No review label is needed.
+- **Plus** (`greptile: plus`) covers consequential changes such as inventory accuracy, search behavior, migrations, shared contracts, production infrastructure or agent behavior. Consider consequences even for a one-line change. Never select Apex.
+- **Skip** (`greptile: skip`) can be proposed for purely editorial changes. Only a maintainer can approve an exemption for the current head. A label alone, a docs title or a generic skipped status is insufficient.
+
+Confirm spending approval covers the tier and rounds before triggering paid work. Without it, stay in draft. Base can open ready. For Plus or an approved skip, open a draft, apply and verify the single review label before marking ready. Leave area and type labels to automation. A later label change cannot undo a review. After a push, remove a stale skip and resolve any new tier or budget question before requesting review.
+
+## Handle reviews alongside CI
+
+1. On every start or resume, read the current head, CI and labels. For a maintainer-approved skip on this exact head, go to step 4. Otherwise check Greptile history across the PR. Count distinct review runs, including the initial review and prior heads. Use trusted review records, not a count of comments. Let the native trigger handle the initial review. Wait for pending reviews. If the history is incomplete, a result cannot be tied to a commit or a run failed without a score, stop and report it.
+2. At a verified 5/5 on the latest head, go to step 4. An earlier score expires on push. If the current head still needs review after three rounds, stop. For a lower score with rounds left, assess the findings and stop if no justified fix remains. Report scores, remaining findings and the decision needed. Never lower the threshold or retry unchanged code.
+3. Within the approved budget, fix valid findings, run focused tests and push. For an already tested new head, go straight to checking for a review. Recheck history and the head. For a subsequent head with no review, no pending request and rounds left, request one [manual review](https://www.greptile.com/docs/quickstart) with a PR comment tagging `@greptileai` and asking for review. Verify the tier and return to step 1. Allow at most two retries after the initial round, even across sessions. If the request fails or its outcome is unknown, stop and report it.
+4. Before merging, recheck the head, review decision and required CI. If main advanced, inspect overlapping behavior, contracts and migrations. Refresh and retest related changes, then reassess the new head. Obtain maintainer approval to merge. GitHub enforces CI alone, so never enable auto-merge while review is outstanding.
+
+## PR body
 
 ```markdown
 ## Summary
@@ -30,6 +47,8 @@ Use this template for writing the PR body:
 **Blast Radius:** <one-word description>
 
 <optional: potential ramifications of merge>
+
+**Greptile:** <Base, Plus or Skip and why. Note any pending approval.>
 ```
 
 ## Sections
