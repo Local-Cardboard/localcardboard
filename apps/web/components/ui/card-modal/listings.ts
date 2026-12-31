@@ -136,7 +136,7 @@ export function filterOptions(shops: PrintingShop[], finishes: string[], chosen:
 export const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
-/** "3 listings · 8 copies" and "$1.16–$1.66". Unknown counts and prices are never guessed. */
+/** "3 listings, 8 copies" and "$1.16–$1.66". Unknown counts and prices are never guessed. */
 export function summary(lines: StockLine[]) {
   let lowCost = Infinity;
   let highCost = -Infinity;
@@ -165,7 +165,7 @@ export function summary(lines: StockLine[]) {
 
   const unpriced = lines.length - pricedCount;
   return {
-    count: `${plural(lines.length, "listing")} · ${copies === null ? "In stock" : plural(copies, "copy", "copies")}`,
+    count: `${plural(lines.length, "listing")}, ${copies === null ? "in stock" : plural(copies, "copy", "copies")}`,
     range:
       lowPrice &&
       highPrice &&

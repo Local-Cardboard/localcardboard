@@ -70,11 +70,12 @@ type ModalFace = Pick<
   | "flavorText"
   | "image"
 >;
-/** What the card modal reads for one card, leaving out fields the site never shows (such as rulings). */
+/** What the card modal reads for one card, leaving out fields the site never shows. */
 export type CardDetails = {
   card: ModalCard;
   printing: ModalCardPrinting;
   faces: ModalFace[];
+  rulings: CardFound["rulings"];
   shops: CardFound["shops"];
   coverage: CardFound["coverage"];
   printings: ModalPrinting[];
@@ -86,8 +87,6 @@ export type CardModalProps = {
   name?: string;
   /** The result tile's card image, if it pictures the selected printing. It shows until the large one is here. */
   picture?: string;
-  /** Notifies when the selected printing's large card image has decoded and can be drawn. */
-  onPictureDrawn?: (id: string) => void;
   /**
    * The last details that loaded. They can belong to the printing the player just left, so the
    * card stays readable while the next one loads.
@@ -97,6 +96,8 @@ export type CardModalProps = {
   printings: ModalPrinting[];
   /** There are printings still to load. */
   more?: boolean;
+  /** The last request for more printings failed. Asking again can work. */
+  moreFailed?: boolean;
   /** Load more printings. */
   onMore?: () => void;
   /** The selected printing's ID. */
@@ -155,6 +156,7 @@ type SelectionSlice = {
   printing: string | undefined;
   selected: ModalPrinting | undefined;
   more: boolean | undefined;
+  moreFailed: boolean | undefined;
   onMore: (() => void) | undefined;
   status: CardModalProps["status"];
   message: string | undefined;
@@ -162,7 +164,6 @@ type SelectionSlice = {
   onPrintingChange: (id: string) => void;
   link: string;
   picture: string | undefined;
-  onPictureDrawn: ((id: string) => void) | undefined;
 };
 
 type FaceSlice = {
@@ -211,6 +212,7 @@ export function CardProvider({
     printing,
     printings,
     more,
+    moreFailed,
     status,
     message,
     link,
@@ -219,7 +221,6 @@ export function CardProvider({
     onMore: onMoreProp,
     onRetry: onRetryProp,
     onPrintingChange: onPrintingChangeProp,
-    onPictureDrawn: onPictureDrawnProp,
   } = props;
   const [filters, setFilters] = useState(NO_FILTERS);
   // Only ever runs in the browser, because the modal renders in a portal.
@@ -229,7 +230,6 @@ export function CardProvider({
   const onMore = useStableCallback(onMoreProp);
   const onRetry = useStableCallback(onRetryProp)!;
   const onPrintingChange = useStableCallback(onPrintingChangeProp)!;
-  const onPictureDrawn = useStableCallback(onPictureDrawnProp);
 
   /** The selected printing's details, or nothing until they load. */
   const current = details.printing.scryfallId === printing ? details : undefined;
@@ -246,6 +246,7 @@ export function CardProvider({
       printing,
       selected,
       more,
+      moreFailed,
       onMore,
       status,
       message,
@@ -253,7 +254,6 @@ export function CardProvider({
       onPrintingChange,
       link,
       picture,
-      onPictureDrawn,
     }),
     [
       details,
@@ -262,6 +262,7 @@ export function CardProvider({
       printing,
       selected,
       more,
+      moreFailed,
       onMore,
       status,
       message,
@@ -269,7 +270,6 @@ export function CardProvider({
       onPrintingChange,
       link,
       picture,
-      onPictureDrawn,
     ],
   );
 

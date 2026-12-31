@@ -3,7 +3,7 @@ name: CI
 # Ready PRs target under 4 minutes at p90 from run creation to the last job's
 # completion, including queue time and checks selected by the changed files.
 # Each checking job's execution timeout excludes queue time. It is 5 minutes on PRs
-# and 10 minutes on main, merge queue and nightly runs.
+# and 10 minutes on main and nightly runs.
 # The $15 a month limit is on hold while the 4-CPU runner is measured.
 # Every job has timeout-minutes, 5 or less for a new one that answers a push.
 #
@@ -19,10 +19,6 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
-  # A merge queue on main waits for CI on the commit it is about to land. GitHub sends
-  # this event only from a queue. The run always selects every check.
-  merge_group:
-    types: [checks_requested]
   # The nightly run (nightly.yml) calls this file for its full CI job, so the two never
   # drift apart. Tree check only runs on pushes.
   workflow_call:
@@ -37,9 +33,8 @@ concurrency:
 
 jobs:
   # On a push to main it looks for a CI job that passed on the exact tree that
-  # landed, against the main it landed on: first the merge queue's, on the pushed
-  # commit itself, then the PR's, on its head. On a hit the checking jobs below are
-  # skipped: the same checks already passed on the same change.
+  # landed, against the main it landed on: the PR's, on its head. On a hit the checking
+  # jobs below are skipped: the same checks already passed on the same change.
   # The same files on another main are a miss, as the change picks the audits
   # and the search daemon's checks. It trusts only the Tested tree notice the ci
   # job writes last, which names the tree that job checked out and the main it
@@ -78,10 +73,10 @@ jobs:
           # ends in a receipt well inside the job's timeout.
           api() { timeout 20 gh api "$@" < /dev/null; }
           in_time() { [ "$SECONDS" -lt 180 ] || receipt miss "out of time${pr:+, $pr}"; }
-          # Ends the step on a hit: a CI job that passed on this commit, in a run that this event
-          # started, and recorded this tree and main.
+          # Ends the step on a hit: a CI job that passed on this commit, in a PR's run,
+          # and recorded this tree and main.
           look() {
-            local commit=$1 event=$2 by=$3 jobs job run from pages count record
+            local commit=$1 by=$2 jobs job run from pages count record
             passed=
             notices=0
             other_main=
@@ -96,12 +91,12 @@ jobs:
             while read -r job run; do
               # Only this file's ci job writes the record, as its last step, so one of its jobs
               # that passed wrote exactly one. A second notice anywhere, say one a test
-              # printed, never matches. The event counts too: only a PR's and the queue's
-              # records name the main they compared the change with.
+              # printed, never matches. The event counts too: only a PR's record names the
+              # main it compared the change with.
               in_time
               from=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.path) \(.event)"') \
                 || receipt miss "lookup failed, $by"
-              [ "$from" = ".github/workflows/ci.yml $event" ] || continue
+              [ "$from" = ".github/workflows/ci.yml pull_request" ] || continue
               in_time
               pages=$(api --paginate "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations?per_page=100" \
                 --jq '[.[] | select(.title == "Tested tree") | .message]') \
@@ -120,8 +115,6 @@ jobs:
           [ -n "$TREE" ] || receipt miss "no tree in the push"
           # A push that makes the branch has all zeros for what came before.
           [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] || receipt miss "no main before the push"
-          # The queue tests the very commit it lands, with every check selected.
-          look "$SHA" merge_group "merge queue"
           # GitHub links a fresh merge to its PR seconds after the push.
           for wait in 10 20 last; do
             in_time
@@ -134,7 +127,7 @@ jobs:
           [ "$count" != 0 ] || receipt miss "no PR"
           [ "$count" = 1 ] || receipt miss "more than one PR"
           pr="PR #$number head $head"
-          look "$head" pull_request "$pr"
+          look "$head" "$pr"
           [ -n "$passed" ] || receipt miss "no green CI on the head, $pr"
           [ "$notices" -gt 0 ] || receipt miss "no tested tree recorded, $pr"
           [ -z "$other_main" ] || receipt miss "tested on another main, $pr"
@@ -201,7 +194,9 @@ jobs:
           git diff --no-renames --name-only -z "$BASE" "$GITHUB_SHA" -- > "$paths" || full_checks
           [ -s "$paths" ] || full_checks
 
-          # Only prose in known locations. Contract tests read docs/api/README.md.
+          # Only prose in known locations, and the PR metadata that GitHub alone reads. Checks'
+          # PR workflow guards cover what the tests check in those workflows.
+          # Contract tests read docs/api/README.md.
           # Keep the same list in backend_inputs in deploy/dev/sync.sh. As there, a-z is
           # only ASCII. Some locales add é.
           export LC_ALL=C
@@ -210,10 +205,18 @@ jobs:
           while IFS= read -r -d '' path; do
             case "$path" in
               README.md|SECURITY.md|AGENTS.md|CLAUDE.md|GLOSSARY.md|docs/architecture.md) continue ;;
+              .github/labeler.yml|.github/pull_request_template.md|\
+              .github/workflows/labeler.yml|.github/workflows/pr-title.yml) continue ;;
             esac
             [[ "$path" =~ ^docs/research/[a-zA-Z0-9_-]+\.md$ ]] && continue
             [[ "$path" =~ ^\.agents/skills/((grill-me|grilling|pr)/(SKILL\.md|agents/openai\.yaml)|pr/CREDITS\.md)$ ]] && continue
             case "$path" in
+              # apps/api/test/proofs/cross-engines.test.ts runs these web files against the API.
+              apps/web/app/open-card.tsx|apps/web/app/uncompressed.ts|apps/web/app/card-details/load.ts|\
+              apps/web/app/card-details/samples.ts|apps/web/components/ui/card-modal/context.tsx|\
+              apps/web/components/ui/card-modal/listings.ts)
+                backend=true
+                web=true ;;
               apps/web/*) web=true ;;
               apps/api/src/lib/contract.ts|apps/api/src/tools/contract-types.ts|docs/api/contract.ts|packages/contracts/*|\
               bun.lock|bunfig.toml|package.json|tsconfig.json|.nvmrc|\
@@ -229,7 +232,7 @@ jobs:
             esac
           done < "$paths"
           if [[ "$backend" == false && "$web" == false ]]; then
-            echo "Documentation only. Skipping application checks."
+            echo "Documentation and PR metadata only. Skipping application checks."
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -251,6 +254,8 @@ jobs:
           check_paths dependencies bun.lock bunfig.toml
           check_paths rust_dependencies apps/api/searchd/Cargo.lock apps/api/searchd/Cargo.toml
           check_paths rust \
+            apps/web/app/{open-card.tsx,uncompressed.ts} apps/web/app/card-details/{load,samples}.ts \
+            apps/web/components/ui/card-modal/{context.tsx,listings.ts} \
             apps/api/searchd/ apps/api/drizzle/ apps/api/src/db/ apps/api/src/tools/searchd-snapshot.ts apps/api/src/tools/api-paths.ts \
             apps/api/src/app/api/search/ apps/api/src/app/api/suggest/ apps/api/src/app/api/health/ apps/api/src/app/api/daemon-failure.ts \
             apps/api/src/imports/ apps/api/src/lib/parse.ts apps/api/src/lib/{shop,stock}-{file,import}.ts apps/api/test/import-command.test.ts \
@@ -335,7 +340,7 @@ jobs:
             pending) action="" ;;
             unavailable) action="Verify the latest push in Actions. " ;;
           esac
-          message="Main CI $state${revision:+ at $revision}. ${action}The merge queue tests this PR on the latest main."
+          message="Main CI $state${revision:+ at $revision}. ${action}This run does not test changes that reach main after it starts."
           link=${run:+"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"}
           echo "::$level title=Main CI::$message${link:+ $link}"
           echo "$message${link:+ [View run]($link)}" >> "$GITHUB_STEP_SUMMARY"
@@ -395,6 +400,31 @@ jobs:
 
       - name: Instructions and references
         run: npm run check:guides
+
+      # A change to the PR workflows alone skips Tests, so this repeats what the tests check
+      # in them: the title pattern the commit-msg hook shares, and the steps that only warn,
+      # which the Weekly health report counts by name.
+      - name: PR workflow guards
+        id: pr-workflow-guards
+        run: |
+          title=.github/workflows/pr-title.yml
+          fail() {
+            echo "::error title=PR workflows::$1"
+            exit 1
+          }
+          pattern=$(grep -o "pattern='[^']*'" "$title") || fail "$title has no title pattern"
+          grep -qF -- "$pattern" tools/git-hooks/commit-msg || fail "commit-msg has another title pattern"
+          grep -qx '    name: PR title' "$title" || fail "$title renamed its job"
+          grep -qx '      - name: Check for a scoped Conventional Commit title' "$title" ||
+            fail "$title renamed its step"
+          # Only the title step may warn, and it must: the value counts, not the key alone.
+          step=$(awk '/^      - /{named = /- name: Check for a scoped Conventional Commit title$/} named' "$title")
+          [ "$(grep -c '^ *continue-on-error:' "$title")" = 1 ] &&
+            grep -qx '        continue-on-error: true' <<< "$step" ||
+            fail "$title must have one step that only warns, its title check"
+          if grep -qs '^ *continue-on-error:' .github/workflows/labeler.yml; then
+            fail "Add labeler.yml to the Weekly health report before it only warns"
+          fi
 
       - name: Search model code facts
         if: needs.changes.outputs.backend == 'true'
@@ -536,7 +566,7 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       # A failure here fails the CI job, so it blocks the merge. So does a failed download of the
-      # toolchain or a crate. Then rerun the job, or add the PR to the queue again.
+      # toolchain or a crate. Then rerun the job.
       - name: Search daemon
         timeout-minutes: ${{ github.event_name == 'workflow_call' && 12 || 5 }}
         working-directory: apps/api/searchd
@@ -569,7 +599,6 @@ jobs:
         shard: [1, 2, 3, 4]
     permissions:
       contents: read
-      pull-requests: read
     env:
       NEXT_TELEMETRY_DISABLED: "1"
       RUST_VERSION: *rust
@@ -673,33 +702,6 @@ jobs:
           DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
         run: npm run db:migrate
 
-      # The version bump exemption can be in the PR's body or a commit message. A merge_group
-      # event has no body, and the queue's squash commit drops both, so this reads them. The
-      # text is JSON so that it stays on one line. A failed read fails the job.
-      - name: Read the queued PR's text
-        id: queued-pr
-        if: github.event_name == 'merge_group'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_REF: ${{ github.event.merge_group.head_ref }}
-          BASE: ${{ github.event.merge_group.base_sha }}
-        run: |
-          if ! [[ "$HEAD_REF" =~ /pr-([0-9]+)-[0-9a-f]{40}$ ]]; then
-            echo "::error::No PR number in $HEAD_REF"
-            exit 1
-          fi
-          number=${BASH_REMATCH[1]}
-          # The text explains one PR's change, so the queue's commit must hold only that PR.
-          if [ "$(git rev-parse "$GITHUB_SHA^1")" != "$BASE" ]; then
-            echo "::error::This queue run holds more than PR #$number"
-            exit 1
-          fi
-          pull="repos/$GITHUB_REPOSITORY/pulls/$number"
-          body=$(timeout 20 gh api "$pull" --jq '.body // ""')
-          messages=$(timeout 20 gh api "$pull/commits?per_page=100" --paginate --jq '.[].commit.message')
-          text=$(jq -cn --arg body "$body" --arg messages "$messages" '$body + "\n" + $messages')
-          echo "text=$text" >> "$GITHUB_OUTPUT"
-
       - name: Test
         env:
           DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
@@ -708,9 +710,9 @@ jobs:
           # apps/api/test/version-bump.test.ts compares a PR with main as it is now, the base
           # Detect what changed uses, and reads its body for the version bump exemption.
           # The body is the one the event carried, so an edited body counts from the
-          # next push. A merge queue run compares with main plus the PRs ahead in the queue.
-          VERSION_BUMP_BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || github.event.merge_group.base_sha }}
-          PR_BODY: ${{ github.event_name == 'merge_group' && fromJSON(steps.queued-pr.outputs.text) || github.event.pull_request.body }}
+          # next push.
+          VERSION_BUMP_BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || '' }}
+          PR_BODY: ${{ github.event.pull_request.body }}
         # Naming a reporter drops Vitest's two defaults, default and github-actions, so this
         # names them again. The third warns for each test file over 60 s on this runner
         # (apps/api/test/test-file-tripwire.ts) and, once loaded, never changes the step's result.

@@ -17,6 +17,10 @@ describe("a page", () => {
     const { default: config } = await import("../next.config");
     expect(await config.headers?.()).toEqual([
       { source: "/", headers: [{ key: "Cache-Control", value: "private, no-cache" }] },
+      {
+        source: "/card-symbols/:file",
+        headers: [{ key: "Cache-Control", value: "public, max-age=604800" }],
+      },
     ]);
   });
 });

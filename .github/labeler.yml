@@ -1,0 +1,92 @@
+# Only path-owned labels belong here. sync-labels removes stale matches.
+"area: api":
+  - changed-files:
+      - all-globs-to-any-file:
+          - apps/api/**
+          - "!apps/api/searchd/**"
+
+"area: web":
+  - changed-files:
+      - any-glob-to-any-file: apps/web/**
+
+"area: design":
+  - changed-files:
+      - any-glob-to-any-file:
+          - apps/web/**/*.css
+          - apps/web/DESIGN.md
+          - apps/web/components.json
+          - apps/web/components/ui/**
+          - apps/web/app/kitchen-sink/**
+          - apps/web/scripts/ds-*.ts
+
+"area: search":
+  - changed-files:
+      - any-glob-to-any-file:
+          - apps/api/searchd/**
+          - apps/api/src/**/{search,suggest}/**
+          - apps/api/src/**/{search,suggest,daemon}-*.ts
+          - apps/api/src/**/{search,suggest}.ts
+          - apps/api/src/**/*-search.ts
+          - apps/api/src/tools/*searchd*.ts
+          - apps/api/test/*{search,suggest}*.ts
+
+"area: database":
+  - changed-files:
+      - any-glob-to-any-file:
+          - apps/api/drizzle/**
+          - apps/api/drizzle.config.ts
+          - apps/api/src/db/**
+          - apps/api/test/db*.ts
+
+"area: inventory":
+  - changed-files:
+      - any-glob-to-any-file:
+          - apps/api/data/shops.json
+          - apps/api/src/app/api/shops/**
+          - apps/api/{src,test}/**/*{shop,stock,inventory}*.ts
+
+"area: contracts":
+  - changed-files:
+      - any-glob-to-any-file: packages/contracts/**
+
+"area: deploy":
+  - changed-files:
+      - any-glob-to-any-file: deploy/**
+
+"area: ci":
+  - changed-files:
+      - any-glob-to-any-file:
+          - .github/workflows/**
+          - .github/*.{yml,yaml,ts,py}
+
+"area: tooling":
+  - changed-files:
+      - any-glob-to-any-file:
+          - tools/{git-hooks,lint}/**
+          - tools/*.{ts,sh}
+          - "*.{json,jsonc,toml,lock}"
+          - .nvmrc
+
+"area: agents":
+  - changed-files:
+      - any-glob-to-any-file:
+          - .agents/**
+          - .claude/**
+          - "{AGENTS,CLAUDE}.md"
+          - skills-lock.json
+          - tools/agent-evals/**
+          - tools/{check-guides,*-hook}.ts
+
+"area: proofs":
+  - changed-files:
+      - any-glob-to-any-file:
+          - tools/proofs/**
+          - apps/*/test/proofs/**
+          - .github/workflows/proofs.yml
+
+"area: docs":
+  - changed-files:
+      - any-glob-to-any-file:
+          - docs/**
+          - "{README,SECURITY,GLOSSARY}.md"
+          - .github/pull_request_template.md

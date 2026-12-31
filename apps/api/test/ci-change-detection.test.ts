@@ -1,7 +1,15 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { gitFixtureEnv } from "./git-fixture";
@@ -222,6 +230,34 @@ const both = [...backend, ...web];
 const daemon = [...backend, "rust"];
 const all = [...both, "dependencies", "rust_dependencies", "rust"];
 
+// The web files the card proof uses: what it imports, with everything that imports, and what it reads.
+function cardProofWebFiles() {
+  const proof = read("apps/api/test/proofs/cross-engines.test.ts");
+  const found = new Set<string>();
+  const add = (file: string) => {
+    if (found.has(file)) return;
+    found.add(file);
+    for (const [, from] of read(file).matchAll(/(?:from|import) "((?:\.|@\/)[^"]*)"/g)) {
+      const base = from!.startsWith("@/")
+        ? posix.join("apps/web", from!.slice(2))
+        : posix.join(posix.dirname(file), from!);
+      const next = [base, `${base}.ts`, `${base}.tsx`].find(
+        (path) => /\.tsx?$/.test(path) && existsSync(join("../..", path)),
+      );
+      if (!next) throw new Error(`${file} imports ${from}, which this test cannot follow`);
+      add(next);
+    }
+  };
+  for (const [, path] of proof.matchAll(/from "\.\.\/\.\.\/\.\.\/(web\/[^"]+)"/g))
+    add(`apps/${path}.ts`);
+  // A file it only reads counts alone, without what that file imports.
+  for (const [, path] of proof.matchAll(/readFileSync\("\.\.\/(web\/[^"]+)"/g))
+    found.add(`apps/${path}`);
+  return [...found];
+}
+
+const cardProofFiles = cardProofWebFiles();
+
 const moveCases = [
   ...publicationInputs.flatMap((path) => [
     [path, "docs/research/moved-input.md", daemon] as const,
@@ -242,9 +278,25 @@ const moveCases = [
   ["docs/research/old.md", "docs/research/new.md", ["docs_only"]],
   ["apps/api/src/old.ts", "docs/research/moved.md", backend],
   ["docs/research/moved.md", "apps/api/src/new.ts", backend],
+  [".github/labeler.yml", ".github/workflows/labeler.yml", ["docs_only"]],
+  [".github/workflows/pr-title.yml", ".github/workflows/other.yml", all],
+  [".github/workflows/ci.yml", ".github/workflows/labeler.yml", all],
 ] as const;
 
+const metadata = [
+  ".github/labeler.yml",
+  ".github/pull_request_template.md",
+  ".github/workflows/labeler.yml",
+  ".github/workflows/pr-title.yml",
+];
+
 const singlePathCases = [
+  ...metadata.map((path) => [path, ["docs_only"]] as const),
+  [".github/workflows/ci.yml", all],
+  [".github/workflows/proofs.yml", all],
+  [".github/workflows/labeler.yaml", all],
+  [".github/actionlint.yaml", all],
+  ["other/.github/labeler.yml", all],
   [".agents/skills/grill-me/SKILL.md", ["docs_only"]],
   [".agents/skills/grilling/agents/openai.yaml", ["docs_only"]],
   [".agents/skills/pr/CREDITS.md", ["docs_only"]],
@@ -327,6 +379,7 @@ beforeAll(async () => {
   };
 
   for (const path of daemonFiles) addSingle(`daemon:${path}`, path);
+  for (const path of cardProofFiles) addSingle(`proof:${path}`, path);
   for (const [path] of singlePathCases) addSingle(`single:${path}`, path);
   for (const [from, to] of moveCases) {
     const beforeRef = `refs/cases/c${++caseNum}`;
@@ -348,12 +401,16 @@ beforeAll(async () => {
   const cReadme = commit("refs/cases/comb-2", cWeb, [addFile("README.md")]);
   const cApi = commit("refs/cases/comb-3", cReadme, [addFile("apps/api/src/app/layout.tsx")]);
   commit("refs/cases/comb-4", cApi, [addFile("unknown.file")]);
+  const cMetadata = commit("refs/cases/meta-1", baseMark, metadata.map(addFile));
+  commit("refs/cases/meta-web", cMetadata, [addFile("apps/web/app/layout.tsx")]);
+  commit("refs/cases/meta-api", cMetadata, [addFile("apps/api/src/app/layout.tsx")]);
+  commit("refs/cases/meta-ci", cMetadata, [addFile(".github/workflows/ci.yml")]);
+  commit("refs/cases/meta-unknown", cMetadata, [addFile("unknown.file")]);
+  for (const name of ["1", "web", "api", "ci", "unknown"]) {
+    pending.push([`meta:${name}`, { base: "refs/heads/main", head: `refs/cases/meta-${name}` }]);
+  }
   pending.push(
     ["comb:web-push", { base: "refs/heads/main", head: "refs/cases/comb-1", event: "push" }],
-    [
-      "comb:web-queue",
-      { base: "refs/heads/main", head: "refs/cases/comb-1", event: "merge_group" },
-    ],
     ["comb:web-sched", { base: "refs/heads/main", head: "refs/cases/comb-1", event: "schedule" }],
     ["comb:web-readme", { base: "refs/heads/main", head: "refs/cases/comb-2" }],
     ["comb:both", { base: "refs/heads/main", head: "refs/cases/comb-3" }],
@@ -414,6 +471,10 @@ it.each(daemonFiles)("runs the daemon checks for %s", (path) => {
   expect(results.get(`daemon:${path}`)).toEqual(daemon);
 });
 
+it.each(cardProofFiles)("runs the card proof for %s", (path) => {
+  expect(results.get(`proof:${path}`)).toEqual([...both, "rust"]);
+});
+
 it.each(moveCases)("checks both names when moving %s to %s", (from, to, expected) => {
   expect(results.get(`move:${from}->${to}`)).toEqual(expected);
 });
@@ -422,67 +483,65 @@ it.each(singlePathCases)("selects the checks for %s", (path, expected) => {
   expect(results.get(`single:${path}`)).toEqual(expected);
 });
 
-it("starts for the merge queue", () => {
-  expect(workflow).toMatch(/^on:\n(?: .*\n)*  merge_group:\n    types: \[checks_requested\]\n/m);
-});
-
-it("reads the queued PR's text, and fails when it can't or when the run holds another PR", () => {
-  // main, then two commits that beforeAll made on it.
-  const head = "refs/cases/comb-2";
-  const sha = (commit: string) =>
-    execFileSync("git", ["rev-parse", commit], { cwd, env, encoding: "utf8" }).trim();
-  // Stands in for gh: answers for PR 12 alone, with the jq filter the step passes last.
-  writeFileSync(
-    join(cwd, "gh"),
-    `#!/bin/bash
-case "$2" in
-  repos/example/api/pulls/12) reply=$PULL ;;
-  "repos/example/api/pulls/12/commits?per_page=100") reply=$COMMITS ;;
-esac
-[ -n "$reply" ] && jq -r "\${!#}" <<< "$reply"
-`,
-    { mode: 0o700 },
-  );
-  const pull = JSON.stringify({ body: "From the body.\r\nbackend=true\n" });
-  const commits = JSON.stringify([
-    { commit: { message: "one" } },
-    { commit: { message: "two\n\nNo version bump: tools only." } },
-  ]);
-  const read = ({ pr = 12, base = sha(`${head}^`), PULL = pull, COMMITS = commits }) => {
-    const output = join(cwd, "outputs");
-    writeFileSync(output, "");
-    const { status } = spawnSync("bash", ["-ec", stepScript("queued-pr")], {
-      cwd,
-      env: {
-        ...env,
-        PATH: `${cwd}:${process.env.PATH}`,
-        GITHUB_REPOSITORY: "example/api",
-        GITHUB_SHA: sha(head),
-        GITHUB_OUTPUT: output,
-        HEAD_REF: `refs/heads/gh-readonly-queue/main/pr-${pr}-${base}`,
-        BASE: base,
-        PULL,
-        COMMITS,
-      },
-    });
-    return { status, output: readFileSync(output, "utf8") };
-  };
-  const messages = "one\ntwo\n\nNo version bump: tools only.";
-  const passed = (text: string) => ({ status: 0, output: `text=${JSON.stringify(text)}\n` });
-  expect(read({})).toEqual(passed(`From the body.\r\nbackend=true\n${messages}`));
-  expect(read({ PULL: '{"body":null}' })).toEqual(passed(`\n${messages}`));
-  for (const missing of [{ PULL: "" }, { COMMITS: "" }, { pr: 13 }, { base: sha(`${head}~2`) }]) {
-    expect(read(missing), JSON.stringify(missing)).toEqual({ status: 1, output: "" });
-  }
-});
-
-it("combines independent changes and never narrows a merge queue or nightly run", () => {
+it("combines independent changes and never narrows a nightly run", () => {
   expect(results.get("comb:web-push")).toEqual(web);
-  expect(results.get("comb:web-queue")).toEqual(all);
   expect(results.get("comb:web-sched")).toEqual(all);
   expect(results.get("comb:web-readme")).toEqual(web);
   expect(results.get("comb:both")).toEqual(both);
   expect(results.get("comb:all")).toEqual(all);
+});
+
+it("keeps other changes' checks beside PR metadata", () => {
+  expect(results.get("meta:1")).toEqual(["docs_only"]);
+  expect(results.get("meta:web")).toEqual(web);
+  expect(results.get("meta:api")).toEqual(backend);
+  expect(results.get("meta:ci")).toEqual(all);
+  expect(results.get("meta:unknown")).toEqual(all);
+});
+
+it("guards what the skipped tests check in the PR workflows", () => {
+  const title = ".github/workflows/pr-title.yml";
+  const labeler = ".github/workflows/labeler.yml";
+  const hook = "tools/git-hooks/commit-msg";
+  const guard = stepScript("pr-workflow-guards");
+  const run = (edit: (source: string) => string = (source) => source, extra = "") => {
+    const dir = mkdtempSync(join(tmpdir(), "lcb-pr-guards-"));
+    try {
+      for (const path of [title, labeler, hook])
+        mkdirSync(join(dir, path, ".."), { recursive: true });
+      writeFileSync(join(dir, title), edit(read(title)));
+      writeFileSync(join(dir, hook), read(hook));
+      if (extra) writeFileSync(join(dir, labeler), extra);
+      return spawnSync("bash", ["-ec", guard], { cwd: dir, env }).status;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  expect(run()).toBe(0);
+  expect(run(undefined, "jobs:\n")).toBe(0);
+  expect(run(undefined, "        continue-on-error: true\n")).toBe(1);
+  for (const [from, to] of [
+    ["pattern='^", "pattern='"],
+    ["pattern=", "other="],
+    ["    name: PR title", "    name: Title"],
+    ["- name: Check for", "- name: Look for"],
+    ["        continue-on-error: true\n", ""],
+    ["continue-on-error: true", "continue-on-error: false"],
+  ] as const) {
+    expect(
+      run((source) => source.replace(from, to)),
+      from,
+    ).toBe(1);
+  }
+  // The key moves from the title step to another one.
+  const moved = (source: string) =>
+    source
+      .replace("        continue-on-error: true\n", "")
+      .replace(
+        "    steps:\n",
+        "    steps:\n      - name: Other\n        continue-on-error: true\n",
+      );
+  expect(run(moved)).toBe(1);
 });
 
 it.each(deletedCases)("checks the deleted path %s", (path, expected) => {
