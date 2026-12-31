@@ -105,7 +105,7 @@ export async function answerCard(
     !line.take(SLOTS) &&
     !(await line.wait(request.signal, start + Math.min(MAX_WAIT_MS, timeLimitMs)))
   ) {
-    return busyAnswer();
+    return request.signal.aborted ? clientLeft() : busyAnswer();
   }
   try {
     const deadline = start + timeLimitMs;

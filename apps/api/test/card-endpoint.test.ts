@@ -6,6 +6,7 @@ import { closeDbs, getDb } from "@/db/client";
 import type { Db } from "@/db/query";
 import type { CardResponse } from "@/lib/contract";
 import { getDatabaseUrl } from "@/lib/env";
+import { logged } from "@/lib/request-log";
 import { inContract } from "./contract-check";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { lockWaits, waitingOnLock } from "./import-helpers";
@@ -290,6 +291,41 @@ describe("opening a card without shop stock", () => {
     expect(response.headers.get("Retry-After")).toBe("1");
     expect(await response.json()).toEqual(TIMED_OUT);
   });
+});
+
+it("logs 499 for a player who leaves the card line, and 503 for one it turns away", async () => {
+  let endReads!: () => void;
+  const ended = new Promise<CardResponse>((resolve) => {
+    endReads = () => resolve({ ok: false, refusal: "not-found", message: "" });
+  });
+  const held = { transaction: () => ended } as unknown as Db;
+  const lines: string[] = [];
+  const write = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    lines.push(String(chunk));
+    return true;
+  });
+  const ask = logged("/api/cards", (request) => answerCard(held, request, card));
+  const request = (signal?: AbortSignal) =>
+    ask(new Request("http://127.0.0.1/api/cards/test", { signal }));
+  const running = Array.from({ length: 4 }, () => request());
+  const leaving = new AbortController();
+  try {
+    const left = request(leaving.signal);
+    const stayed = request();
+    leaving.abort();
+    expect((await left).status).toBe(499);
+    expect((await request(leaving.signal)).status).toBe(499);
+    // No place opens, so the line turns away the player who stayed.
+    const busy = await stayed;
+    expect(busy.status).toBe(503);
+    expect(busy.headers.get("Retry-After")).toBe("1");
+    expect(await busy.json()).toEqual({ ...TIMED_OUT, refusal: "busy" });
+    expect(lines.map((line) => JSON.parse(line).status)).toEqual([499, 499, 503]);
+  } finally {
+    endReads();
+    await Promise.all(running);
+    write.mockRestore();
+  }
 });
 
 it("charges the wait to each card request, even when a place opens in time", async () => {

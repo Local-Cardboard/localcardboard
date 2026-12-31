@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { refuse } from "@/lib/refusal";
+import { clientLeft, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import type { Claim, SubmissionAttempt } from "./submission-claims";
 
@@ -319,7 +319,7 @@ async function answerShared(
       // A copy that already left starts no work, so it cannot hand a later copy its refusal.
       if (signal.aborted) {
         onReuse?.();
-        return refuse({ refusal: "aborted", message: STOPPED });
+        return clientLeft(STOPPED);
       }
       const controller = new AbortController();
       const ids: Ids = new Map();
@@ -355,9 +355,8 @@ async function answerShared(
     }
     // The last connection left just before this copy joined. A copy still connected looks
     // again. It ends when it finds an answer or starts the work itself.
-    if (!joined || signal.aborted) {
-      return refuse({ refusal: "aborted", message: STOPPED });
-    }
+    if (signal.aborted) return clientLeft(STOPPED);
+    if (!joined) return refuse({ refusal: "aborted", message: STOPPED });
   }
 }
 

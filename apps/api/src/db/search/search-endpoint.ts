@@ -5,7 +5,7 @@ import { RequestLine } from "@/db/request-line";
 import type { SearchResponse } from "@/lib/contract";
 import { countsSearchVisitors, getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
-import { busyAnswer, refuse } from "@/lib/refusal";
+import { busyAnswer, clientLeft, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { areaError, readUrlArea } from "@/lib/search-area";
 import { visitorFrom } from "@/lib/visitor";
@@ -137,7 +137,7 @@ export async function answerSearch(
 ): Promise<Answer> {
   const asked = readRequest(new URL(request.url).searchParams);
   if ("error" in asked) return refuse({ refusal: "bad-request", message: asked.error });
-  if (request.signal.aborted) return busyAnswer();
+  if (request.signal.aborted) return clientLeft();
   const started = performance.now();
   const read = readText(asked.text);
   const long = "reading" in read && isLongSearch(read.reading);
@@ -150,7 +150,7 @@ export async function answerSearch(
   for (;;) {
     if (visitor) {
       caller.turn = await visitorTurn(slots, visitor, request.signal, until, started);
-      if (!caller.turn) return busyAnswer();
+      if (!caller.turn) return request.signal.aborted ? clientLeft() : busyAnswer();
     }
     const parsed = firstRead;
     firstRead = undefined;
@@ -162,6 +162,8 @@ export async function answerSearch(
     } finally {
       if (!caller.turn?.searching) caller.turn?.end();
     }
+    // Whatever the search found, a player who left can't receive it.
+    if (request.signal.aborted) return clientLeft();
     if (result === "full") continue;
     if (result === "busy") return busyAnswer();
     if (result.ok) {

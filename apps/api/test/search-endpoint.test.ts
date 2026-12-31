@@ -1,7 +1,7 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@/db/query";
+import { AbortedError, type Db } from "@/db/query";
 import * as engine from "@/db/search/engine";
 import { timedOut } from "@/db/search/refusals";
 import { answerSearch } from "@/db/search/search-endpoint";
@@ -56,7 +56,11 @@ async function get(
     status: response.status,
     caching: response.headers.get("Cache-Control"),
     late,
-    body: inContract("GET /api/search", response.status, await response.json()),
+    // No one receives the 499 for a player who left, so the contract leaves it out.
+    body:
+      response.status === 499
+        ? await response.json()
+        : inContract("GET /api/search", response.status, await response.json()),
   };
 }
 
@@ -388,6 +392,85 @@ describe("a single search that loses its connection", () => {
   });
 });
 
+describe("a player who leaves a search", () => {
+  const LEFT = {
+    status: 499,
+    caching: "no-store",
+    late: false,
+    body: { ok: false, refusal: "left", message: expect.any(String) },
+  };
+  // Never answers, and stops as the real one does once nobody waits for it.
+  const untilAborted: typeof engine.searchWithTimeLimit = (_db, _asked, _ms, _admit, signal) =>
+    new Promise((_, reject) => {
+      signal!.addEventListener("abort", () => reject(new AbortedError()), { once: true });
+    });
+
+  beforeEach(() => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("is answered 499 before it starts, reading nothing", async () => {
+    const read = vi.spyOn(engine, "searchWithTimeLimit");
+    expect(await get({ q: "bolt" }, database.db, undefined, AbortSignal.abort())).toEqual(LEFT);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("is answered 499 while it runs", async () => {
+    const read = vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(untilAborted);
+    const leaving = new AbortController();
+    const left = get({ q: "bolt" }, database.db, undefined, leaving.signal);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    leaving.abort();
+    expect(await left).toEqual(LEFT);
+  });
+
+  // The site has 24 places. One visitor has 6.
+  it.each([
+    ["the site's line", "", 24],
+    ["their own line", "cloudflare-tunnel", 6],
+  ])("is answered 499 in %s, while one who stays is told it is busy", async (_, source, places) => {
+    vi.stubEnv("LCB_SEARCH_CLIENT_SOURCE", source);
+    const read = vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(untilAborted);
+    const ask = (q: string, signal: AbortSignal, timeLimitMs?: number) => {
+      const headers = { "CF-Connecting-IP": "192.0.2.1" };
+      return answerSearch(
+        database.db,
+        new Request(searchRequest({ q }, signal), { headers }),
+        timeLimitMs,
+      );
+    };
+    const [ending, leaving] = [new AbortController(), new AbortController()];
+    const running = Array.from({ length: places }, (_, n) => ask(`held${n}`, ending.signal));
+    try {
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(places));
+      const left = ask("bolt", leaving.signal);
+      const stayed = ask("shock", ending.signal, 50);
+      leaving.abort();
+      const { response } = await left;
+      expect(response.status).toBe(499);
+      expect(await response.json()).toEqual(LEFT.body);
+      const busy = (await stayed).response;
+      expect(busy.status).toBe(503);
+      expect(busy.headers.get("Retry-After")).toBe("1");
+      expect(await busy.json()).toEqual({
+        ok: false,
+        refusal: "busy",
+        message: "The site is busy right now. Try again in a second.",
+        retryAfterSeconds: 1,
+      });
+      expect(read).toHaveBeenCalledTimes(places);
+    } finally {
+      ending.abort();
+      await Promise.all(running);
+    }
+  });
+});
+
 describe("long searches and all others", () => {
   const FIVE_TERMS = "-t:elf c:g mv<=3 r:rare f:modern";
   const EIGHT_EXACT_NAMES = Array.from({ length: 8 }, (_, n) => `-!"name ${n}"`).join(" ");
@@ -564,7 +647,7 @@ describe("players waiting for the same search", () => {
     const cancel = new AbortController();
     const gone = answerSearch(database.db, searchRequest({ q: "bolt" }, cancel.signal), 1_000);
     cancel.abort();
-    expect((await gone).response.status).toBe(503);
+    expect((await gone).response.status).toBe(499);
     await vi.advanceTimersByTimeAsync(1_050);
     await Promise.all(held);
     return await replies;
@@ -765,6 +848,8 @@ describe("players waiting for the same search", () => {
     second.abort();
     expect(observedSignals[0]!.aborted).toBe(true);
     await vi.advanceTimersByTimeAsync(1_000);
-    await Promise.all([...held, pendingFirst, pendingSecond]);
+    await Promise.all(held);
+    expect((await pendingFirst).status).toBe(499);
+    expect((await pendingSecond).status).toBe(499);
   });
 });
