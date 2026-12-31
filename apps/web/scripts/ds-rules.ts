@@ -5,6 +5,7 @@ import type { ComponentMeta } from "../components/ui/component-meta.ts";
 import {
   CLASS_COLOR,
   colorAdvice,
+  controls,
   folder,
   metas,
   ONLY_COLOR,
@@ -17,6 +18,15 @@ import {
 const root = fileURLToPath(web);
 const byName = new Map(metas.map(({ meta }) => [meta.component, meta]));
 
+const isHidden = (node: ESTree.JSXOpeningElement) =>
+  node.attributes.some(
+    (entry) =>
+      entry.type === "JSXAttribute" &&
+      entry.name.name === "type" &&
+      entry.value?.type === "Literal" &&
+      entry.value.value === "hidden",
+  );
+
 const useComponent = {
   create(context: Context) {
     return {
@@ -24,7 +34,14 @@ const useComponent = {
         if (node.name.type !== "JSXIdentifier") return;
         const element = node.name.name;
         const meta = metas.find((entry) => entry.meta.replaces.includes(element))?.meta;
-        if (!meta) return;
+        if (!meta) {
+          if (!controls.includes(element) || isHidden(node)) return;
+          context.report({
+            node,
+            message: `Pages can't use a plain <${element}>. Use a component from ${folder}. If none fits, add one there with its .meta.ts and a kitchen sink example.`,
+          });
+          return;
+        }
         context.report({
           node,
           message: `Use <${meta.component}> instead of <${element}>. For example: ${meta.example}`,
@@ -114,7 +131,7 @@ const SKIPPED = /^(?:href|style|fill|stroke|color|stopColor|floodColor|lightingC
 
 const tokens = {
   create(context: Context) {
-    const inComponents = dirname(relative(root, context.filename)) === folder;
+    const inComponents = relative(root, context.filename).startsWith(`${folder}/`);
     const check = (node: ESTree.Node, text: string) => {
       const report = (message: string) => context.report({ node, message });
       for (const name of unknownTokens(text)) {

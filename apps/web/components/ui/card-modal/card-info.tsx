@@ -131,14 +131,12 @@ const LEGALITY: Record<string, string> = {
 export function LegalityList({
   formats,
   legalities,
-  className,
 }: {
   formats: string[];
   legalities: Partial<Record<string, string>>;
-  className: string;
 }) {
   return (
-    <dl className={className}>
+    <dl className="*:border-b *:border-border *:py-2">
       {formats.map((format) => (
         <div key={format} className="flex justify-between gap-3">
           <dt className="first-letter:uppercase">{format}</dt>

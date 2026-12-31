@@ -8,7 +8,7 @@ import { cardWidth } from "./frame";
 export const image =
   "col-start-1 row-start-1 aspect-63/88 w-full rounded-card-image object-contain";
 const flip =
-  "transform-3d transition-transform duration-[400ms] ease-modal motion-reduce:transition-none";
+  "transform-3d transition-transform duration-flip ease-flip motion-reduce:transition-none";
 
 /** The large picture sits over the small one, which is there first. */
 function Picture({

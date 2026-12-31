@@ -15,13 +15,7 @@ function Legality() {
   const { legalities } = useCardSelection().details.printing;
   const formats = shownFormats(legalities);
   if (formats.length === 0) return <p>No format legality listed.</p>;
-  return (
-    <LegalityList
-      formats={formats}
-      legalities={legalities}
-      className="*:border-b *:border-border *:py-2"
-    />
-  );
+  return <LegalityList formats={formats} legalities={legalities} />;
 }
 
 const Tab = ({ children }: { children: string }) => (

@@ -60,6 +60,13 @@ function checkSystem() {
     ) {
       report(`${folder}/${file}`, `describes ${meta.component}, but ${source} doesn't export it.`);
     }
+    if (
+      !meta.restyle &&
+      files.includes(source) &&
+      !/\bvariants: \{/.test(read(`${folder}/${source}`))
+    ) {
+      report(`${folder}/${file}`, "needs restyle, which says what to do instead of restyling it.");
+    }
     if (!new RegExp(`<${meta.component}\\b`).test(page)) {
       report(`${folder}/${source}`, "isn't on the kitchen sink. Add it with its hardest states.");
     }

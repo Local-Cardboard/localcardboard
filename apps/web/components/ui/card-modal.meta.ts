@@ -9,6 +9,8 @@ export const cardModalMeta = {
       instead: "<ResultTile> for each card",
     },
   ],
+  restyle:
+    "It places and sizes itself. To change how it always looks, edit card-modal.tsx or the part in card-modal/.",
   aliases: ["dialog", "popup", "card page", "lightbox"],
   replaces: [],
   example:

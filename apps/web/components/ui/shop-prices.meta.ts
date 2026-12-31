@@ -9,6 +9,8 @@ export const shopPricesMeta = {
       instead: "<ResultTile> or <CardModal>",
     },
   ],
+  restyle:
+    "It fills its parent, so set the space around it on a wrapper. To change how every shop area looks, edit shop-prices.tsx.",
   aliases: ["price list", "shop list", "offers"],
   replaces: [],
   example:

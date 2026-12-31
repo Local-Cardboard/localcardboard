@@ -9,12 +9,23 @@ const tester = new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" 
 
 const page = fileURLToPath(new URL("../app/page.tsx", import.meta.url));
 const component = fileURLToPath(new URL("../components/ui/button.tsx", import.meta.url));
+const nested = fileURLToPath(new URL("../components/ui/card-modal/shops.tsx", import.meta.url));
 const imported = 'import { Button as Press } from "../components/ui/button";';
 const main = "<Press>Search</Press>";
 
 tester.run("use-component", design.rules["use-component"], {
-  valid: [{ filename: page, code: "<a href='/'>Home</a>" }],
-  invalid: [{ filename: page, code: "<button>Close</button>", errors: [/Use <Button> instead/] }],
+  valid: [
+    { filename: page, code: "<a href='/'>Home</a>" },
+    { filename: page, code: `<input type="hidden" name="mode" value="live" />` },
+  ],
+  invalid: [
+    { filename: page, code: "<button>Close</button>", errors: [/Use <Button> instead/] },
+    {
+      filename: page,
+      code: `<><input type="checkbox" /><select /><textarea /></>`,
+      errors: [/plain <input>/, /plain <select>/, /plain <textarea>/],
+    },
+  ],
 });
 
 tester.run("limits", design.rules.limits, {
@@ -65,5 +76,6 @@ tester.run("tokens", design.rules.tokens, {
     { filename: page, code: `"var(--color-brand)"`, errors: [/--color-brand isn't in DESIGN.md/] },
     { filename: page, code: `"flex md:dark:bg-surface"`, errors: [/Drop dark:/] },
     { filename: component, code: `"p-2 bg-[#333]"`, errors: [/Raw color/] },
+    { filename: nested, code: `"p-2 bg-[#333]"`, errors: [/Raw color/] },
   ],
 });

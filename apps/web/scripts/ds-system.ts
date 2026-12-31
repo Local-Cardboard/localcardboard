@@ -18,6 +18,14 @@ export const folder =
   /^Reusable components live in `([^`]+)`/m.exec(design)?.[1] ??
   fail("needs a line that starts: Reusable components live in `folder`");
 
+/** Plain form controls that only a component may use. */
+export const controls = [
+  ...(
+    /^Pages can't use a plain (.+?), apart from/m.exec(design)?.[1] ??
+    fail("needs a line that starts: Pages can't use a plain `element`, apart from")
+  ).matchAll(/`(\w+)`/g),
+].map(([, element = ""]) => element);
+
 export const files = readdirSync(new URL(`${folder}/`, web));
 
 export const metas: { file: string; meta: ComponentMeta }[] = await Promise.all(
