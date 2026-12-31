@@ -1,7 +1,15 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { gitFixtureEnv } from "./git-fixture";
@@ -222,6 +230,34 @@ const both = [...backend, ...web];
 const daemon = [...backend, "rust"];
 const all = [...both, "dependencies", "rust_dependencies", "rust"];
 
+// The web files the card proof uses: what it imports, with everything that imports, and what it reads.
+function cardProofWebFiles() {
+  const proof = read("apps/api/test/proofs/cross-engines.test.ts");
+  const found = new Set<string>();
+  const add = (file: string) => {
+    if (found.has(file)) return;
+    found.add(file);
+    for (const [, from] of read(file).matchAll(/(?:from|import) "((?:\.|@\/)[^"]*)"/g)) {
+      const base = from!.startsWith("@/")
+        ? posix.join("apps/web", from!.slice(2))
+        : posix.join(posix.dirname(file), from!);
+      const next = [base, `${base}.ts`, `${base}.tsx`].find(
+        (path) => /\.tsx?$/.test(path) && existsSync(join("../..", path)),
+      );
+      if (!next) throw new Error(`${file} imports ${from}, which this test cannot follow`);
+      add(next);
+    }
+  };
+  for (const [, path] of proof.matchAll(/from "\.\.\/\.\.\/\.\.\/(web\/[^"]+)"/g))
+    add(`apps/${path}.ts`);
+  // A file it only reads counts alone, without what that file imports.
+  for (const [, path] of proof.matchAll(/readFileSync\("\.\.\/(web\/[^"]+)"/g))
+    found.add(`apps/${path}`);
+  return [...found];
+}
+
+const cardProofFiles = cardProofWebFiles();
+
 const moveCases = [
   ...publicationInputs.flatMap((path) => [
     [path, "docs/research/moved-input.md", daemon] as const,
@@ -327,6 +363,7 @@ beforeAll(async () => {
   };
 
   for (const path of daemonFiles) addSingle(`daemon:${path}`, path);
+  for (const path of cardProofFiles) addSingle(`proof:${path}`, path);
   for (const [path] of singlePathCases) addSingle(`single:${path}`, path);
   for (const [from, to] of moveCases) {
     const beforeRef = `refs/cases/c${++caseNum}`;
@@ -408,6 +445,10 @@ afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 
 it.each(daemonFiles)("runs the daemon checks for %s", (path) => {
   expect(results.get(`daemon:${path}`)).toEqual(daemon);
+});
+
+it.each(cardProofFiles)("runs the card proof for %s", (path) => {
+  expect(results.get(`proof:${path}`)).toEqual([...both, "rust"]);
 });
 
 it.each(moveCases)("checks both names when moving %s to %s", (from, to, expected) => {

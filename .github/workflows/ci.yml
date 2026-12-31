@@ -207,6 +207,12 @@ jobs:
             [[ "$path" =~ ^docs/research/[a-zA-Z0-9_-]+\.md$ ]] && continue
             [[ "$path" =~ ^\.agents/skills/((grill-me|grilling|pr)/(SKILL\.md|agents/openai\.yaml)|pr/CREDITS\.md)$ ]] && continue
             case "$path" in
+              # apps/api/test/proofs/cross-engines.test.ts runs these web files against the API.
+              apps/web/app/open-card.tsx|apps/web/app/uncompressed.ts|apps/web/app/card-details/load.ts|\
+              apps/web/app/card-details/samples.ts|apps/web/components/ui/card-modal/context.tsx|\
+              apps/web/components/ui/card-modal/listings.ts)
+                backend=true
+                web=true ;;
               apps/web/*) web=true ;;
               apps/api/src/lib/contract.ts|apps/api/src/tools/contract-types.ts|docs/api/contract.ts|packages/contracts/*|\
               bun.lock|bunfig.toml|package.json|tsconfig.json|.nvmrc|\
@@ -244,6 +250,8 @@ jobs:
           check_paths dependencies bun.lock bunfig.toml
           check_paths rust_dependencies apps/api/searchd/Cargo.lock apps/api/searchd/Cargo.toml
           check_paths rust \
+            apps/web/app/{open-card.tsx,uncompressed.ts} apps/web/app/card-details/{load,samples}.ts \
+            apps/web/components/ui/card-modal/{context.tsx,listings.ts} \
             apps/api/searchd/ apps/api/drizzle/ apps/api/src/db/ apps/api/src/tools/searchd-snapshot.ts apps/api/src/tools/api-paths.ts \
             apps/api/src/app/api/search/ apps/api/src/app/api/suggest/ apps/api/src/app/api/health/ apps/api/src/app/api/daemon-failure.ts \
             apps/api/src/imports/ apps/api/src/lib/parse.ts apps/api/src/lib/{shop,stock}-{file,import}.ts apps/api/test/import-command.test.ts \
