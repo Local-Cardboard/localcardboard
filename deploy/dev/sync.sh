@@ -105,7 +105,7 @@ check_drift() (
 )
 
 # Releases are independent shallow clones. Compare complete Git entries (mode,
-# object and path). Match only ordinary web files and the prose listed in ci.yml.
+# object and path). Match only ordinary web files and the prose and PR metadata listed in ci.yml.
 backend_inputs() {
   local file=$'^100644 blob [0-9a-f]+\t'
   git -C "$1" ls-tree -rz --full-tree "$2^{commit}" |
@@ -113,7 +113,8 @@ backend_inputs() {
       -e "$file"'apps/web/(app|components|test|public)/.+\.(tsx?|jsx?|css|svg|png|jpe?g|webp|ico|woff2?)$' \
       -e "$file"'(README|SECURITY|AGENTS|CLAUDE|GLOSSARY|docs/architecture)\.md$' \
       -e "$file"'\.agents/skills/((grill-me|grilling|pr)/(SKILL\.md|agents/openai\.yaml)|pr/CREDITS\.md)$' \
-      -e "$file"'docs/research/[a-zA-Z0-9_-]+\.md$' |
+      -e "$file"'docs/research/[a-zA-Z0-9_-]+\.md$' \
+      -e "$file"'\.github/(labeler\.yml|pull_request_template\.md|workflows/(labeler|pr-title)\.yml)$' |
     git hash-object --stdin || stop "cannot compare backend inputs at $2"
 }
 
