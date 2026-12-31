@@ -201,7 +201,9 @@ jobs:
           git diff --no-renames --name-only -z "$BASE" "$GITHUB_SHA" -- > "$paths" || full_checks
           [ -s "$paths" ] || full_checks
 
-          # Only prose in known locations. Contract tests read docs/api/README.md.
+          # Only prose in known locations, and the PR metadata that GitHub alone reads. Checks'
+          # PR workflow guards cover what the tests check in those workflows.
+          # Contract tests read docs/api/README.md.
           # Keep the same list in backend_inputs in deploy/dev/sync.sh. As there, a-z is
           # only ASCII. Some locales add é.
           export LC_ALL=C
@@ -210,6 +212,8 @@ jobs:
           while IFS= read -r -d '' path; do
             case "$path" in
               README.md|SECURITY.md|AGENTS.md|CLAUDE.md|GLOSSARY.md|docs/architecture.md) continue ;;
+              .github/labeler.yml|.github/pull_request_template.md|\
+              .github/workflows/labeler.yml|.github/workflows/pr-title.yml) continue ;;
             esac
             [[ "$path" =~ ^docs/research/[a-zA-Z0-9_-]+\.md$ ]] && continue
             [[ "$path" =~ ^\.agents/skills/((grill-me|grilling|pr)/(SKILL\.md|agents/openai\.yaml)|pr/CREDITS\.md)$ ]] && continue
@@ -229,7 +233,7 @@ jobs:
             esac
           done < "$paths"
           if [[ "$backend" == false && "$web" == false ]]; then
-            echo "Documentation only. Skipping application checks."
+            echo "Documentation and PR metadata only. Skipping application checks."
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -395,6 +399,28 @@ jobs:
 
       - name: Instructions and references
         run: npm run check:guides
+
+      # A change to the PR workflows alone skips Tests, so this repeats what the tests check
+      # in them: the title pattern the commit-msg hook shares, and the steps that only warn,
+      # which the Weekly health report counts by name.
+      - name: PR workflow guards
+        id: pr-workflow-guards
+        run: |
+          title=.github/workflows/pr-title.yml
+          fail() {
+            echo "::error title=PR workflows::$1"
+            exit 1
+          }
+          pattern=$(grep -o "pattern='[^']*'" "$title") || fail "$title has no title pattern"
+          grep -qF -- "$pattern" tools/git-hooks/commit-msg || fail "commit-msg has another title pattern"
+          grep -qx '    name: PR title' "$title" || fail "$title renamed its job"
+          grep -qx '      - name: Check for a scoped Conventional Commit title' "$title" ||
+            fail "$title renamed its step"
+          [ "$(grep -c '^ *continue-on-error:' "$title")" = 1 ] ||
+            fail "$title must have one step that only warns"
+          if grep -qs '^ *continue-on-error:' .github/workflows/labeler.yml; then
+            fail "Add labeler.yml to the Weekly health report before it only warns"
+          fi
 
       - name: Search model code facts
         if: needs.changes.outputs.backend == 'true'
