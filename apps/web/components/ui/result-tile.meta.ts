@@ -9,6 +9,8 @@ export const resultTileMeta = {
       instead: "<CardModal>",
     },
   ],
+  restyle:
+    "It fills its grid cell, so set the space around it with gap on the grid. To change how every tile looks, edit result-tile.tsx.",
   aliases: ["card tile", "result card", "product card"],
   replaces: [],
   example:

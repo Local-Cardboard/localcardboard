@@ -10,11 +10,11 @@ export const cn = createCn({
       text: ["name", "title", "heading", "body", "label"],
       radius: ["inner", "control", "panel", "card-image"],
       shadow: ["menu", "modal"],
-      ease: ["feedback", "modal"],
+      ease: ["feedback", "modal", "flip"],
     },
     classGroups: {
       "font-family": [{ font: ["title"] }],
-      duration: [{ duration: ["feedback", "modal"] }],
+      duration: [{ duration: ["feedback", "modal", "flip"] }],
     },
   },
 });

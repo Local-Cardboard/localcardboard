@@ -28,6 +28,16 @@ export const buttonMeta = {
       why: "Its fill is gray, not cream.",
       instead: '<Button variant="secondary">',
     },
+    {
+      when: "An action that sits with links or inside text, such as Turn over",
+      why: "Its padding and fill would set it apart from the text beside it.",
+      instead: "a plain button with textLink, as in card-modal/picture.tsx, in components/ui only",
+    },
+    {
+      when: "Removing a filter that is on",
+      why: "The filter's name and × belong in one small chip, and Button has one height.",
+      instead: "the chip in ChosenFilters, in card-modal/shops.tsx",
+    },
   ],
   limits: {
     maxLabelChars: 24,

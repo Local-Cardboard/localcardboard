@@ -1,19 +1,44 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Checks the design system as a whole. Oxlint checks each file (ds-rules.ts and @shadcn/lint).
-// With --hook, reads the edited file from Claude Code, runs Oxlint on it too, and exits 2 to
-// send any errors back.
+// With --hook, reads what Claude Code just did, runs Oxlint on the files it edited too, and exits
+// 2 to send any errors back. A shell command doesn't say what it edited, so Git and the clock do.
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const hook = process.argv.includes("--hook");
-let edited = "";
+let edited: string[] = [];
+
+/** Uncommitted files that changed since the command started. */
+function editedByShell(duration = Infinity) {
+  // Allows for the time between the command's end and this check.
+  const since = Date.now() - duration - 2000;
+  const { stdout } = spawnSync(
+    "git",
+    ["ls-files", "-z", "--modified", "--others", "--exclude-standard", "--", "apps/web"],
+    { cwd: repo, encoding: "utf8" },
+  );
+  // A move keeps the time of the last edit, but not ctime.
+  return [...new Set(stdout.split("\0"))].filter(
+    (file) => file && existsSync(repo + file) && statSync(repo + file).ctimeMs >= since,
+  );
+}
+
 if (hook) {
-  const { tool_input: input } = JSON.parse(readFileSync(0, "utf8"));
-  edited = relative(repo, String(input?.file_path ?? ""));
-  if (!/^apps\/web\/(?:DESIGN\.md|.+\.(?:tsx?|css))$/.test(edited)) process.exit();
+  const {
+    tool_name: tool,
+    tool_input: input,
+    duration_ms: duration,
+  } = JSON.parse(readFileSync(0, "utf8"));
+  const path = String(input?.file_path ?? "");
+  edited = (
+    tool === "Bash"
+      ? editedByShell(duration)
+      : [relative(repo, existsSync(path) ? realpathSync(path) : path)]
+  ).filter((file) => /^apps\/web\/(?:DESIGN\.md|.+\.(?:tsx?|css))$/.test(file));
+  if (edited.length === 0) process.exit();
   // Claude Code only passes errors back on 2, and a crash exits 1.
   process.on("uncaughtException", (error) => {
     console.error(error);
@@ -60,6 +85,13 @@ function checkSystem() {
     ) {
       report(`${folder}/${file}`, `describes ${meta.component}, but ${source} doesn't export it.`);
     }
+    if (
+      !meta.restyle &&
+      files.includes(source) &&
+      !/\bvariants: \{/.test(read(`${folder}/${source}`))
+    ) {
+      report(`${folder}/${file}`, "needs restyle, which says what to do instead of restyling it.");
+    }
     if (!new RegExp(`<${meta.component}\\b`).test(page)) {
       report(`${folder}/${source}`, "isn't on the kitchen sink. Add it with its hardest states.");
     }
@@ -88,16 +120,17 @@ function checkSystem() {
   }
 }
 
-function lint(file: string) {
+function lint(paths: string[]) {
   const { status, stdout, stderr } = spawnSync(
     "node_modules/.bin/oxlint",
-    ["--max-warnings", "0", "--threads=4", "--no-error-on-unmatched-pattern", file],
+    ["--max-warnings", "0", "--threads=4", "--no-error-on-unmatched-pattern", ...paths],
     { cwd: repo, encoding: "utf8", env: { RAYON_NUM_THREADS: "4", ...process.env } },
   );
   if (status !== 0) errors.push(`${stdout}${stderr}`.trim());
 }
 
-if (/\.tsx?$/.test(edited)) lint(edited);
+const code = edited.filter((file) => /\.tsx?$/.test(file));
+if (code.length > 0) lint(code);
 checkSystem();
 if (errors.length > 0) {
   console.error(errors.join("\n"));

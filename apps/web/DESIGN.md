@@ -113,6 +113,9 @@ motion:
   modal:
     duration: 250ms
     timingFunction: cubic-bezier(0.23, 1, 0.32, 1)
+  flip:
+    duration: 400ms
+    timingFunction: cubic-bezier(0.23, 1, 0.32, 1)
 ---
 
 # Local Cardboard design system
@@ -224,15 +227,25 @@ Everything is flat except two layers.
   - Use: Result tiles, art panels and the card modal.
 - **card-image**: `rounded-card-image`, the corner of a printed card at any size. It hides the white corners in some card images.
   - Use: Card images and their placeholders.
+- **full**: `rounded-full`, Tailwind's own.
+  - Use: Radio buttons, check marks and other small round marks.
+
+A fill that touches the inside of a 1px outline takes the outline's corner less 1px, such as `rounded-t-[calc(var(--radius-control)-1px)]`.
 
 ## Motion
 
-Both tokens start fast and settle gently. Players who ask for reduced motion get no movement.
+Every token starts fast and settles gently. Players who ask for reduced motion get no movement.
 
 - **feedback**: `duration-feedback ease-feedback`, 150ms.
   - Use: Hover, press and focus changes.
 - **modal**: `duration-modal ease-modal`, 250ms.
   - Use: The card modal opening and closing.
+- **flip**: `duration-flip ease-flip`, 400ms.
+  - Use: Turning over a two-sided card.
+
+`motion-safe:animate-pulse`, Tailwind's own, is the only looping animation.
+
+- Use: Placeholders for something still loading.
 
 ## Components
 
@@ -242,7 +255,9 @@ The oldest browsers the site supports are Chrome, Edge and Firefox 111 and Safar
 
 Pages can pass a component layout classes only, such as margin and width. `npm run web:lint` checks this, along with raw colors, one-off values, inline styles and classes that do nothing.
 
-It also checks this file and the `.meta.ts` files against the site: tokens that don't exist, `dark:`, plain elements a component replaces, component limits, an out-of-date theme and components missing from the kitchen sink. Claude Code runs the same checks after each edit.
+Pages can't use a plain `input`, `select` or `textarea`, apart from a hidden input. Use a component. If none fits, add one to `components/ui` with its `.meta.ts` and a kitchen sink example.
+
+It also checks this file and the `.meta.ts` files against the site: tokens that don't exist, `dark:`, plain elements a component replaces, component limits, an out-of-date theme and components missing from the kitchen sink. Claude Code runs the same checks after each edit, including edits made by shell commands.
 
 Button and the card modal start from shadcn/ui and use Base UI for behavior. After `npx shadcn add`, swap its colors, sizes and `dark:` classes for the roles above. Import `cn` from `lib/utils.ts` instead of the `cn` package. The package doesn't know our names, so it takes `text-title` for a color and drops it. Add new type, radius, shadow and motion names to `lib/utils.ts`. `cn` adds 27 KB to a page, so use it only where a caller's class must replace one of the component's own. Button takes layout classes only and joins them without it.
 

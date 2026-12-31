@@ -1,4 +1,5 @@
 import { defineConfig } from "oxlint";
+import { metas } from "./apps/web/scripts/ds-system.ts";
 
 // Each rule named in a list, at one level.
 const at = (level: "error" | "warn", rules: string) =>
@@ -223,6 +224,24 @@ const testExports = {
   message: "A test file exports nothing; put a shared helper in a module of its own.",
 };
 
+// What a page may change on a component, and what each .meta.ts says to do instead.
+const noRestyle = {
+  allow: ["layout"],
+  contracts: metas.flatMap(({ meta: { component, restyle } }) =>
+    restyle
+      ? [
+          {
+            pattern: `^${component}$`,
+            allow: ["layout"],
+            message: `"{{className}}" is not allowed on <{{component}}>. ${restyle}`,
+          },
+        ]
+      : [],
+  ),
+};
+const NEW_TOKEN =
+  "Only if none fits, add one to apps/web/DESIGN.md and run npm run web:theme. Never declare it in a CSS file.";
+
 export default defineConfig({
   plugins: ["typescript", "import"],
   jsPlugins: [
@@ -235,7 +254,7 @@ export default defineConfig({
   options: { reportUnusedDisableDirectives: "warn" },
   settings: {
     shadcn: {
-      note: "Tailwind's own colors, text sizes, corners and shadows are removed here. Use the names in apps/web/DESIGN.md, and add new ones there. The component's .meta.ts says what to use instead.",
+      note: "Tailwind's own colors, text sizes, corners and shadows are removed here. Use the names in apps/web/DESIGN.md.",
     },
   },
   ignorePatterns: [".claude/worktrees/**", "apps/api/drizzle/**"],
@@ -338,12 +357,22 @@ export default defineConfig({
           ],
         }),
         // The design system's rules (apps/web/DESIGN.md).
-        "shadcn/no-restyle": ["error", { allow: ["layout"] }],
-        "shadcn/no-raw-colors": ["error", { allow: [], deny: ["*-white", "*-black"] }],
-        ...at(
+        "shadcn/no-restyle": ["error", noRestyle],
+        "shadcn/no-raw-colors": [
           "error",
-          "shadcn/no-arbitrary-values shadcn/no-unknown-classes shadcn/no-inline-styles",
-        ),
+          {
+            allow: [],
+            deny: ["*-white", "*-black"],
+            message: `"{{className}}" isn't a color role. Closest: {{suggestions|none}}. Choose one by its job: {{tokens}}. ${NEW_TOKEN}`,
+          },
+        ],
+        "shadcn/no-arbitrary-values": [
+          "error",
+          {
+            message: `"{{className}}" is a one-off value. Closest: {{suggestions|none}}. Use a token or Tailwind's spacing scale. ${NEW_TOKEN}`,
+          },
+        ],
+        ...at("error", "shadcn/no-unknown-classes shadcn/no-inline-styles"),
       },
     },
     {
@@ -359,6 +388,11 @@ export default defineConfig({
         "shadcn/no-arbitrary-values": "off",
         "design/use-component": "off",
       },
+    },
+    {
+      // The card modal's parts call Button as a page does.
+      files: ["apps/web/components/ui/card-modal/**"],
+      rules: { "shadcn/no-restyle": ["error", noRestyle] },
     },
     {
       // Shows raw colors, which have no classes.
