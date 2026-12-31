@@ -544,12 +544,22 @@ it("guards what the skipped tests check in the PR workflows", () => {
     ["    name: PR title", "    name: Title"],
     ["- name: Check for", "- name: Look for"],
     ["        continue-on-error: true\n", ""],
+    ["continue-on-error: true", "continue-on-error: false"],
   ] as const) {
     expect(
       run((source) => source.replace(from, to)),
       from,
     ).toBe(1);
   }
+  // The key moves from the title step to another one.
+  const moved = (source: string) =>
+    source
+      .replace("        continue-on-error: true\n", "")
+      .replace(
+        "    steps:\n",
+        "    steps:\n      - name: Other\n        continue-on-error: true\n",
+      );
+  expect(run(moved)).toBe(1);
 });
 
 it.each(deletedCases)("checks the deleted path %s", (path, expected) => {

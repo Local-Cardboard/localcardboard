@@ -416,8 +416,11 @@ jobs:
           grep -qx '    name: PR title' "$title" || fail "$title renamed its job"
           grep -qx '      - name: Check for a scoped Conventional Commit title' "$title" ||
             fail "$title renamed its step"
-          [ "$(grep -c '^ *continue-on-error:' "$title")" = 1 ] ||
-            fail "$title must have one step that only warns"
+          # Only the title step may warn, and it must: the value counts, not the key alone.
+          step=$(awk '/^      - /{named = /- name: Check for a scoped Conventional Commit title$/} named' "$title")
+          [ "$(grep -c '^ *continue-on-error:' "$title")" = 1 ] &&
+            grep -qx '        continue-on-error: true' <<< "$step" ||
+            fail "$title must have one step that only warns, its title check"
           if grep -qs '^ *continue-on-error:' .github/workflows/labeler.yml; then
             fail "Add labeler.yml to the Weekly health report before it only warns"
           fi
