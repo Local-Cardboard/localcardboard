@@ -133,9 +133,10 @@ async function push(
   git(copy, "commit", "-qm", "change");
   const pushed = git(copy, "rev-parse", "HEAD");
   if (other) git(copy, "commit", "-q", "--allow-empty", "-m", "later");
-  const present = changed.filter((path) => existsSync(join(checkout(copy), path)));
   const web = git(copy, "ls-files", "--", "apps/web") !== "";
   const left = apply(copy, dirty, "after it");
+  // The hook checks the working tree, where a committed deletion may have been recreated.
+  const present = changed.filter((path) => existsSync(join(checkout(copy), path)));
 
   const log = join(dir, `tools-${copy}.log`);
   writeFileSync(log, "");
@@ -283,6 +284,17 @@ describe("the pre-push hook", { timeout: 60_000 }, () => {
           { edits: [{ path: "docs/api/card-trip.ts", kind: "edited" }], fails: "bun" },
         ],
       ],
+      [
+        [
+          {
+            edits: [{ path: "README.md", kind: "deleted" }],
+            dirty: [
+              { path: "README.md", kind: "edited" },
+              { path: "apps/api/src/lib/contract.ts", kind: "edited" },
+            ],
+          },
+        ],
+      ],
     ];
     await fc.assert(
       fc.asyncProperty(pushes, async (pushes) => {
@@ -303,7 +315,7 @@ describe("the pre-push hook", { timeout: 60_000 }, () => {
           expect(said).not.toMatch(/no-?verify|hooksPath|skip|bypass|SKIP/i);
         }
       }),
-      { ...runs(3), examples },
+      { ...runs(4), examples },
     );
   });
 });
