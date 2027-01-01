@@ -139,7 +139,6 @@ describe("a page's route types, which the lint rules about promises need", SLOW,
         "knip --no-progress --workspace apps/web",
         "knip --production --no-progress --workspace apps/web",
         "next typegen apps/web",
-        "node apps/web/scripts/ds-validate.ts",
         "oxfmt --check apps/web",
         "oxlint --type-aware --max-warnings 0 --threads=4 apps/web",
       ],
@@ -186,7 +185,7 @@ describe("a page's route types, which the lint rules about promises need", SLOW,
         "apps/web/tsconfig.json",
       ],
     ];
-    const UNLINTED = ["README.md", "apps/web/app/theme.css", "docs/new.md"];
+    const UNLINTED = ["README.md", "apps/web/app/globals.css", "docs/new.md"];
     const expectedAppsFor = (paths: string[]) => {
       let api = false;
       let web = false;

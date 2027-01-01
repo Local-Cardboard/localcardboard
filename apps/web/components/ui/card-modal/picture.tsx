@@ -1,14 +1,8 @@
 "use client";
 
 import { memo, useCallback, useRef, useState } from "react";
-import { Credit, Links, textLink } from "./card-info";
+import { Credit, Links } from "./card-info";
 import { type ModalPrinting, useCardFace, useCardSelection } from "./context";
-import { cardWidth } from "./frame";
-
-export const image =
-  "col-start-1 row-start-1 aspect-63/88 w-full rounded-card-image object-contain";
-const flip =
-  "transform-3d transition-transform duration-flip ease-flip motion-reduce:transition-none";
 
 /** The large picture sits over the small one, which is there first. */
 function Picture({
@@ -35,58 +29,65 @@ function Picture({
   const small = front?.urls.thumb ?? printing.thumbnail;
   // If the large one fails, the browser draws a broken picture and the card's name in its place.
   // These then go over it, but not over the back once the card is turned.
-  const under = `${image} backface-hidden ${front && side === 0 && state === "failed" ? "z-1" : ""}`;
+  // The previous face stays selected while the next printing loads.
+  const displayingBack = side === 1 && !!back;
+  const fallback = front && !displayingBack && state === "failed";
   // Hold off on the back face until the player turns the card or the front has drawn.
   const showBack = back && (side === 1 || state === "drawn");
   return (
-    <span className="grid w-full rounded-card-image bg-surface-sunken">
-      <span
-        className={`col-start-1 row-start-1 grid ${back ? flip : ""} ${back && side === 1 ? "rotate-y-180" : ""}`}
-      >
-        {small ? (
-          <img src={small} alt="" draggable={false} loading="lazy" className={under} />
-        ) : (
-          <span
-            className={`${image} grid place-content-center text-center text-label text-content-tertiary`}
-          >
-            No card image
-          </span>
-        )}
-        {/* It leaves once the large one is drawn, or their edges would blend. */}
-        {front && state !== "drawn" && picture && (
-          <img src={picture} alt="" draggable={false} className={under} />
-        )}
-        {front && (
-          <img
-            src={front.urls.display}
-            fetchPriority="high"
-            onLoad={({ currentTarget }) => {
-              void currentTarget.decode().then(
-                () => {
-                  onDrawn(front.urls.display);
-                  setState("drawn");
-                },
-                () => {},
-              );
-            }}
-            onError={() => setState("failed")}
-            alt={front.name}
-            aria-hidden={side === 1}
-            draggable={false}
-            className={`${image} backface-hidden`}
-          />
-        )}
-        {showBack && (
-          <img
-            src={back.urls.display}
-            fetchPriority={side === 1 ? "high" : "low"}
-            alt={back.name}
-            aria-hidden={side === 0}
-            draggable={false}
-            className={`${image} rotate-y-180 backface-hidden`}
-          />
-        )}
-      </span>
+    <span data-picture="">
+      {small ? (
+        <img
+          src={small}
+          alt=""
+          draggable={false}
+          loading="lazy"
+          data-fallback={fallback || undefined}
+          hidden={displayingBack}
+        />
+      ) : (
+        <span hidden={displayingBack} data-fallback={fallback || undefined}>
+          No card image
+        </span>
+      )}
+      {/* It leaves once the large one is drawn, or their edges would blend. */}
+      {front && state !== "drawn" && picture && (
+        <img
+          src={picture}
+          alt=""
+          draggable={false}
+          data-fallback={fallback || undefined}
+          hidden={displayingBack}
+        />
+      )}
+      {front && (
+        <img
+          src={front.urls.display}
+          fetchPriority="high"
+          onLoad={({ currentTarget }) => {
+            void currentTarget.decode().then(
+              () => {
+                onDrawn(front.urls.display);
+                setState("drawn");
+              },
+              () => {},
+            );
+          }}
+          onError={() => setState("failed")}
+          alt={front.name}
+          hidden={displayingBack}
+          draggable={false}
+        />
+      )}
+      {showBack && (
+        <img
+          src={back.urls.display}
+          fetchPriority={side === 1 ? "high" : "low"}
+          alt={back.name}
+          hidden={!displayingBack}
+          draggable={false}
+        />
+      )}
     </span>
   );
 }
@@ -96,11 +97,7 @@ function TurnOverButton() {
   const { hasBack, turn } = useCardFace();
   if (!hasBack) return null;
   return (
-    <button
-      type="button"
-      onClick={turn}
-      className={`min-h-11 cursor-pointer touch-manipulation text-label font-semibold ${textLink}`}
-    >
+    <button type="button" onClick={turn}>
       Turn over
     </button>
   );
@@ -116,23 +113,17 @@ export const SelectedCard = memo(function SelectedCard() {
   }, []);
   return (
     <>
-      <div className={`aspect-63/88 ${cardWidth}`}>
-        {selected && (
-          <Picture
-            key={selected.scryfallId}
-            printing={selected}
-            isDrawn={isDrawn}
-            onDrawn={onDrawn}
-          />
-        )}
-      </div>
-      <div className="mt-3 grid justify-items-center">
-        <Credit />
-        <div className="flex gap-x-4">
-          <TurnOverButton />
-          <Links />
-        </div>
-      </div>
+      {selected && (
+        <Picture
+          key={selected.scryfallId}
+          printing={selected}
+          isDrawn={isDrawn}
+          onDrawn={onDrawn}
+        />
+      )}
+      <Credit />
+      <TurnOverButton />
+      <Links />
     </>
   );
 });

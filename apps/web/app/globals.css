@@ -1,53 +1,221 @@
-@import "tailwindcss";
-@import "./theme.css";
-
-/* Only for card text. No other text is italic, so this loads when a card first needs it. */
-@font-face {
-  font-family: "Host Grotesk Italic";
-  src: url("./fonts/host-grotesk-italic.woff2") format("woff2");
-  font-display: swap;
+/* Keep long card names and pictures within the viewport. */
+body {
+  overflow-wrap: anywhere;
 }
-
-@layer base {
-  html {
-    color-scheme: light dark;
-    font-synthesis: none;
-  }
-
-  [data-theme="light"] {
-    color-scheme: light;
-  }
-
-  [data-theme="dark"] {
-    color-scheme: dark;
-  }
-
-  body {
-    @apply bg-surface text-body wrap-break-word text-content-primary antialiased;
-  }
-
-  :focus-visible {
-    outline: 2px solid var(--color-border-strong);
-    outline-offset: 2px;
-  }
-
-  i {
-    font-family: "Host Grotesk Italic", var(--font-sans);
-    font-style: normal;
-  }
-
-  ::selection {
-    @apply bg-accent text-content-on-accent;
+img {
+  max-width: 100%;
+}
+input {
+  font-size: max(1rem, 16px);
+  box-sizing: border-box;
+  max-width: 100%;
+}
+button,
+input,
+summary,
+[role^="menuitem"],
+[data-card-body] a {
+  min-height: 24px;
+  min-width: 24px;
+}
+[data-card-body] a {
+  display: inline-flex;
+  align-items: center;
+}
+@media (any-pointer: coarse) {
+  button,
+  input,
+  summary,
+  [role^="menuitem"],
+  [data-card-body] a {
+    min-height: 44px;
+    min-width: 44px;
   }
 }
-
-/* Set symbols are black drawings, so dark mode turns them white. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .set-symbol {
-    filter: invert(1);
-  }
+[data-contact-slot],
+[data-pending-prices] {
+  min-height: 44px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
-:root[data-theme="dark"] .set-symbol {
-  filter: invert(1);
+[data-results] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+}
+[data-results] article {
+  position: relative;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 420px;
+}
+[data-results] article > img,
+[data-picture] > img,
+[data-printing-image] {
+  aspect-ratio: 63 / 88;
+  object-fit: contain;
+}
+[data-card-link]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+[data-card-link]:focus-visible::after {
+  outline: 2px solid Highlight;
+  outline-offset: -2px;
+}
+/* Keep the shop links above the whole-card link. */
+article li a {
+  position: relative;
+}
+
+/* Base UI manages focus, dismissal and positioning. */
+[data-backdrop],
+[data-viewport] {
+  position: fixed;
+  inset: 0;
+}
+[data-backdrop] {
+  background: rgb(0 0 0 / 40%);
+}
+[data-viewport] {
+  display: grid;
+  place-items: center;
+}
+[data-viewport] > [role="dialog"],
+[data-popup],
+[data-printings] {
+  box-sizing: border-box;
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid;
+  padding: 0.5rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+[data-viewport] > [role="dialog"] {
+  width: min(95vw, 42rem);
+  max-height: 95dvh;
+}
+[data-popup],
+[data-printings] {
+  max-width: min(95vw, var(--available-width, 95vw));
+  max-height: var(--available-height, 90dvh);
+}
+[data-popup] [role^="menuitem"],
+[role="option"] {
+  cursor: pointer;
+  padding: 0.25rem;
+}
+[data-highlighted] {
+  outline: 2px solid Highlight;
+  outline-offset: -2px;
+}
+/* Keep Close outside the scrollport, even on a short screen. */
+[data-viewport] > [role="dialog"][data-card-ready] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 95dvh;
+  overflow: hidden;
+}
+[data-viewport] header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+}
+[data-viewport] header > div {
+  flex: 1;
+  min-width: 0;
+  max-height: 30dvh;
+  overflow: auto;
+}
+[data-viewport] header h2 {
+  margin: 0;
+}
+[data-card-body] {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+/* A short panel still needs room to keep the tab list at the scrollport's top. */
+[data-card-tabs] {
+  min-height: 100%;
+}
+[data-tabs] {
+  position: sticky;
+  top: 0;
+  background: Canvas;
+}
+[aria-selected="true"][role="tab"] {
+  font-weight: bold;
+}
+details[open] + [data-stock-note] {
+  display: none;
+}
+[data-card-notes] {
+  white-space: pre-line;
+}
+
+/* Stack the thumbnail and the full image while the latter loads. */
+[data-picture] {
+  display: grid;
+  isolation: isolate;
+  max-width: 16rem;
+}
+[data-picture] > * {
+  grid-area: 1 / 1;
+  width: 100%;
+}
+[data-picture] [data-fallback] {
+  z-index: 1;
+  background: Canvas;
+}
+
+/* The printing picker measures rows for arrow navigation and paging. */
+[data-printings] {
+  width: min(95vw, 32rem);
+}
+[data-choices] {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--available-height, 90dvh) - 2rem);
+}
+[data-choices] input {
+  width: 100%;
+}
+[role="listbox"] {
+  /* On short screens let the popup scroll before the options collapse. */
+  min-height: 6rem;
+  position: relative;
+  overflow-y: auto;
+  overflow-anchor: none;
+}
+[data-options] {
+  display: grid;
+  touch-action: manipulation;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 6rem), 1fr));
+}
+/* Changing the highlight must not resize the list under the pointer. */
+[data-caption] {
+  display: flex;
+  align-items: start;
+  flex: none;
+}
+[data-caption] > span {
+  flex: 1;
+  min-width: 0;
+  height: 4rem;
+  overflow: auto;
+}
+[data-printing-image] {
+  display: block;
+  width: min(100%, 72px);
+}
+[data-printing-image] img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }

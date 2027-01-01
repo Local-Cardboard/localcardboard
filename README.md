@@ -27,4 +27,3 @@ To use a running player API, put its origin in `~/.config/localcardboard/api-bas
 | From the repository root | What it does |
 | --- | --- |
 | `npm run web:dev` | Start development at http://127.0.0.1:3001 |
-| `npm run web:theme` | Regenerate the theme after editing [DESIGN.md](apps/web/DESIGN.md) |

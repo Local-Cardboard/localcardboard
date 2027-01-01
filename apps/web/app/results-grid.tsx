@@ -65,7 +65,7 @@ export function ResultsGrid({
       onPointerOver={onIntent}
       onTouchStart={onIntent}
       onFocus={onIntent}
-      className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4 xl:grid-cols-5"
+      data-results=""
     >
       {cards.map(({ cardKey, name, printing, image, prices }, index) => (
         <ResultTile

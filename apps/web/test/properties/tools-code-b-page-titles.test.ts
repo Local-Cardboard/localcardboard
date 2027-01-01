@@ -2,10 +2,7 @@ import { dirname, join } from "node:path";
 import type { Metadata } from "next";
 import { createElement, type FunctionComponent } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
-
-// Next compiles a font call away, so the real function only throws.
-vi.mock("next/font/local", () => ({ default: () => ({ variable: "font" }) }));
+import { describe, expect, it } from "vitest";
 
 type Title = Metadata["title"];
 type Address = { params: Promise<object>; searchParams: Promise<Record<string, string>> };

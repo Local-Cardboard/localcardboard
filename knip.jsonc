@@ -27,9 +27,7 @@
       "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!", "!test/**!"],
     },
     "apps/web": {
-      // Components added with shadcn import `cn` from lib/utils.ts (components.json).
-      "entry": ["scripts/{ds-theme,ds-rules,ds-validate}.ts!", "lib/utils.ts!"],
-      "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,css}!", "!test/**!"],
+      "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!", "!test/**!"],
     },
   },
   // The entries' exports too. Knip leaves the pages and test files its plugins find
@@ -53,10 +51,6 @@
   "ignoreIssues": {
     // The runner reads each case's default export.
     "tools/agent-evals/cases/*.ts": ["exports"],
-    // The validator runs Oxlint, which is installed as a dev dependency.
-    "apps/web/scripts/ds-validate.ts": ["binaries"],
-    // Oxlint loads these rules by path (oxlint.config.ts).
-    "apps/web/scripts/ds-rules.ts": ["exports"],
     // The types for the .mjs tools, which TypeScript finds by name: their callers
     // import the .mjs, so Knip sees neither the file nor its exports used.
     "apps/api/src/tools/{call,card-database-tests}.d.mts": ["files", "exports"],

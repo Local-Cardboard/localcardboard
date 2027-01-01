@@ -13,9 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Button } from "../button";
 import { type ModalPrinting, useCardSelection } from "./context";
-import { Caret, Icon } from "./icon";
 import { label } from "./listings";
 import {
   arrange,
@@ -31,28 +29,8 @@ import {
 /** A list this short needs no search. */
 const SHORT = 8;
 
-function Picture({ of, className }: { of: ModalPrinting; className: string }) {
-  return (
-    <span
-      className={`block aspect-63/88 shrink-0 rounded-card-image bg-surface-sunken ${className}`}
-    >
-      {of.thumbnail && (
-        <img
-          src={of.thumbnail}
-          alt=""
-          draggable={false}
-          loading="lazy"
-          className="size-full rounded-card-image object-contain"
-        />
-      )}
-    </span>
-  );
-}
-
 const SetSymbol = ({ of }: { of: ModalPrinting }) =>
-  of.setSymbol && (
-    <img src={of.setSymbol} alt="" className="set-symbol size-4 shrink-0 object-contain" />
-  );
+  of.setSymbol && <img src={of.setSymbol} alt="" height={16} />;
 
 type TileProps = {
   printing: ModalPrinting;
@@ -71,6 +49,7 @@ const Tile = memo(function Tile(props: TileProps) {
     <div
       id={id}
       role="option"
+      data-highlighted={highlighted || undefined}
       aria-selected={selected}
       aria-label={spoken(printing)}
       tabIndex={-1}
@@ -82,42 +61,30 @@ const Tile = memo(function Tile(props: TileProps) {
       }}
       onPointerDown={onReach}
       onClick={() => onPress(printing.scryfallId)}
-      className={`cursor-pointer touch-manipulation scroll-mt-12 scroll-mb-2 relative rounded-inner p-1 -outline-offset-2 outline-border-strong select-none ${highlighted ? "outline-2" : ""}`}
     >
-      <Picture of={printing} className="w-full" />
-      {selected && (
-        // Its light edge sets it apart from a card's black border.
-        <span className="absolute end-2 bottom-2 grid size-7 place-content-center rounded-full border-2 border-surface-raised bg-surface-inverse text-content-inverse">
-          <Icon name="done" />
-        </span>
-      )}
+      <div data-printing-label="">
+        {setName(printing)} #{printing.collectorNumber}
+        {selected && <span aria-hidden="true"> ✓</span>}
+      </div>
+      <span data-printing-image="">
+        {printing.thumbnail && (
+          <img src={printing.thumbnail} alt="" draggable={false} loading="lazy" />
+        )}
+      </span>
     </div>
   );
 });
 
-/** Names the highlighted printing, because the pictures have no captions. */
+/** Details of the highlighted printing and a way to confirm a touch selection. */
 const Caption = ({ of, onChoose }: { of: ModalPrinting; onChoose: () => void }) => (
-  <div className="flex min-h-21 shrink-0 items-center gap-3 border-t border-border px-4 py-2 md:min-h-17">
+  <div data-caption="">
     {/* Screen readers hear it from the list. */}
-    <div aria-hidden="true" className="min-w-0 grow">
-      <p className="line-clamp-2 font-semibold">{setName(of)}</p>
-      <p className="flex items-center gap-1.5 text-label text-content-tertiary tabular-nums">
-        <SetSymbol of={of} />
-        {when(of)}
-        <span className="pointer-fine:hidden">· {shopCount(of.shopCount)}</span>
-      </p>
-    </div>
-    <p
-      aria-hidden="true"
-      className={`shrink-0 text-label tabular-nums not-pointer-fine:hidden ${of.shopCount > 0 ? "rounded-inner bg-surface-shops px-2 py-0.5 text-content-on-shops" : "text-content-tertiary"}`}
-    >
-      {shopCount(of.shopCount)}
-    </p>
-    <div className="shrink-0 pointer-fine:hidden">
-      <Button variant="secondary" onClick={onChoose}>
-        Choose
-      </Button>
-    </div>
+    <span aria-hidden="true" tabIndex={-1}>
+      <SetSymbol of={of} /> {setName(of)} · {when(of)} · {shopCount(of.shopCount)}
+    </span>
+    <button type="button" onClick={onChoose}>
+      Choose
+    </button>
   </div>
 );
 
@@ -125,26 +92,41 @@ const Caption = ({ of, onChoose }: { of: ModalPrinting; onChoose: () => void }) 
 function Notes({ empty }: { empty: boolean }) {
   const { more, moreFailed, onMore } = useCardSelection();
   return (
-    <div role="status" className="shrink-0 empty:hidden">
+    <div role="status">
       {empty && !moreFailed && (
-        <p className="p-4 text-content-secondary">
+        <p>
           {more ? "Still loading printings…" : "No printing matches. Try a set name or a year."}
         </p>
       )}
       {moreFailed && (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border px-4 py-2">
+        <div>
           <p>{empty ? "No match so far. " : ""}Some printings didn’t load.</p>
-          <Button variant="secondary" onClick={onMore}>
+          <button type="button" onClick={onMore}>
             Try again
-          </Button>
+          </button>
         </div>
       )}
     </div>
   );
 }
 
-const popup =
-  "flex max-h-(--available-height) w-[calc(100vw-50px)] origin-(--transform-origin) flex-col overflow-hidden rounded-control border border-border bg-surface-raised text-content-primary shadow-menu outline-none transition-[opacity,scale] duration-feedback ease-feedback data-ending-style:opacity-0 data-starting-style:opacity-0 motion-safe:data-ending-style:scale-97 motion-safe:data-starting-style:scale-97 md:w-(--anchor-width)";
+// Keep the artwork visible unless the tile is taller than the available space.
+function reveal(
+  list: HTMLElement | null,
+  option: Element | null | undefined,
+  block: "center" | "nearest",
+) {
+  if (!list || !option) return;
+  const height = Math.min(
+    list.clientHeight,
+    list.closest("[data-printings]")?.clientHeight ?? Infinity,
+  );
+  const target =
+    option.getBoundingClientRect().height <= height
+      ? option
+      : option.querySelector("[data-printing-label]");
+  target?.scrollIntoView({ block });
+}
 
 /** Every printing's picture, those in shops first. */
 function Choices({
@@ -186,7 +168,7 @@ function Choices({
   }, [highlightedId]);
 
   useEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "center" });
+    reveal(list.current, list.current?.querySelector('[aria-selected="true"]'), "center");
   }, []);
 
   // Printings in shops that load late push the rest down. Scroll by as much if the player is there.
@@ -235,7 +217,7 @@ function Choices({
   );
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const { key, nativeEvent, target } = event;
-    if (!highlighted || nativeEvent.isComposing || (target as Element).tagName === "BUTTON") return;
+    if (!highlighted || nativeEvent.isComposing || target !== event.currentTarget) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (key === "Enter") {
       event.preventDefault();
@@ -254,18 +236,16 @@ function Choices({
       key,
     );
     setMarked(shown[next]?.scryfallId);
-    options[next]?.scrollIntoView({ block: "nearest" });
+    reveal(list.current, options[next], "nearest");
   };
 
   return (
-    <div className="contents" onKeyDown={onKeyDown}>
+    <div data-choices="">
       {searchable && (
-        <div className="relative shrink-0 border-b border-border">
-          <span className="pointer-events-none absolute inset-y-0 start-4 flex items-center text-content-tertiary">
-            <Icon name="search" />
-          </span>
+        <div>
           <input
             role="combobox"
+            onKeyDown={onKeyDown}
             aria-label="Find a printing"
             aria-expanded="true"
             aria-controls={listId}
@@ -276,7 +256,6 @@ function Choices({
             placeholder={`Search ${count} printings`}
             autoComplete="off"
             spellCheck={false}
-            className="h-12 w-full bg-surface-raised ps-10 pe-4 outline-none placeholder:text-content-tertiary"
           />
         </div>
       )}
@@ -284,13 +263,14 @@ function Choices({
         ref={list}
         id={listId}
         role="listbox"
+        onKeyDown={onKeyDown}
+        hidden={!highlighted}
         aria-label="Printings"
         // Without a search, the list takes the focus and the arrow keys.
         tabIndex={searchable ? -1 : 0}
         aria-activedescendant={
           searchable || !highlighted ? undefined : optionId(highlighted.scryfallId)
         }
-        className={`relative min-h-0 grow overflow-y-auto overscroll-contain px-3 pb-2 [overflow-anchor:none] outline-none ${highlighted ? "" : "hidden"}`}
       >
         {sections.map(({ title, items }) => (
           <div
@@ -298,13 +278,11 @@ function Choices({
             role="group"
             aria-label={title}
             data-rest={items[0]?.shopCount === 0 || undefined}
-            className="not-first:mt-4"
           >
-            <p className="sticky top-0 z-1 flex items-baseline gap-2 bg-surface-raised px-1 pt-3 pb-2">
-              <span className="font-semibold">{title}</span>
-              <span className="text-label text-content-tertiary tabular-nums">{items.length}</span>
+            <p>
+              {title} ({items.length})
             </p>
-            <div className="grid grid-cols-3 md:grid-cols-5">
+            <div data-options="">
               {items.map((one) => (
                 <Tile
                   key={one.scryfallId}
@@ -333,9 +311,9 @@ function Choices({
 const Selected = ({ of }: { of: ModalPrinting }) => (
   <>
     <SetSymbol of={of} />
-    <span className="flex min-w-0 grow flex-wrap items-baseline gap-x-2">
-      <span className="font-semibold">{setName(of)}</span>
-      <span className="text-label text-content-secondary">
+    <span>
+      <span>{setName(of)} </span>
+      <span>
         {of.setCode.toUpperCase()} {of.collectorNumber}
         {of.language !== "en" && `, ${label("language", of.language)}`}
       </span>
@@ -387,7 +365,6 @@ function Switcher({ selected }: { selected: ModalPrinting }) {
       modal
       open={open}
       onOpenChange={change}
-      // Not sooner, or every printing would flash back while the list fades.
       onOpenChangeComplete={(next) => !next && setQuery("")}
     >
       <Popover.Trigger
@@ -395,19 +372,12 @@ function Switcher({ selected }: { selected: ModalPrinting }) {
         onKeyDown={type}
         onPointerEnter={() => setWanted(true)}
         onFocus={() => setWanted(true)}
-        className="-mx-3 flex min-h-11 w-[calc(100%+24px)] cursor-pointer touch-manipulation items-center gap-2 rounded-control px-3 py-1 text-start transition-colors duration-feedback ease-feedback select-none hover:bg-surface-raised-hover data-popup-open:bg-surface-raised-hover"
       >
-        <Selected of={selected} />
-        <span className="shrink-0 tabular-nums">{count} printings</span>
-        <Caret />
+        <Selected of={selected} /> <span>{count} printings</span>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner sideOffset={6} align="start">
-          {/* As tall for every search, so it doesn't jump while the player types. */}
-          <Popover.Popup
-            aria-label="Printings"
-            className={`${popup} ${searchable ? "md:h-[min(580px,var(--available-height))]" : ""}`}
-          >
+          <Popover.Popup data-printings="" aria-label="Printings">
             <Choices
               query={query}
               onQuery={setQuery}
@@ -431,7 +401,7 @@ export const Printings = memo(function Printings() {
       {printings.length > 1 || more ? (
         <Switcher selected={selected} />
       ) : (
-        <div className="flex min-h-11 items-center gap-2">
+        <div>
           <Selected of={selected} />
         </div>
       )}

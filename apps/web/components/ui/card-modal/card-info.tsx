@@ -4,18 +4,15 @@ import type { Finish } from "@localcardboard/contracts";
 import { memo, type ReactNode, useState } from "react";
 import { NoPrice } from "../shop-prices";
 import { useCardFace, useCardSelection, useCardShops } from "./context";
-import { Caret } from "./icon";
 import { FORMATS } from "./listings";
 import { ManaCost, Symbols } from "./symbols";
-
-export const textLink = "underline underline-offset-4 hover:decoration-2";
 
 export const Credit = memo(function Credit() {
   const { current } = useCardSelection();
   const { faces } = useCardFace();
   const artists = [...new Set(faces.flatMap(({ artist }) => (artist ? [artist] : [])))];
   return (
-    <p className="text-center text-label text-pretty text-content-tertiary">
+    <p>
       {/* Another printing's artist would be wrong, so this waits for the right one. */}
       {current && artists.length > 0 ? <i>Illustrated by {artists.join(" and ")}</i> : "\u00a0"}
     </p>
@@ -44,10 +41,7 @@ export const date = (day: string) => dateFormat.format(new Date(`${day}T00:00:00
 export const MarketPrices = memo(function MarketPrices() {
   const { current, status } = useCardSelection();
   const { filters, options } = useCardShops();
-  if (!current) {
-    // Holds the space while the printing loads. A failure is explained below.
-    return status === "loading" ? <div className="h-10.5" /> : null;
-  }
+  if (!current) return status === "loading" ? <div data-pending-prices="" /> : null;
   const { finishes, marketPrices } = current.printing;
   // A shop can report a finish the printing doesn't list. Its market price is unknown, even
   // while another filter hides that listing.
@@ -61,11 +55,7 @@ export const MarketPrices = memo(function MarketPrices() {
             (finishes.includes(finish) || reported.includes(finish)),
         );
   if (shown.length === 0 && finishes.length > 0) {
-    return (
-      <p className="text-content-secondary">
-        This printing doesn’t come in {filters.finish.join(" or ")}.
-      </p>
-    );
+    return <p>This printing doesn’t come in {filters.finish.join(" or ")}.</p>;
   }
   const prices = shown.map((finish) => ({
     finish,
@@ -76,16 +66,16 @@ export const MarketPrices = memo(function MarketPrices() {
     <div>
       <dl>
         {prices.map(({ finish, market }) => (
-          <div key={finish} className="flex justify-between gap-4">
+          <div key={finish}>
             <dt>
               Market price, {finish}
               {market && dates.length > 1 && `, ${date(market.priceDate)}`}
             </dt>
-            <dd className="tabular-nums">
+            <dd>
               {market ? (
                 `$${market.price}`
               ) : (
-                <span className="text-content-secondary">
+                <span>
                   <NoPrice />
                 </span>
               )}
@@ -93,11 +83,7 @@ export const MarketPrices = memo(function MarketPrices() {
           </div>
         ))}
       </dl>
-      {dates[0] && (
-        <p className="text-label text-content-tertiary">
-          TCGplayer, from MTGJSON{dates.length === 1 && `, ${date(dates[0])}`}
-        </p>
-      )}
+      {dates[0] && <p>TCGplayer, from MTGJSON{dates.length === 1 && `, ${date(dates[0])}`}</p>}
     </div>
   );
 });
@@ -107,15 +93,11 @@ export function Fold({ title, children }: { title: ReactNode; children: ReactNod
   const [opened, setOpened] = useState(false);
   return (
     <details
-      className="group/fold peer"
       onToggle={(event) => {
         if (event.currentTarget.open) setOpened(true);
       }}
     >
-      <summary className="flex min-h-11 cursor-pointer touch-manipulation list-none items-center gap-3 underline-offset-4 hover:underline [&::-webkit-details-marker]:hidden">
-        {title}
-        <Caret />
-      </summary>
+      <summary>{title}</summary>
       {opened && children}
     </details>
   );
@@ -136,13 +118,11 @@ export function LegalityList({
   legalities: Partial<Record<string, string>>;
 }) {
   return (
-    <dl className="*:border-b *:border-border *:py-2">
+    <dl>
       {formats.map((format) => (
-        <div key={format} className="flex justify-between gap-3">
-          <dt className="first-letter:uppercase">{format}</dt>
-          <dd className="text-content-secondary">
-            {LEGALITY[legalities[format] ?? ""] ?? legalities[format]}
-          </dd>
+        <div key={format}>
+          <dt>{format}</dt>
+          <dd>{LEGALITY[legalities[format] ?? ""] ?? legalities[format]}</dd>
         </div>
       ))}
     </dl>
@@ -163,20 +143,16 @@ export const Links = memo(function Links() {
     { site: "EDHREC", href: `https://edhrec.com/route/?${new URLSearchParams({ cc: name })}` },
   ].filter((one) => one !== undefined);
   return (
-    <p className="flex shrink-0 gap-x-4 text-label text-content-secondary">
+    <ul>
       {elsewhere.map(({ site, href }) => (
-        <a
-          key={site}
-          href={href}
-          target="_blank"
-          rel="noreferrer"
-          className={`inline-flex min-h-11 items-center ${textLink}`}
-        >
-          {site}
-          <span className="sr-only"> (new tab)</span>
-        </a>
+        <li key={site}>
+          <a href={href} target="_blank" rel="noreferrer">
+            {site}
+            <span className="sr-only"> (new tab)</span>
+          </a>
+        </li>
       ))}
-    </p>
+    </ul>
   );
 });
 
@@ -193,10 +169,10 @@ export const RulesText = memo(function RulesText() {
           face.defense && `Defense ${face.defense}`,
         ].filter(Boolean);
         return (
-          <div key={face.name} className="grid gap-3">
+          <div key={face.name}>
             <div>
-              {details.faces.length > 1 && <p className="font-semibold">{face.name}</p>}
-              <p className="flex flex-wrap items-center gap-x-2 text-content-secondary">
+              {details.faces.length > 1 && <p>{face.name}</p>}
+              <p>
                 {face.typeLine}
                 {face.manaCost && (
                   <span>
@@ -208,7 +184,7 @@ export const RulesText = memo(function RulesText() {
             </div>
             {face.oracleText?.split("\n").map((line, index) => (
               // One face's lines never reorder.
-              <p key={index} className="text-pretty">
+              <p key={index}>
                 <Symbols text={line} />
               </p>
             ))}
@@ -216,7 +192,7 @@ export const RulesText = memo(function RulesText() {
               <p key={String(stat)}>{stat}</p>
             ))}
             {current && face.flavorText && (
-              <p className="border-t border-border pt-3 text-pretty whitespace-pre-line text-content-secondary">
+              <p>
                 {/* Scryfall marks words the card prints upright with asterisks. */}
                 <i>{face.flavorText.replaceAll("*", "")}</i>
               </p>

@@ -71,7 +71,7 @@ it("counts a copy from disk from when the server made it", () => {
 });
 
 it("never loads a page again after a reload, a first visit or on other pages", () => {
-  for (const options of [{ type: "reload" }, {}, { type: "back_forward", path: "/kitchen-sink" }]) {
+  for (const options of [{ type: "reload" }, {}, { type: "back_forward", path: "/other" }]) {
     const page = load(options)(60 * MINUTE);
     for (const name of ["pageshow", "scroll", "DOMContentLoaded"]) page.send(name);
     expect(page.reload).not.toHaveBeenCalled();

@@ -77,7 +77,6 @@ export function CardLink({
       data-card-link=""
       onClick={onClick}
       // The link's ::after covers the result tile, so the whole tile opens the card.
-      className="outline-none after:absolute after:-inset-px after:rounded-panel after:outline-offset-2 after:outline-border-strong focus-visible:after:outline-2"
     >
       {children}
     </a>

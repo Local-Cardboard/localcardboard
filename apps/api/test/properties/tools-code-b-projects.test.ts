@@ -274,9 +274,7 @@ describe("the root's checks", { timeout: 60_000 }, () => {
 
   // The lint rules that oxlint.config.ts loads.
   function cpRules() {
-    for (const folder of ["tools/lint", "apps/web/scripts"]) {
-      mkdirSync(dirname(join(scratch, folder)), { recursive: true });
-      symlinkSync(join(ROOT, folder), join(scratch, folder));
-    }
+    mkdirSync(join(scratch, "tools"), { recursive: true });
+    symlinkSync(join(ROOT, "tools/lint"), join(scratch, "tools/lint"));
   }
 });

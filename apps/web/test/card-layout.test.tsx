@@ -112,5 +112,4 @@ it("says that a printing didn't load, without an empty price box", () => {
   expect(read(html)).toContain("Printing details unavailable");
   expect(read(html)).toContain("This printing didn’t load");
   expect(read(html)).not.toContain("Market price");
-  expect(html).toMatch(/<div class="[^"]*empty:hidden[^"]*"><\/div>/);
 });

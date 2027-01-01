@@ -33,7 +33,12 @@ const pictures = (page: Page) =>
     .filter(({ tagName }) => tagName === "IMG")
     .map(
       ({ props }) =>
-        props as unknown as { src: string; className: string; fetchPriority?: string } & Handlers,
+        props as unknown as {
+          src: string;
+          hidden?: boolean;
+          "data-fallback"?: boolean;
+          fetchPriority?: string;
+        } & Handlers,
     )
     .map((props) => ({ ...props, name: props.src.replace("https://img.test/", "") }));
 const names = (page: Page) => pictures(page).map(({ name }) => name);
@@ -120,7 +125,49 @@ it("shows that image while the card loads", async () => {
     );
   expect(loading(urls("a").grid)).toContain(`<img src="${urls("a").grid}" alt=""`);
   expect(loading()).not.toContain("<img");
+  expect(loading()).toContain('role="status">Loading card…');
 });
+
+it.each([true, false])(
+  "keeps the next printing visible after turning over (thumbnail: %s)",
+  async (hasThumb) => {
+    const page = await opened(null);
+    const images = ["a", "back"].map((id, face) => ({ face, name: id, urls: urls(id) }));
+    const reply = found("a", ["a", "b"], { images });
+    if (hasThumb) reply.details.printings[1]!.thumbnail = urls("b").thumb;
+    page.asked[0]!.answer(reply);
+    await page.wait();
+    await turn(page);
+    page.shown().onPrintingChange("b");
+    await page.wait(80);
+    function checkFallback() {
+      if (hasThumb) {
+        expect(
+          pictures(page)
+            .filter((p) => !p.hidden)
+            .map((p) => p.name),
+        ).toEqual(["thumb/b"]);
+      } else {
+        const placeholder = page
+          .card()
+          .all()
+          .find(
+            (node) =>
+              node.tagName === "SPAN" &&
+              node.textContent === "No card image" &&
+              node.getAttribute("data-picture") === null,
+          );
+        expect(placeholder).toBeDefined();
+        expect(placeholder!.getAttribute("hidden")).toBeNull();
+      }
+    }
+    checkFallback();
+    page.asked[1]!.answer({ status: "failed" });
+    await page.wait();
+    expect(page.shown().status).toBe("failed");
+    checkFallback();
+  },
+);
 
 it("keeps that image under the large one until that can be drawn, for its own printing only", async () => {
   const page = await opened({ fromResults: true, picture: urls("a").grid });
@@ -155,14 +202,19 @@ it("covers a broken large picture with the good ones, until it loads after all",
   await page.wait();
   const raised = () =>
     pictures(page)
-      .filter(({ className }) => className.split(" ").includes("z-1"))
+      .filter((picture) => picture["data-fallback"])
       .map(({ name }) => name);
   expect(raised()).toEqual([]);
   large(page).onError();
   await page.wait();
   expect(raised()).toEqual(["thumb/a", "grid/a"]);
-  // On top while the card is turned over, Firefox and Safari would draw them mirrored, over the back.
+  // A failed front and its fallback pictures must all disappear on the back.
   await turn(page);
+  expect(
+    pictures(page)
+      .filter((p) => !p.hidden)
+      .map((p) => p.name),
+  ).toEqual(["display/back"]);
   expect(raised()).toEqual([]);
   await turn(page);
   expect(raised()).toEqual(["thumb/a", "grid/a"]);

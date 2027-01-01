@@ -29,10 +29,7 @@ const COPIES = 4;
 
 // What each tool takes its version, settings or ignore list from, in any app or package.
 const FORMATS = [".gitignore", ".oxfmtrc.jsonc", "package.json", "bun.lock"];
-// Lint takes the website's design tokens from DESIGN.md.
-const DESIGN = "apps/web/DESIGN.md";
 const LINTS = [
-  "DESIGN.md",
   ...[".gitignore", "oxlint.config.ts", "tsconfig.json", "package.json", "bun.lock"],
   ...oxlintConfig.jsPlugins!.map(String).filter((path) => path.startsWith("./")),
 ].map((path) => path.replace("./", ""));
@@ -44,12 +41,12 @@ const FILES = [
   ...new Set([...FORMATS, ...LINTS]),
   ...["apps/api/package.json", "apps/api/tsconfig.json", "apps/web/package.json"],
   ...["apps/web/.gitignore", "packages/contracts/package.json", "packages/contracts/index.ts"],
-  ...[DESIGN, "docs/DESIGN.md"],
+  "apps/web/notes.md",
   ...["docs/api/card-trip.ts", "docs/guide.md", "README.md", "docs/package.json.md"],
   ...["deploy/dev/sync.sh", "deploy/check/flood.mjs", "docs/package.json.mjs", ".nvmrc"],
   ...["apps/api/src/lib/cards.ts", "apps/web/app/page.tsx", "apps/api/drizzle/1/migration.sql"],
 ];
-const isMarkdown = (path: string) => path.endsWith(".md") && path !== DESIGN;
+const isMarkdown = (path: string) => path.endsWith(".md");
 
 /** Each command of npm run lint, without what keeps it to the API. The hook covers both apps. */
 const { scripts } = JSON.parse(readRoot("package.json")) as { scripts: Record<string, string> };
@@ -234,7 +231,7 @@ describe("the pre-push hook", { timeout: 60_000 }, () => {
       ...["tools/lint/oxlint-local-rules.mjs", "package.json", "bun.lock", ".gitignore"],
       ...[".oxfmtrc.jsonc", "tsconfig.json", "packages/contracts/package.json"],
       ...["apps/web/.gitignore", "docs/api/card-trip.ts", "docs/package.json.md"],
-      ...[DESIGN, "docs/DESIGN.md"],
+      "apps/web/notes.md",
       ...["docs/package.json.mjs", "apps/api/drizzle/1/migration.sql"],
       ...SHARED_CONTRACT,
     ].map((path): Push => ({ edits: [{ path, kind: "edited" }] }));

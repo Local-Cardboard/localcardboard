@@ -1,5 +1,4 @@
 import { defineConfig } from "oxlint";
-import { metas } from "./apps/web/scripts/ds-system.ts";
 
 // Each rule named in a list, at one level.
 const at = (level: "error" | "warn", rules: string) =>
@@ -235,39 +234,12 @@ const testExports = {
   message: "A test file exports nothing; put a shared helper in a module of its own.",
 };
 
-// What a page may change on a component, and what each .meta.ts says to do instead.
-const noRestyle = {
-  allow: ["layout"],
-  contracts: metas.flatMap(({ meta: { component, restyle } }) =>
-    restyle
-      ? [
-          {
-            pattern: `^${component}$`,
-            allow: ["layout"],
-            message: `"{{className}}" is not allowed on <{{component}}>. ${restyle}`,
-          },
-        ]
-      : [],
-  ),
-};
-const NEW_TOKEN =
-  "Only if none fits, add one to apps/web/DESIGN.md and run npm run web:theme. Never declare it in a CSS file.";
-
 export default defineConfig({
   plugins: ["typescript", "import"],
-  jsPlugins: [
-    "./tools/lint/oxlint-local-rules.mjs",
-    "@shadcn/lint",
-    "./apps/web/scripts/ds-rules.ts",
-  ],
+  jsPlugins: ["./tools/lint/oxlint-local-rules.mjs"],
   categories: { correctness: "off" },
   env: { browser: true, node: true, es2024: true },
   options: { reportUnusedDisableDirectives: "warn" },
-  settings: {
-    shadcn: {
-      note: "Tailwind's own colors, text sizes, corners and shadows are removed here. Use the names in apps/web/DESIGN.md.",
-    },
-  },
   ignorePatterns: [".claude/worktrees/**", "apps/api/drizzle/**"],
   rules: {
     // local/ban-ts-comment, as typescript/ban-ts-comment checks TypeScript files only and
@@ -340,13 +312,7 @@ export default defineConfig({
       files: ["apps/web/**"],
       rules: {
         "no-restricted-imports": restrictedImports({
-          paths: [
-            {
-              name: "cn",
-              message:
-                "Import cn from apps/web/lib/utils.ts. The package doesn't know our token names and drops text-title.",
-            },
-          ],
+          paths: [],
           patterns: [
             {
               group: [
@@ -367,48 +333,7 @@ export default defineConfig({
             },
           ],
         }),
-        // The design system's rules (apps/web/DESIGN.md).
-        "shadcn/no-restyle": ["error", noRestyle],
-        "shadcn/no-raw-colors": [
-          "error",
-          {
-            allow: [],
-            deny: ["*-white", "*-black"],
-            message: `"{{className}}" isn't a color role. Closest: {{suggestions|none}}. Choose one by its job: {{tokens}}. ${NEW_TOKEN}`,
-          },
-        ],
-        "shadcn/no-arbitrary-values": [
-          "error",
-          {
-            message: `"{{className}}" is a one-off value. Closest: {{suggestions|none}}. Use a token or Tailwind's spacing scale. ${NEW_TOKEN}`,
-          },
-        ],
-        ...at("error", "shadcn/no-unknown-classes shadcn/no-inline-styles"),
       },
-    },
-    {
-      // Tests and scripts can name colors and classes.
-      files: ["apps/web/{app,components}/**"],
-      rules: at("error", "design/use-component design/limits design/tokens"),
-    },
-    {
-      // Components style themselves.
-      files: ["apps/web/components/ui/**"],
-      rules: {
-        "shadcn/no-restyle": "off",
-        "shadcn/no-arbitrary-values": "off",
-        "design/use-component": "off",
-      },
-    },
-    {
-      // The card modal's parts call Button as a page does.
-      files: ["apps/web/components/ui/card-modal/**"],
-      rules: { "shadcn/no-restyle": ["error", noRestyle] },
-    },
-    {
-      // Shows raw colors, which have no classes.
-      files: ["apps/web/app/kitchen-sink/color.tsx"],
-      rules: { "shadcn/no-inline-styles": "off" },
     },
     {
       files: ["apps/api/src/**", "tools/**"],

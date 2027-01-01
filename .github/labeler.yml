@@ -9,16 +9,6 @@
   - changed-files:
       - any-glob-to-any-file: apps/web/**
 
-"area: design":
-  - changed-files:
-      - any-glob-to-any-file:
-          - apps/web/**/*.css
-          - apps/web/DESIGN.md
-          - apps/web/components.json
-          - apps/web/components/ui/**
-          - apps/web/app/kitchen-sink/**
-          - apps/web/scripts/ds-*.ts
-
 "area: search":
   - changed-files:
       - any-glob-to-any-file:

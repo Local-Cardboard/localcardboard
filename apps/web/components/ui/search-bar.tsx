@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { Button } from "./button";
 
 type SearchBarProps = {
   /** The page that shows the results. */
@@ -24,13 +23,11 @@ export function SearchBar({
   alert,
 }: SearchBarProps) {
   return (
-    <form action={action} role="search" className="grid gap-2">
+    <form action={action} role="search">
       {Object.entries(keep).map(([name, value]) => (
         <input key={name} type="hidden" name={name} value={value} />
       ))}
-      <div
-        className={`flex gap-1 rounded-control border bg-surface-raised p-1 outline-offset-2 outline-border-strong has-[input:focus-visible]:outline-2 has-[~[role=alert]]:border-danger ${invalid ? "border-danger" : "border-border-strong"}`}
-      >
+      <div>
         <input
           key={query}
           type="search"
@@ -44,11 +41,8 @@ export function SearchBar({
           autoComplete="off"
           autoCorrect="off"
           spellCheck={false}
-          className="h-11 min-w-0 grow px-3 outline-none placeholder:text-content-tertiary"
         />
-        <Button type="submit" inField>
-          Search
-        </Button>
+        <button type="submit">Search</button>
       </div>
       {alert}
     </form>

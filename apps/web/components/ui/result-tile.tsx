@@ -29,24 +29,22 @@ export function ResultTile({
   prices,
 }: ResultTileProps) {
   return (
-    <article className="relative flex min-w-0 flex-col gap-3 rounded-panel border border-border bg-surface-raised p-2 outline-offset-2 outline-border-strong transition-colors duration-feedback ease-feedback [contain-intrinsic-size:auto_420px] [content-visibility:auto] has-[h3>a:hover]:border-border-strong supports-[content-visibility:auto]:has-[h3>a:focus-visible]:outline-2 md:p-3">
+    <article>
       {image ? (
         // The name below already says what this shows, so screen readers skip it.
         <img
           src={image}
+          width={160}
           alt=""
           loading={first ? "eager" : "lazy"}
           decoding={first ? undefined : "async"}
           fetchPriority={first ? "high" : undefined}
-          className="aspect-63/88 w-full rounded-card-image bg-surface-sunken object-contain"
         />
       ) : (
-        <div className="grid aspect-63/88 place-content-center rounded-card-image bg-surface-sunken text-label text-content-tertiary">
-          No card image
-        </div>
+        <div>No card image</div>
       )}
       <div>
-        <h3 className="font-title text-title">
+        <h3>
           {href ? (
             <CardLink href={href} delegated={delegated}>
               {name}
@@ -55,9 +53,9 @@ export function ResultTile({
             name
           )}
         </h3>
-        {printing && <p className="text-label text-content-tertiary">{printing}</p>}
+        {printing && <p>{printing}</p>}
       </div>
-      <div className="relative">
+      <div>
         <ShopPrices prices={prices} />
       </div>
     </article>
