@@ -23,6 +23,11 @@ const Tab = ({ children }: { children: string }) => (
   <Tabs.Tab value={children}>{children}</Tabs.Tab>
 );
 
+// The dialog can open before this chunk arrives. Leave focus alone if the player moved it.
+function focusBody(body: HTMLDivElement | null) {
+  if (body && body.parentElement === document.activeElement) body.focus({ preventScroll: true });
+}
+
 const Card = memo(function Card() {
   const { name } = useCardSelection().details.card;
   const tabs = useRef<HTMLDivElement>(null);
@@ -41,7 +46,7 @@ const Card = memo(function Card() {
         <Cost />
         <CopyMenu />
       </Header>
-      <div data-card-body="">
+      <div data-card-body="" tabIndex={-1} ref={focusBody}>
         <Printings />
         <SelectedCard />
         <Tabs.Root data-card-tabs="" ref={tabs} defaultValue="Shops" onValueChange={toTop}>

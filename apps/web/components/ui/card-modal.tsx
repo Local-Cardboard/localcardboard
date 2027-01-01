@@ -82,8 +82,15 @@ export function CardModal(given: CardModalProps) {
         <Dialog.Viewport data-viewport="">
           <Dialog.Popup
             ref={popup}
-            // Otherwise it opens with a focus ring on a printing.
             initialFocus={() => (lost ? true : popup.current)}
+            // The body can mount before the dialog receives its initial focus.
+            onFocus={({ currentTarget, target }) => {
+              if (currentTarget === target) {
+                currentTarget
+                  .querySelector<HTMLElement>("[data-card-body]")
+                  ?.focus({ preventScroll: true });
+              }
+            }}
           >
             {lost ? (
               <Problem {...props} />

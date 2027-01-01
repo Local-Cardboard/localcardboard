@@ -5,6 +5,37 @@ body {
 img {
   max-width: 100%;
 }
+input {
+  font-size: max(1rem, 16px);
+  box-sizing: border-box;
+  max-width: 100%;
+}
+button,
+input,
+summary,
+[role^="menuitem"],
+[data-card-body] a {
+  min-height: 24px;
+  min-width: 24px;
+}
+[data-card-body] a {
+  display: inline-flex;
+  align-items: center;
+}
+@media (any-pointer: coarse) {
+  button,
+  input,
+  summary,
+  [role^="menuitem"],
+  [data-card-body] a {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+[data-contact-slot],
+[data-pending-prices] {
+  min-height: 44px;
+}
 .sr-only {
   position: absolute;
   width: 1px;
@@ -32,6 +63,10 @@ img {
   content: "";
   position: absolute;
   inset: 0;
+}
+[data-card-link]:focus-visible::after {
+  outline: 2px solid Highlight;
+  outline-offset: -2px;
 }
 /* Keep the shop links above the whole-card link. */
 article li a {
@@ -125,6 +160,7 @@ details[open] + [data-stock-note] {
 /* Stack the thumbnail and the full image while the latter loads. */
 [data-picture] {
   display: grid;
+  isolation: isolate;
   max-width: 16rem;
 }
 [data-picture] > * {
@@ -145,16 +181,19 @@ details[open] + [data-stock-note] {
   flex-direction: column;
   max-height: calc(var(--available-height, 90dvh) - 2rem);
 }
+[data-choices] input {
+  width: 100%;
+}
 [role="listbox"] {
   /* On short screens let the popup scroll before the options collapse. */
   min-height: 6rem;
   position: relative;
   overflow-y: auto;
   overflow-anchor: none;
-  overscroll-behavior: contain;
 }
 [data-options] {
   display: grid;
+  touch-action: manipulation;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 6rem), 1fr));
 }
 [data-printing-image] {

@@ -374,7 +374,9 @@ const ShopRow = memo(function ShopRow({
           {distanceMiles !== undefined && `${distanceMiles.toFixed(1)} mi away. `}
           <span>{OPEN[openNow]}</span>, reported {age(reported(shop))}
         </p>
-        <ShopContacts slug={slug} shop={name} />
+        <div data-contact-slot="">
+          <ShopContacts slug={slug} shop={name} />
+        </div>
       </div>
     </li>
   );

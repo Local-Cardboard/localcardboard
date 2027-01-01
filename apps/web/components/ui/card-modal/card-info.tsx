@@ -39,9 +39,9 @@ export const date = (day: string) => dateFormat.format(new Date(`${day}T00:00:00
 
 /** One price for each finish the player is looking at. Never a judgment about a shop's price. */
 export const MarketPrices = memo(function MarketPrices() {
-  const { current } = useCardSelection();
+  const { current, status } = useCardSelection();
   const { filters, options } = useCardShops();
-  if (!current) return null;
+  if (!current) return status === "loading" ? <div data-pending-prices="" /> : null;
   const { finishes, marketPrices } = current.printing;
   // A shop can report a finish the printing doesn't list. Its market price is unknown, even
   // while another filter hides that listing.
