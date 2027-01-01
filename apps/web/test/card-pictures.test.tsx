@@ -125,7 +125,49 @@ it("shows that image while the card loads", async () => {
     );
   expect(loading(urls("a").grid)).toContain(`<img src="${urls("a").grid}" alt=""`);
   expect(loading()).not.toContain("<img");
+  expect(loading()).toContain('role="status">Loading card…');
 });
+
+it.each([true, false])(
+  "keeps the next printing visible after turning over (thumbnail: %s)",
+  async (hasThumb) => {
+    const page = await opened(null);
+    const images = ["a", "back"].map((id, face) => ({ face, name: id, urls: urls(id) }));
+    const reply = found("a", ["a", "b"], { images });
+    if (hasThumb) reply.details.printings[1]!.thumbnail = urls("b").thumb;
+    page.asked[0]!.answer(reply);
+    await page.wait();
+    await turn(page);
+    page.shown().onPrintingChange("b");
+    await page.wait(80);
+    function checkFallback() {
+      if (hasThumb) {
+        expect(
+          pictures(page)
+            .filter((p) => !p.hidden)
+            .map((p) => p.name),
+        ).toEqual(["thumb/b"]);
+      } else {
+        const placeholder = page
+          .card()
+          .all()
+          .find(
+            (node) =>
+              node.tagName === "SPAN" &&
+              node.textContent === "No card image" &&
+              node.getAttribute("data-picture") === null,
+          );
+        expect(placeholder).toBeDefined();
+        expect(placeholder!.getAttribute("hidden")).toBeNull();
+      }
+    }
+    checkFallback();
+    page.asked[1]!.answer({ status: "failed" });
+    await page.wait();
+    expect(page.shown().status).toBe("failed");
+    checkFallback();
+  },
+);
 
 it("keeps that image under the large one until that can be drawn, for its own printing only", async () => {
   const page = await opened({ fromResults: true, picture: urls("a").grid });

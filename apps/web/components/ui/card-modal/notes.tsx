@@ -27,7 +27,7 @@ function grouped(rulings: Ruling[]) {
 export function Notes() {
   const { rulings } = useCardSelection().details;
   return (
-    <div>
+    <div data-card-notes="">
       {grouped(rulings).map((group) => {
         const [{ source, publishedAt }] = group;
         return (

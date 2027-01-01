@@ -41,24 +41,26 @@ const Card = memo(function Card() {
         <Cost />
         <CopyMenu />
       </Header>
-      <Printings />
-      <SelectedCard />
-      <Tabs.Root ref={tabs} defaultValue="Shops" onValueChange={toTop}>
-        <Tabs.List data-tabs="">
-          <Tab>Shops</Tab>
-          <Tab>Notes & Rules</Tab>
-          <Tab>Format legality</Tab>
-        </Tabs.List>
-        <Tabs.Panel value="Shops">
-          <Shops />
-        </Tabs.Panel>
-        <Tabs.Panel value="Notes & Rules">
-          <Notes />
-        </Tabs.Panel>
-        <Tabs.Panel value="Format legality">
-          <Legality />
-        </Tabs.Panel>
-      </Tabs.Root>
+      <div data-card-body="">
+        <Printings />
+        <SelectedCard />
+        <Tabs.Root data-card-tabs="" ref={tabs} defaultValue="Shops" onValueChange={toTop}>
+          <Tabs.List data-tabs="">
+            <Tab>Shops</Tab>
+            <Tab>Notes & Rules</Tab>
+            <Tab>Format legality</Tab>
+          </Tabs.List>
+          <Tabs.Panel value="Shops">
+            <Shops />
+          </Tabs.Panel>
+          <Tabs.Panel value="Notes & Rules">
+            <Notes />
+          </Tabs.Panel>
+          <Tabs.Panel value="Format legality">
+            <Legality />
+          </Tabs.Panel>
+        </Tabs.Root>
+      </div>
     </>
   );
 });

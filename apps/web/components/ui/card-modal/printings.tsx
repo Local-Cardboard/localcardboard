@@ -62,9 +62,11 @@ const Tile = memo(function Tile(props: TileProps) {
       onPointerDown={onReach}
       onClick={() => onPress(printing.scryfallId)}
     >
-      {printing.thumbnail && (
-        <img src={printing.thumbnail} alt="" draggable={false} loading="lazy" width={72} />
-      )}
+      <span data-printing-image="">
+        {printing.thumbnail && (
+          <img src={printing.thumbnail} alt="" draggable={false} loading="lazy" />
+        )}
+      </span>
       {setName(printing)} #{printing.collectorNumber}
       {selected && <span aria-hidden="true"> ✓</span>}
     </div>
@@ -75,19 +77,12 @@ const Tile = memo(function Tile(props: TileProps) {
 const Caption = ({ of, onChoose }: { of: ModalPrinting; onChoose: () => void }) => (
   <div>
     {/* Screen readers hear it from the list. */}
-    <div aria-hidden="true">
-      <p>{setName(of)}</p>
-      <p>
-        <SetSymbol of={of} />
-        {when(of)} · {shopCount(of.shopCount)}
-      </p>
-    </div>
-
-    <div>
-      <button type="button" onClick={onChoose}>
-        Choose
-      </button>
-    </div>
+    <span aria-hidden="true">
+      <SetSymbol of={of} /> {setName(of)} · {when(of)} · {shopCount(of.shopCount)}
+    </span>{" "}
+    <button type="button" onClick={onChoose}>
+      Choose
+    </button>
   </div>
 );
 

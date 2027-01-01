@@ -5,7 +5,6 @@ import { useRef, useState } from "react";
 import type { CardModalProps } from "./card-modal/context";
 import { Header } from "./card-modal/frame";
 import { useContent } from "./card-modal/load-content";
-import { Loading } from "./card-modal/loading";
 
 function Waiting({ picture, name }: { picture?: string; name: string }) {
   return (
@@ -14,7 +13,7 @@ function Waiting({ picture, name }: { picture?: string; name: string }) {
         <Dialog.Title>{name}</Dialog.Title>
       </Header>
       {picture && <img src={picture} alt="" width={240} />}
-      <Loading />
+      <p role="status">Loading card…</p>
     </>
   );
 }

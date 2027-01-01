@@ -6,7 +6,8 @@ import type { ReactNode } from "react";
 export function Header({ children }: { children: ReactNode }) {
   return (
     <header>
-      {children} <Dialog.Close>Close</Dialog.Close>
+      <div>{children}</div>
+      <Dialog.Close>Close</Dialog.Close>
     </header>
   );
 }

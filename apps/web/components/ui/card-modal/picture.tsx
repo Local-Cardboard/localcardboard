@@ -29,7 +29,9 @@ function Picture({
   const small = front?.urls.thumb ?? printing.thumbnail;
   // If the large one fails, the browser draws a broken picture and the card's name in its place.
   // These then go over it, but not over the back once the card is turned.
-  const fallback = front && side === 0 && state === "failed";
+  // The previous face stays selected while the next printing loads.
+  const displayingBack = side === 1 && !!back;
+  const fallback = front && !displayingBack && state === "failed";
   // Hold off on the back face until the player turns the card or the front has drawn.
   const showBack = back && (side === 1 || state === "drawn");
   return (
@@ -41,10 +43,10 @@ function Picture({
           draggable={false}
           loading="lazy"
           data-fallback={fallback || undefined}
-          hidden={side === 1}
+          hidden={displayingBack}
         />
       ) : (
-        <span hidden={side === 1} data-fallback={fallback || undefined}>
+        <span hidden={displayingBack} data-fallback={fallback || undefined}>
           No card image
         </span>
       )}
@@ -55,7 +57,7 @@ function Picture({
           alt=""
           draggable={false}
           data-fallback={fallback || undefined}
-          hidden={side === 1}
+          hidden={displayingBack}
         />
       )}
       {front && (
@@ -73,7 +75,7 @@ function Picture({
           }}
           onError={() => setState("failed")}
           alt={front.name}
-          hidden={side === 1}
+          hidden={displayingBack}
           draggable={false}
         />
       )}
@@ -82,7 +84,7 @@ function Picture({
           src={back.urls.display}
           fetchPriority={side === 1 ? "high" : "low"}
           alt={back.name}
-          hidden={side === 0}
+          hidden={!displayingBack}
           draggable={false}
         />
       )}

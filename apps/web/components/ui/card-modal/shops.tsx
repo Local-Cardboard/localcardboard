@@ -26,7 +26,6 @@ import {
   SORTS,
   summary,
 } from "./listings";
-import { Loading } from "./loading";
 
 function FilterMenu({ name, title }: { name: FilterName; title: string }) {
   const { options, filters, toggle } = useCardShops();
@@ -472,7 +471,7 @@ export const Shops = memo(function Shops() {
           </button>
         </Notice>
       ) : (
-        <Loading />
+        <p role="status">Loading shop stock…</p>
       )}
     </section>
   );
