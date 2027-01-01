@@ -12,6 +12,7 @@ PG_MAIN_CONF="${PG_ETC_DIR}/postgresql.conf"
 PG_HBA_CONF="${PG_ETC_DIR}/pg_hba.conf"
 PG_IDENT_CONF="${PG_ETC_DIR}/pg_ident.conf"
 PG_SERVICE="postgresql@${PG_VERSION}-${PG_CLUSTER}.service"
+SYSTEMD_SYSTEM_DIR=/run/systemd/system
 
 LCB_PG_DB="${LCB_PG_DB:-localcardboard}"
 LCB_PG_HOST="${LCB_PG_HOST:-/run/postgresql}"
@@ -749,10 +750,11 @@ prepare_api_cutover() {
   if [[ $command == verify && ! -d $API_RESTART_DIR ]]; then
     return 0
   fi
-  if ! id=$(systemctl show --property=Id --value "$LCB_API_SERVICE" 2>/dev/null); then
+  # In a chroot SYSTEMD_OFFLINE=1 can make systemctl succeed without printing an Id.
+  if ! id=$(systemctl show --property=Id --value "$LCB_API_SERVICE" 2>/dev/null) || [[ -z $id ]]; then
     # Offline env generation has no service to restart. Never ignore saved state
     # or a manager failure on a running systemd host.
-    if [[ $command == env-files && ! -d /run/systemd/system && ! -e $API_RESTART_DIR ]]; then
+    if [[ $command == env-files && ! -d $SYSTEMD_SYSTEM_DIR && ! -e $API_RESTART_DIR ]]; then
       return 0
     fi
     fail "cannot resolve systemd Id for ${LCB_API_SERVICE}"

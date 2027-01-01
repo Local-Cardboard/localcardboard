@@ -994,6 +994,7 @@ pg_dump -f "$LCB_DUMP_DIR"
       const script = `
 source "$1"
 API_RESTART_DIR="$STUB_DIR/state"
+SYSTEMD_SYSTEM_DIR="$STUB_DIR/systemd"
 PG_CONF_DIR="$STUB_DIR/conf.d"
 PG_MAIN_CONF="$STUB_DIR/postgresql.conf"
 PG_HBA_CONF="$STUB_DIR/pg_hba.conf"
@@ -1039,6 +1040,7 @@ systemctl() {
       ;;
     show)
       if [[ $2 == --property=Id ]]; then
+        if [[ -n \${STUB_EMPTY_ID_EXIT:-} ]]; then return "$STUB_EMPTY_ID_EXIT"; fi
         case \${!#} in
           lcb-player-api|player-alias.service) echo lcb-player-api.service ;;
           *) echo "\${!#}" ;;
@@ -1070,6 +1072,37 @@ main "$2"
       expect(result.error).toBeUndefined();
       return { ...result, calls: readFileSync(log, "utf8") };
     }
+
+    it.each(["0", "1"])("writes all five offline env files when Id is empty (exit %s)", (exit) => {
+      const offline = run("env-files", { STUB_EMPTY_ID_EXIT: exit });
+      expect(offline.status, offline.stderr).toBe(0);
+      expect(readdirSync(envDir).sort()).toEqual([
+        "database-backup.env",
+        "database-import.env",
+        "database-monitor.env",
+        "database-publish.env",
+        "database.env",
+      ]);
+      expect(offline.calls.trim()).toBe("show --property=Id --value lcb-player-api.service");
+      expect(existsSync(join(dir, "state"))).toBe(false);
+    });
+
+    it("rejects an empty Id on a running host or with pending restart state", () => {
+      const empty = { STUB_EMPTY_ID_EXIT: "0" };
+      const manager = join(dir, "systemd");
+      mkdirSync(manager);
+      const live = run("env-files", empty);
+      expect(live.status).not.toBe(0);
+      expect(existsSync(envDir)).toBe(false);
+
+      rmSync(manager, { recursive: true });
+      mkdirSync(join(dir, "state"));
+      writeFileSync(marker, "needs-grants\n");
+      const pending = run("env-files", empty);
+      expect(pending.status).not.toBe(0);
+      expect(existsSync(envDir)).toBe(false);
+      expect(readFileSync(marker, "utf8")).toBe("needs-grants\n");
+    });
 
     it("restarts the selected unit only when its database.env changes", () => {
       const options = { LCB_API_SERVICE: "custom-api.service" };
