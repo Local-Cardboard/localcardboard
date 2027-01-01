@@ -17,12 +17,12 @@
       // Include commands run by scripts and hooks in production checks too.
       "entry": [
         "src/tools/card-database-tests.mjs!",
-        "src/imports/{scryfall,prices,tags,rulings,set-symbols,shops,stock}.ts!",
+        "src/imports/{scryfall,prices,tags,rulings,set-symbols,nightly,shops,stock}.ts!",
         "src/db/migrate.ts!",
         "src/db/{publish-search,search-edits}.ts!",
         "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
         "src/lib/deck/command.ts!",
-        "src/tools/{cargo-searchd,check-stock,contract-types,deck-bench,dev-assets-server,dev-drift,places-index,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,send-stock-alerts,side-by-side,suggest-bench,suggest-eval}.ts!",
+        "src/tools/{build-cli,cargo-searchd,check-stock,contract-types,deck-bench,dev-assets-server,dev-drift,notify-unit-failure,places-index,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,send-stock-alerts,side-by-side,suggest-bench,suggest-eval,watchdog}.ts!",
       ],
       "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!", "!test/**!"],
     },
@@ -45,7 +45,8 @@
   // prlimit is the system's: a test takes files and threads from a running daemon with it.
   // java is the system's: places-index runs Photon with it.
   // gitleaks is the system's too: scan:secrets runs it, and CI downloads it.
-  "ignoreBinaries": ["openssl", "prlimit", "java", "flock", "setsid", "gitleaks"],
+  // psql is the system's: live-postgres-grants.test.ts runs it against local Postgres 18.
+  "ignoreBinaries": ["openssl", "prlimit", "java", "flock", "setsid", "gitleaks", "psql"],
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs.
   // Only tools/git-hooks/pre-commit runs lint-staged, and Knip doesn't read shell scripts.
   "ignoreDependencies": ["tsrs", "lint-staged"],

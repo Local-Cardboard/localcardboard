@@ -1,9 +1,11 @@
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering as AtomicOrdering};
 
 use bytemuck::Pod;
 use memmap2::{Mmap, MmapOptions, UncheckedAdvice};
@@ -289,11 +291,86 @@ fn temporary(out: &Path) -> PathBuf {
     PathBuf::from(format!("{}.tmp.{}", out.display(), std::process::id()))
 }
 
+fn default_jobs() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+}
+
+/// Verifies every `(name, bytes, expected_crc32)` slice, splitting sections larger than
+/// `PARALLEL_CRC_MIN` into parallel chunks combined with `crc32fast::Hasher::combine`.
+/// Always reports the first failing section in `entries` order.
+fn verify_named_slices(entries: &[(&str, &[u8], u32)], jobs: usize) -> Result<()> {
+    let total_bytes: usize = entries.iter().map(|(_, bytes, _)| bytes.len()).sum();
+    if jobs <= 1 || entries.is_empty() || total_bytes < PARALLEL_CRC_MIN {
+        for &(name, bytes, expected) in entries {
+            if crc32fast::hash(bytes) != expected {
+                bail!("section {name} fails its checksum");
+            }
+        }
+        return Ok(());
+    }
+
+    let mut chunks: Vec<&[u8]> = Vec::with_capacity(entries.len());
+    let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(entries.len());
+    for &(_, bytes, _) in entries {
+        let start = chunks.len();
+        if bytes.len() > PARALLEL_CRC_MIN {
+            let chunk_len = bytes
+                .len()
+                .div_ceil(jobs)
+                .clamp(PARALLEL_CRC_MIN / 2, 4 * 1024 * 1024);
+            chunks.extend(bytes.chunks(chunk_len));
+        } else {
+            chunks.push(bytes);
+        }
+        ranges.push((start, chunks.len()));
+    }
+
+    let mut order: Vec<usize> = (0..chunks.len()).collect();
+    order.sort_unstable_by_key(|&idx| Reverse(chunks[idx].len()));
+
+    let chunk_crcs: Vec<AtomicU32> = (0..chunks.len()).map(|_| AtomicU32::new(0)).collect();
+    let next = AtomicUsize::new(0);
+    let workers = jobs.min(chunks.len());
+    let work = || {
+        loop {
+            let pos = next.fetch_add(1, AtomicOrdering::Relaxed);
+            let Some(&idx) = order.get(pos) else {
+                break;
+            };
+            chunk_crcs[idx].store(crc32fast::hash(chunks[idx]), AtomicOrdering::Relaxed);
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..workers {
+            scope.spawn(work);
+        }
+        work();
+    });
+
+    for (&(name, _, expected), &(start, end)) in entries.iter().zip(&ranges) {
+        let actual = if start + 1 == end {
+            chunk_crcs[start].load(AtomicOrdering::Relaxed)
+        } else {
+            let mut combined = crc32fast::Hasher::new();
+            for idx in start..end {
+                let crc = chunk_crcs[idx].load(AtomicOrdering::Relaxed);
+                let part = crc32fast::Hasher::new_with_initial_len(crc, chunks[idx].len() as u64);
+                combined.combine(&part);
+            }
+            combined.finalize()
+        };
+        if actual != expected {
+            bail!("section {name} fails its checksum");
+        }
+    }
+    Ok(())
+}
+
 pub fn write_atomically(
     out: &Path,
     fill: impl FnOnce(&mut Writer) -> Result<(Generation, Counts)>,
 ) -> Result<u64> {
-    write_atomically_with_jobs(out, 1, fill)
+    write_atomically_with_jobs(out, default_jobs(), fill)
 }
 
 pub fn write_atomically_with_jobs(
@@ -442,14 +519,17 @@ pub fn tail_section<'a, T: Elem>(
 }
 
 pub fn verify_tail_checksums(directory: &Directory, base: u64, tail: &[u8]) -> Result<()> {
+    let mut entries = Vec::new();
     for (name, section) in &directory.sections {
-        if section.offset >= base
-            && crc32fast::hash(tail_raw(directory, base, tail, name)?) != section.crc32
-        {
-            bail!("section {name} fails its checksum");
+        if section.offset >= base {
+            entries.push((
+                name.as_str(),
+                tail_raw(directory, base, tail, name)?,
+                section.crc32,
+            ));
         }
     }
-    Ok(())
+    verify_named_slices(&entries, default_jobs())
 }
 
 pub fn map_tail(file: &File, base: u64, file_len: u64) -> Result<Mmap> {
@@ -525,12 +605,18 @@ impl Snapshot {
     }
 
     fn verify_sections(&self, checked: impl Fn(&Section) -> bool) -> Result<()> {
-        for (name, section) in &self.directory.sections {
-            if checked(section) {
-                self.verified_raw(name)?;
-            }
-        }
-        Ok(())
+        let entries: Vec<(&str, &[u8], u32)> = self
+            .directory
+            .sections
+            .iter()
+            .filter(|(_, section)| checked(section))
+            .map(|(name, section)| {
+                let bytes =
+                    &self.map[section.offset as usize..(section.offset + section.len) as usize];
+                (name.as_str(), bytes, section.crc32)
+            })
+            .collect();
+        verify_named_slices(&entries, default_jobs())
     }
 
     /// A section's bytes, once they match its checksum.
@@ -847,5 +933,53 @@ mod tests {
         check_section_bounds(&dir, bytes).unwrap();
         let err = check_section_bounds(&dir, bytes - 1).unwrap_err();
         assert!(err.0.contains("lies outside the snapshot"), "{err}");
+    }
+
+    #[test]
+    fn parallel_verify_sections_combines_chunks_and_reports_first_error_deterministically() {
+        let a: Vec<u8> = (0..600_000u32)
+            .map(|i| (i.wrapping_mul(17) ^ (i >> 5)) as u8)
+            .collect();
+        let b: Vec<u8> = (0..350_000u32)
+            .map(|i| (i.wrapping_mul(29) ^ (i >> 3)) as u8)
+            .collect();
+        let c = b"tiny section".as_slice();
+        let crc_a = crc32fast::hash(&a);
+        let crc_b = crc32fast::hash(&b);
+        let crc_c = crc32fast::hash(c);
+
+        let entries = [
+            ("a.first", a.as_slice(), crc_a),
+            ("b.second", b.as_slice(), crc_b),
+            ("c.small", c, crc_c),
+        ];
+        verify_named_slices(&entries, 1).unwrap();
+        verify_named_slices(&entries, 4).unwrap();
+
+        // Damage a byte in the middle of b and at the end of a; must deterministically report a.first.
+        let mut bad_a = a.clone();
+        *bad_a.last_mut().unwrap() ^= 0x01;
+        let mut bad_b = b.clone();
+        bad_b[200_000] ^= 0x80;
+        let bad_both = [
+            ("a.first", bad_a.as_slice(), crc_a),
+            ("b.second", bad_b.as_slice(), crc_b),
+            ("c.small", c, crc_c),
+        ];
+        for jobs in [1, 4] {
+            let err = verify_named_slices(&bad_both, jobs).unwrap_err();
+            assert_eq!(err.0, "section a.first fails its checksum");
+        }
+
+        // Damage only b at a chunk boundary; must report b.second.
+        let bad_b_only = [
+            ("a.first", a.as_slice(), crc_a),
+            ("b.second", bad_b.as_slice(), crc_b),
+            ("c.small", c, crc_c),
+        ];
+        for jobs in [1, 4] {
+            let err = verify_named_slices(&bad_b_only, jobs).unwrap_err();
+            assert_eq!(err.0, "section b.second fails its checksum");
+        }
     }
 }

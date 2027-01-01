@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Local Cardboard operational watchdog every minute
+
+[Timer]
+# Runs at :15, offset from stock checks (:01/5:00) and the stock alert sender (:30).
+OnCalendar=*-*-* *:*:15
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

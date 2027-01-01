@@ -1,0 +1,18 @@
+[Unit]
+Description=Run nightly Local Cardboard catalog imports before the search publish window
+
+[Timer]
+# Scryfall publishes bulk files twice daily at ~10:00 UTC and ~22:00 UTC (see
+# apps/api/src/lib/scryfall/saved-answers.ts). At 03:30 America/Chicago (08:30 UTC CDT /
+# 09:30 UTC CST) this run intentionally ingests the ~22:00 UTC evening bulk edition and
+# daily MTGJSON prices well before lcb-search-publish.timer starts at 04:30 America/Chicago.
+# Waiting for the ~10:00 UTC Scryfall drop (05:00 CDT) would push imports into the
+# 04:30-06:00 America/Chicago publish window proved by tools/proofs/verify-invariants/smt/updater-alerts.py
+# (where lcb-search-publish.service must finish all retries before 06:00 stock deliveries).
+OnCalendar=*-*-* 03:30:00 America/Chicago
+AccuracySec=1min
+# Leave Persistent off. A server rebooted during the day must not run heavy nightly imports
+# during peak hours.
+
+[Install]
+WantedBy=timers.target

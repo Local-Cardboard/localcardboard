@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { sql } from "drizzle-orm";
@@ -113,8 +113,9 @@ async function readAnswer({ response }: Answer) {
 }
 
 describe("runSnapshot", () => {
-  it("limits only online builds to one reader and cleans up the plan on early refusal", () => {
+  it("scales online build readers by CPU count and cleans up the plan on early refusal", () => {
     vi.stubEnv("DATABASE_URL", "postgresql:///lcb_unused");
+    vi.stubEnv("LCB_SEARCH_BUILD_JOBS", "");
     const dir = mkdtempSync(join(tmpdir(), "lcb-snapshot-epipe-"));
     try {
       const probe = join(dir, "probe.sh");
@@ -127,9 +128,10 @@ describe("runSnapshot", () => {
       chmodSync(probe, 0o755);
       const out = join(dir, "unused.bin");
       const online = ["--socket", join(dir, "search.sock")];
+      const onlineJobs = String(Math.max(1, Math.min(3, availableParallelism() - 1)));
       for (const [extra, flag, readers] of [
         [[], "--closed-sql", []],
-        [online, "--closed-sql", ["--jobs", "1"]],
+        [online, "--closed-sql", ["--jobs", onlineJobs]],
         [["--stock-only"], "--stock-sql", []],
         [["--stock-only", ...online], "--stock-sql", []],
       ] as const) {

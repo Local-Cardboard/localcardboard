@@ -1,0 +1,19 @@
+# Runs the nightly catalog imports before the 04:30 search publish window.
+[Unit]
+Description=Run nightly Local Cardboard catalog imports
+After=network-online.target postgresql.service
+Wants=network-online.target
+OnFailure=lcb-notify-failure@%n.service
+
+[Service]
+Type=oneshot
+User=lcb
+WorkingDirectory=/opt/localcardboard/current/apps/api
+EnvironmentFile=/etc/lcb/database.env
+EnvironmentFile=-/etc/lcb/database-import.env
+# LCB_SEARCH_SOCKET and LCB_SEARCH_SNAPSHOT are intentionally omitted so nightly imports do not
+# trigger intermediate publishes; lcb-search-publish.timer handles the single 04:30 full publish.
+ExecStart=/usr/local/bin/node --max-old-space-size=512 dist/imports/nightly.mjs
+TimeoutStartSec=45min
+PrivateTmp=yes
+UMask=0077

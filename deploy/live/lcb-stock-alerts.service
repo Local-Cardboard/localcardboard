@@ -2,6 +2,7 @@
 # the checks, so a receiver that is down or slow can't delay or fail one.
 [Unit]
 Description=Send Local Cardboard stock alerts
+OnFailure=lcb-notify-failure@%n.service
 
 [Service]
 Type=oneshot
@@ -11,8 +12,7 @@ WorkingDirectory=/opt/localcardboard/current/apps/api
 EnvironmentFile=-/etc/lcb/alerts.env
 StateDirectory=lcb-stock
 StateDirectoryMode=0700
-ExecStart=/usr/local/bin/node --import tsx src/tools/send-stock-alerts.ts
+ExecStart=/usr/local/bin/node dist/tools/send-stock-alerts.mjs
 TimeoutStartSec=2min
-# tsx runs whatever compiled code it finds in /tmp, where another account on the server could put some.
 PrivateTmp=yes
 UMask=0077

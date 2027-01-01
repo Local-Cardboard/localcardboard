@@ -1,0 +1,25 @@
+# Loads one shop's stock delivery. The part after @ is the shop's slug.
+[Unit]
+Description=Load the stock delivery of %i
+After=postgresql.service lcb-searchd.service
+Wants=lcb-searchd.service
+OnFailure=lcb-notify-failure@%n.service
+
+[Service]
+Type=oneshot
+User=lcb
+WorkingDirectory=/opt/localcardboard/current/apps/api
+EnvironmentFile=/etc/lcb/database.env
+EnvironmentFile=-/etc/lcb/database-import.env
+Environment=LCB_SEARCH_SOCKET=/run/lcb/search.sock
+Environment=LCB_SEARCH_SNAPSHOT=/var/lib/lcb/search.lcb-snap.bin
+UnsetEnvironment=LCB_SEARCH_FULL_BUILD
+StateDirectory=lcb-stock-inbox
+StateDirectoryMode=0700
+# A parser error can quote the input file.
+StandardOutput=null
+StandardError=null
+ExecStart=/usr/local/bin/node dist/imports/stock.mjs %i /var/lib/lcb-stock-inbox/%i.json
+TimeoutStartSec=5min
+PrivateTmp=yes
+UMask=0077

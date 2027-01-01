@@ -24,7 +24,9 @@ export async function applyRulings(
   tx: Db,
   flags: { allowMissing: boolean; oddRecords: readonly OddRecord[] },
 ): Promise<RulingChanges> {
+  await tx.execute(sql`SET LOCAL work_mem = '64MB'`);
   const staging = sql.identifier(RULING_STAGING.rulings.name);
+  await tx.execute(sql`ANALYZE ${staging}`);
   const oddOracleIds = flags.oddRecords.flatMap((odd) => (odd.id ? [odd.id] : []));
   const oddIds = JSON.stringify(oddOracleIds);
   const hasOddLine = sql`oracle_id IN (
@@ -39,6 +41,7 @@ export async function applyRulings(
     GROUP BY oracle_id
     UNION ALL
     SELECT oracle_id, rulings FROM ${cardRulings} WHERE ${hasOddLine}`);
+  await tx.execute(sql`ANALYZE scryfall_ruling_staged`);
   // Stored rulings are counted once each, as older imports stored a repeated line twice.
   // Staged rows from the file are already deduplicated by GROUP BY above; only cards kept
   // from card_rulings due to an odd line can carry legacy duplicates.

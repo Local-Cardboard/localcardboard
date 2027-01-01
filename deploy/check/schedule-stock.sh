@@ -21,10 +21,14 @@ live=/checkout/deploy/live
 EnvironmentFile=/srv/stock/target
 Environment=FIRST_DAY=$1
 StateDirectory=lcb-stock
+ExecStart=
+ExecStart=/usr/local/bin/node --import tsx src/tools/check-stock.ts %i \${FIRST_DAY}
 UNIT
 /checkout/deploy/check/live-unit.sh lcb-stock-alerts lcb-stock-alerts <<'UNIT'
 EnvironmentFile=-/srv/stock/alerts
 StateDirectory=lcb-stock
+ExecStart=
+ExecStart=/usr/local/bin/node --import tsx src/tools/send-stock-alerts.ts
 UNIT
 install -m 644 "$live/lcb-stock-check@.timer" "/run/systemd/system/lcb-stock-check@$slug.timer"
 install -m 644 "$live/lcb-stock-alerts.timer" /run/systemd/system/

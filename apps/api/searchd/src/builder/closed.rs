@@ -4,7 +4,8 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::{LazyLock, Mutex};
 
 use postgres::Row;
 
@@ -484,7 +485,14 @@ fn for_each_json_kv(json: &str, mut f: impl FnMut(&str, &str)) {
 /// Computes `name_rank`, `setnum_rank`, and `artist_rank` in Rust with zero Postgres
 /// temp disk spills, matching `closed-sql.ts`'s `printingRanks` `dense_rank()` orders.
 /// Must be called after string IDs are remapped into UTF-8 byte (`COLLATE "C"`) order.
-pub fn compute_ranks(c: &CardSections, str_bytes: &[u8], str_off: &[u32]) -> Ranks {
+/// Also returns the sorted, deduplicated non-null collector-number string IDs so `assemble`
+/// doesn't have to scan and sort `p_collector_number` a second time.
+pub fn compute_ranks(
+    c: &CardSections,
+    str_bytes: &[u8],
+    str_off: &[u32],
+    jobs: usize,
+) -> (Ranks, Vec<u32>) {
     let n = c.p_sid.len();
     let opt_str = |id: i32| if id < 0 { u32::MAX } else { id as u32 };
     let text = |id: i32| -> &str {
@@ -498,127 +506,154 @@ pub fn compute_ranks(c: &CardSections, str_bytes: &[u8], str_off: &[u32]) -> Ran
     };
 
     // 1. name_rank: dense_rank() OVER (ORDER BY folded_name COLLATE "C", name COLLATE "C")
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_unstable_by_key(|&i| (opt_str(c.p_folded_name[i]), opt_str(c.p_name[i])));
-    let mut name = vec![0u32; n];
-    let mut rank = 0u32;
-    let mut prev_name: Option<(u32, u32)> = None;
-    for &i in &order {
-        let key = (opt_str(c.p_folded_name[i]), opt_str(c.p_name[i]));
-        if prev_name != Some(key) {
-            rank += 1;
-            prev_name = Some(key);
-        }
-        name[i] = rank;
-    }
-
-    // 2. artist_rank: CASE WHEN folded_artist IS NOT NULL THEN dense_rank() OVER (ORDER BY folded_artist COLLATE "C") END
-    let mut artist_rows: Vec<usize> = (0..n).filter(|&i| c.p_folded_artist[i] >= 0).collect();
-    artist_rows.sort_unstable_by_key(|&i| c.p_folded_artist[i]);
-    let mut artist = vec![-1i32; n];
-    let mut arank = 0i32;
-    let mut prev_artist: Option<i32> = None;
-    for &i in &artist_rows {
-        let key = c.p_folded_artist[i];
-        if prev_artist != Some(key) {
-            arank += 1;
-            prev_artist = Some(key);
-        }
-        artist[i] = arank;
-    }
-
-    // 3. setnum_rank: dense_rank() OVER (ORDER BY set_code COLLATE "C", collector_digits, collector_plain COLLATE "C", collector_number COLLATE "C")
-    // Precompute (digits, plain) once per unique collector_number string id.
-    let mut cn_ids: Vec<i32> = c
-        .p_collector_number
-        .iter()
-        .copied()
-        .filter(|&id| id >= 0)
-        .collect();
-    cn_ids.sort_unstable();
-    cn_ids.dedup();
-    struct CnKey {
-        digits: Option<String>,
-        plain: String,
-    }
-    let cn_keys: Vec<CnKey> = cn_ids
-        .iter()
-        .map(|&id| {
-            let s = text(id);
-            let raw_digits: String = s.chars().filter(char::is_ascii_digit).collect();
-            let digits = if raw_digits.is_empty() {
-                None
-            } else {
-                Some(raw_digits.trim_start_matches('0').to_owned())
-            };
-            let plain: String = s
-                .chars()
-                .map(|ch| {
-                    if ch.is_ascii_alphanumeric() || ch == '-' {
-                        ch
-                    } else {
-                        ' '
-                    }
-                })
-                .collect();
-            CnKey { digits, plain }
-        })
-        .collect();
-    // Map each printing to its index in cn_keys (u32::MAX if collector_number is NULL).
-    let cn_pos: Vec<u32> = c
-        .p_collector_number
-        .iter()
-        .map(|&id| {
-            if id < 0 {
-                u32::MAX
-            } else {
-                cn_ids.binary_search(&id).unwrap() as u32
-            }
-        })
-        .collect();
-
-    let cmp_setnum = |a: usize, b: usize| -> Ordering {
-        opt_str(c.p_set_code[a])
-            .cmp(&opt_str(c.p_set_code[b]))
-            .then_with(|| {
-                let (pa, pb) = (cn_pos[a], cn_pos[b]);
-                if pa == pb {
-                    return Ordering::Equal;
-                }
-                match (pa != u32::MAX, pb != u32::MAX) {
-                    (true, true) => {
-                        let (ka, kb) = (&cn_keys[pa as usize], &cn_keys[pb as usize]);
-                        cmp_opt_digits(ka.digits.as_deref(), kb.digits.as_deref())
-                            .then_with(|| ka.plain.as_bytes().cmp(kb.plain.as_bytes()))
-                            .then_with(|| {
-                                opt_str(c.p_collector_number[a])
-                                    .cmp(&opt_str(c.p_collector_number[b]))
-                            })
-                    }
-                    (true, false) => Ordering::Less,
-                    (false, true) => Ordering::Greater,
-                    (false, false) => Ordering::Equal,
-                }
+    let compute_name = || {
+        let mut keyed: Vec<(u64, u32)> = (0..n)
+            .map(|i| {
+                let key =
+                    ((opt_str(c.p_folded_name[i]) as u64) << 32) | opt_str(c.p_name[i]) as u64;
+                (key, i as u32)
             })
+            .collect();
+        keyed.sort_unstable_by_key(|&(k, _)| k);
+        let mut name = vec![0u32; n];
+        let mut rank = 0u32;
+        let mut prev_name: Option<u64> = None;
+        for (key, i) in keyed {
+            if prev_name != Some(key) {
+                rank += 1;
+                prev_name = Some(key);
+            }
+            name[i as usize] = rank;
+        }
+        name
     };
 
-    order.sort_unstable_by(|&a, &b| cmp_setnum(a, b));
-    let mut setnum = vec![0u32; n];
-    let mut srank = 0u32;
-    let mut prev_idx: Option<usize> = None;
-    for &i in &order {
-        if prev_idx.is_none_or(|p| cmp_setnum(p, i) != Ordering::Equal) {
-            srank += 1;
-            prev_idx = Some(i);
+    // 2. artist_rank: CASE WHEN folded_artist IS NOT NULL THEN dense_rank() OVER (ORDER BY folded_artist COLLATE "C") END
+    let compute_artist = || {
+        let mut keyed: Vec<(i32, u32)> = (0..n)
+            .filter_map(|i| {
+                let key = c.p_folded_artist[i];
+                (key >= 0).then_some((key, i as u32))
+            })
+            .collect();
+        keyed.sort_unstable_by_key(|&(k, _)| k);
+        let mut artist = vec![-1i32; n];
+        let mut arank = 0i32;
+        let mut prev_artist: Option<i32> = None;
+        for (key, i) in keyed {
+            if prev_artist != Some(key) {
+                arank += 1;
+                prev_artist = Some(key);
+            }
+            artist[i as usize] = arank;
         }
-        setnum[i] = srank;
-    }
+        artist
+    };
 
-    Ranks {
-        name,
-        setnum,
-        artist,
-    }
+    // 3. setnum_rank: dense_rank() OVER (ORDER BY set_code COLLATE "C", collector_digits, collector_plain COLLATE "C", collector_number COLLATE "C")
+    // Precompute and totally order the unique collector_number string IDs once so the full
+    // printing sort compares flat packed u64 keys instead of dereferencing strings per swap.
+    let compute_setnum = || {
+        let mut cn_ids: Vec<u32> = c
+            .p_collector_number
+            .iter()
+            .filter(|&&id| id >= 0)
+            .map(|&id| id as u32)
+            .collect();
+        cn_ids.sort_unstable();
+        cn_ids.dedup();
+        struct CnKey {
+            digits: Option<String>,
+            plain: String,
+        }
+        let cn_keys: Vec<CnKey> = cn_ids
+            .iter()
+            .map(|&id| {
+                let s = text(id as i32);
+                let raw_digits: String = s.chars().filter(char::is_ascii_digit).collect();
+                let digits = if raw_digits.is_empty() {
+                    None
+                } else {
+                    Some(raw_digits.trim_start_matches('0').to_owned())
+                };
+                let plain: String = s
+                    .chars()
+                    .map(|ch| {
+                        if ch.is_ascii_alphanumeric() || ch == '-' {
+                            ch
+                        } else {
+                            ' '
+                        }
+                    })
+                    .collect();
+                CnKey { digits, plain }
+            })
+            .collect();
+        let mut cn_order: Vec<u32> = (0..cn_ids.len() as u32).collect();
+        cn_order.sort_unstable_by(|&a, &b| {
+            let (ka, kb) = (&cn_keys[a as usize], &cn_keys[b as usize]);
+            cmp_opt_digits(ka.digits.as_deref(), kb.digits.as_deref())
+                .then_with(|| ka.plain.as_bytes().cmp(kb.plain.as_bytes()))
+                .then_with(|| cn_ids[a as usize].cmp(&cn_ids[b as usize]))
+        });
+        let mut cn_rank_by_pos = vec![0u32; cn_ids.len()];
+        for (rank, &pos) in cn_order.iter().enumerate() {
+            cn_rank_by_pos[pos as usize] = rank as u32;
+        }
+
+        let mut keyed: Vec<(u64, u32)> = (0..n)
+            .map(|i| {
+                let cn_id = c.p_collector_number[i];
+                let cn_rank = if cn_id < 0 {
+                    u32::MAX
+                } else {
+                    let pos = cn_ids.binary_search(&(cn_id as u32)).unwrap();
+                    cn_rank_by_pos[pos]
+                };
+                let key = ((opt_str(c.p_set_code[i]) as u64) << 32) | cn_rank as u64;
+                (key, i as u32)
+            })
+            .collect();
+        keyed.sort_unstable_by_key(|&(k, _)| k);
+        let mut setnum = vec![0u32; n];
+        let mut srank = 0u32;
+        let mut prev_key: Option<u64> = None;
+        for (key, i) in keyed {
+            if prev_key != Some(key) {
+                srank += 1;
+                prev_key = Some(key);
+            }
+            setnum[i as usize] = srank;
+        }
+        (setnum, cn_ids)
+    };
+
+    let (name, artist, (setnum, cn_ids)) = if jobs <= 1 || n < 1024 {
+        (compute_name(), compute_artist(), compute_setnum())
+    } else if jobs == 2 {
+        std::thread::scope(|scope| {
+            let name_artist = scope.spawn(|| (compute_name(), compute_artist()));
+            let setnum = compute_setnum();
+            let (name, artist) = name_artist.join().unwrap();
+            (name, artist, setnum)
+        })
+    } else {
+        std::thread::scope(|scope| {
+            let name = scope.spawn(compute_name);
+            let artist = scope.spawn(compute_artist);
+            let setnum = compute_setnum();
+            (name.join().unwrap(), artist.join().unwrap(), setnum)
+        })
+    };
+
+    (
+        Ranks {
+            name,
+            setnum,
+            artist,
+        },
+        cn_ids,
+    )
 }
 
 /// Computes `card_illustrations` from already-loaded `printings`, matching `illustrationCounts`.
@@ -960,8 +995,8 @@ struct Ctx<'a> {
     n: usize,
     words: usize,
     re: &'static CompiledRegexes,
-    // Precomputed per-unique type_line string ID flags
-    tl_flags: HashMap<i32, u16>,
+    // Precomputed per-string-ID type_line flags (direct array lookup, 0 for non-type-lines)
+    tl_flags: Vec<u16>,
     // Shared precomputed caches for expensive/reused predicates
     new_art_bits: Vec<u64>,
     leader_bits: Vec<u64>,
@@ -971,10 +1006,12 @@ struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     fn tl(&self, i: usize) -> u16 {
-        self.tl_flags
-            .get(&self.c.p_type_line[i])
-            .copied()
-            .unwrap_or(0)
+        let id = self.c.p_type_line[i];
+        if id < 0 {
+            0
+        } else {
+            self.tl_flags.get(id as usize).copied().unwrap_or(0)
+        }
     }
 
     fn text(&self, id: i32) -> &'a str {
@@ -1118,6 +1155,78 @@ impl<'a> Ctx<'a> {
     }
 }
 
+fn eval_type_line_flags(tl: &str, re: &CompiledRegexes) -> u16 {
+    let mut mask = 0u16;
+    let is_creature = pg_match(&re.creature, tl);
+    if is_creature {
+        mask |= TL_CREATURE;
+    }
+    if pg_match(&re.land, tl) {
+        mask |= TL_LAND;
+    }
+    if pg_match(&re.permanent, tl) {
+        mask |= TL_PERMANENT;
+    }
+    if pg_match(&re.historic, tl) {
+        mask |= TL_HISTORIC;
+    }
+    if pg_match(&re.party_line, tl) {
+        mask |= TL_PARTY;
+    }
+    if pg_match(&re.outlaw_line, tl) {
+        mask |= TL_OUTLAW;
+    }
+    let front = tl.split(" // ").next().unwrap_or("");
+    let single_face = front.len() == tl.len();
+    if pg_match(&re.legendary, front) {
+        mask |= TL_LEGENDARY_FRONT;
+    }
+    if if single_face {
+        is_creature
+    } else {
+        pg_match(&re.creature, front)
+    } {
+        mask |= TL_CREATURE_FRONT;
+    }
+    if pg_match(&re.vehicle, front) {
+        mask |= TL_VEHICLE_FRONT;
+    }
+    if pg_match(&re.background, front) {
+        mask |= TL_BACKGROUND_FRONT;
+    }
+    if pg_match(&re.planeswalker, front) {
+        mask |= TL_PLANESWALKER_FRONT;
+    }
+    if pg_match(&re.time_lord_doctor, front) {
+        mask |= TL_DOCTOR_FRONT;
+    }
+    let front_spell = pg_match(&re.spell_yes, front) && !pg_match(&re.spell_no, front);
+    if front_spell {
+        mask |= TL_SPELL_FRONT_FACE | TL_SPELL_ANY_FACE;
+    } else if !single_face
+        && tl
+            .split(" // ")
+            .skip(1)
+            .any(|face| pg_match(&re.spell_yes, face) && !pg_match(&re.spell_no, face))
+    {
+        mask |= TL_SPELL_ANY_FACE;
+    }
+    mask
+}
+
+/// Evaluates heavier native closed terms first when work-stealing so no slow term sits
+/// alone at the tail.
+fn term_priority(key: &str) -> u8 {
+    match key {
+        "new|:|flavor" => 0,
+        "new|:|artist" | "new|:|rarity" | "new|:|frame" => 1,
+        "is|:|frenchvanilla" => 2,
+        "is|:|etb" | "is|:|modal" | "is|:|phyrexian" | "is|:|funny" | "is|:|token"
+        | "is|:|party" | "is|:|outlaw" | "cheapest|:|usd" | "is|:|related" => 3,
+        _ => 4,
+    }
+}
+
 /// Evaluates all `term.native == true` closed terms into `closed_true` at each term's exact
 /// index in `plan.terms`. Returns an error if a term is marked `native` but unrecognized.
 #[allow(clippy::too_many_arguments)]
@@ -1133,6 +1242,7 @@ pub fn fill_native_closed(
     extra: &ExtraPrintingData,
     plan: &Plan,
     closed_true: &mut [u64],
+    jobs: usize,
 ) -> Result<()> {
     let any_native = plan.terms.iter().any(|t| t.native);
     if !any_native {
@@ -1141,6 +1251,7 @@ pub fn fill_native_closed(
     if !extra.present {
         bail!("native closed terms requested, but printings query lacked extra columns");
     }
+    let jobs = jobs.max(1);
     let n = c.p_sid.len();
     let words = n.div_ceil(64);
     let re = &*REGEXES;
@@ -1159,14 +1270,20 @@ pub fn fill_native_closed(
         n,
         words,
         re,
-        tl_flags: HashMap::new(),
+        tl_flags: Vec::new(),
         new_art_bits: Vec::new(),
         leader_bits: Vec::new(),
         background_bits: Vec::new(),
         planeswalker_bits: Vec::new(),
     };
 
-    // Precompute all type_line regexes ONCE per unique type_line string ID (~3.5k vs 111k).
+    let need_new_art = plan
+        .terms
+        .iter()
+        .any(|t| t.native && matches!(t.key.as_str(), "new|:|art" | "new|:|artist"));
+
+    // Precompute all type_line regexes ONCE per unique type_line string ID (~3.5k vs 111k),
+    // overlapping `new_art_bits` when `jobs > 1` since it doesn't depend on `tl_flags`.
     let mut tl_ids: Vec<i32> = c
         .p_type_line
         .iter()
@@ -1175,145 +1292,223 @@ pub fn fill_native_closed(
         .collect();
     tl_ids.sort_unstable();
     tl_ids.dedup();
-    let mut tl_flags = HashMap::with_capacity(tl_ids.len());
-    for id in tl_ids {
-        let tl = ctx.text(id);
-        let mut mask = 0u16;
-        let is_creature = pg_match(&re.creature, tl);
-        if is_creature {
-            mask |= TL_CREATURE;
+    let string_count = str_off.len().saturating_sub(1);
+    if let Some(&bad) = tl_ids.last().filter(|&&id| id as usize >= string_count) {
+        bail!("type_line string ID {bad} is out of bounds for {string_count} strings");
+    }
+    let mut tl_masks = vec![0u16; tl_ids.len()];
+    let compute_new_art = || {
+        ctx.first_with(false, |i| {
+            let start = c.p_illus_off[i] as usize;
+            let end = c.p_illus_off[i + 1] as usize;
+            (start < end).then(|| c.p_illus_items[start])
+        })
+    };
+
+    let new_art_bits = if jobs <= 1 || (tl_ids.len() < 256 && !need_new_art) {
+        for (slot, &id) in tl_masks.iter_mut().zip(&tl_ids) {
+            *slot = eval_type_line_flags(ctx.text(id), re);
         }
-        if pg_match(&re.land, tl) {
-            mask |= TL_LAND;
-        }
-        if pg_match(&re.permanent, tl) {
-            mask |= TL_PERMANENT;
-        }
-        if pg_match(&re.historic, tl) {
-            mask |= TL_HISTORIC;
-        }
-        if pg_match(&re.party_line, tl) {
-            mask |= TL_PARTY;
-        }
-        if pg_match(&re.outlaw_line, tl) {
-            mask |= TL_OUTLAW;
-        }
-        let front = tl.split(" // ").next().unwrap_or("");
-        let single_face = front.len() == tl.len();
-        if pg_match(&re.legendary, front) {
-            mask |= TL_LEGENDARY_FRONT;
-        }
-        if if single_face {
-            is_creature
+        if need_new_art {
+            compute_new_art()
         } else {
-            pg_match(&re.creature, front)
-        } {
-            mask |= TL_CREATURE_FRONT;
+            Vec::new()
         }
-        if pg_match(&re.vehicle, front) {
-            mask |= TL_VEHICLE_FRONT;
-        }
-        if pg_match(&re.background, front) {
-            mask |= TL_BACKGROUND_FRONT;
-        }
-        if pg_match(&re.planeswalker, front) {
-            mask |= TL_PLANESWALKER_FRONT;
-        }
-        if pg_match(&re.time_lord_doctor, front) {
-            mask |= TL_DOCTOR_FRONT;
-        }
-        let front_spell = pg_match(&re.spell_yes, front) && !pg_match(&re.spell_no, front);
-        if front_spell {
-            mask |= TL_SPELL_FRONT_FACE | TL_SPELL_ANY_FACE;
-        } else if !single_face
-            && tl
-                .split(" // ")
-                .skip(1)
-                .any(|face| pg_match(&re.spell_yes, face) && !pg_match(&re.spell_no, face))
-        {
-            mask |= TL_SPELL_ANY_FACE;
-        }
-        tl_flags.insert(id, mask);
+    } else {
+        std::thread::scope(|scope| {
+            let new_art_handle = need_new_art.then(|| scope.spawn(compute_new_art));
+            let tl_workers = (jobs - usize::from(need_new_art))
+                .max(1)
+                .min(tl_ids.len().div_ceil(128).max(1));
+            if tl_workers <= 1 {
+                for (slot, &id) in tl_masks.iter_mut().zip(&tl_ids) {
+                    *slot = eval_type_line_flags(ctx.text(id), re);
+                }
+            } else {
+                let step = tl_ids.len().div_ceil(tl_workers);
+                let mut id_chunks = tl_ids.chunks(step);
+                let mut out_chunks = tl_masks.chunks_mut(step);
+                let first = id_chunks.next().zip(out_chunks.next());
+                let ctx_ref = &ctx;
+                let handles: Vec<_> = id_chunks
+                    .zip(out_chunks)
+                    .map(|(ids, out)| {
+                        scope.spawn(move || {
+                            for (slot, &id) in out.iter_mut().zip(ids) {
+                                *slot = eval_type_line_flags(ctx_ref.text(id), re);
+                            }
+                        })
+                    })
+                    .collect();
+                if let Some((ids, out)) = first {
+                    for (slot, &id) in out.iter_mut().zip(ids) {
+                        *slot = eval_type_line_flags(ctx_ref.text(id), re);
+                    }
+                }
+                for handle in handles {
+                    handle.join().unwrap();
+                }
+            }
+            new_art_handle.map_or_else(Vec::new, |h| h.join().unwrap())
+        })
+    };
+    let mut tl_flags = vec![0u16; string_count];
+    for (&id, &mask) in tl_ids.iter().zip(&tl_masks) {
+        tl_flags[id as usize] = mask;
     }
     ctx.tl_flags = tl_flags;
+    ctx.new_art_bits = new_art_bits;
 
     let mut leader_bits = vec![0u64; words];
     let mut background_bits = vec![0u64; words];
     let mut planeswalker_bits = vec![0u64; words];
-    for i in 0..n {
-        let tf = ctx.tl(i);
-        let is_legendary = tf & TL_LEGENDARY_FRONT != 0;
-        if is_legendary && tf & TL_BACKGROUND_FRONT != 0 {
-            set_bit(&mut background_bits, i);
-        }
-        if extra.meld_role[i] != MELD_RESULT {
-            if tf & TL_PLANESWALKER_FRONT != 0 {
-                set_bit(&mut planeswalker_bits, i);
+    let fill_commander_chunk = |word_start: usize,
+                                leader: &mut [u64],
+                                background: &mut [u64],
+                                planeswalker: &mut [u64]| {
+        let row_start = word_start * 64;
+        let row_end = ((word_start + leader.len()) * 64).min(n);
+        for i in row_start..row_end {
+            let local = i - row_start;
+            let tf = ctx.tl(i);
+            let is_legendary = tf & TL_LEGENDARY_FRONT != 0;
+            if is_legendary && tf & TL_BACKGROUND_FRONT != 0 {
+                set_bit(background, local);
             }
-            let mut is_leader = is_legendary
-                && (tf & TL_CREATURE_FRONT != 0
-                    || (tf & TL_VEHICLE_FRONT != 0 && ctx.face_power_first_not_null(i)));
-            if !is_leader {
-                // Fast CiFinder pre-filter before allocating joined text or running regex engine.
-                let faces = ctx.tuple_ids(c.p_f_tilde[i]);
-                let maybe_says = faces.iter().any(|&id| {
-                    contains_pg_ilike(
-                        &re.ci_says_commander,
-                        "can be your commander",
-                        id,
-                        ctx.text(id),
-                        &c.str_flags,
-                    )
-                });
-                let maybe_off = is_legendary
-                    && faces.iter().any(|&id| {
+            if extra.meld_role[i] != MELD_RESULT {
+                if tf & TL_PLANESWALKER_FRONT != 0 {
+                    set_bit(planeswalker, local);
+                }
+                let mut is_leader = is_legendary
+                    && (tf & TL_CREATURE_FRONT != 0
+                        || (tf & TL_VEHICLE_FRONT != 0 && ctx.face_power_first_not_null(i)));
+                if !is_leader {
+                    // Fast CiFinder pre-filter before allocating joined text or running regex engine.
+                    let faces = ctx.tuple_ids(c.p_f_tilde[i]);
+                    let maybe_says = faces.iter().any(|&id| {
                         contains_pg_ilike(
-                            &re.ci_off_battlefield,
-                            "isn't on the battlefield",
+                            &re.ci_says_commander,
+                            "can be your commander",
                             id,
                             ctx.text(id),
                             &c.str_flags,
                         )
                     });
-                if maybe_says || maybe_off {
-                    let tilde = ctx.joined_tuple(c.p_f_tilde[i]);
-                    if (maybe_off && pg_match(&re.creature_off_battlefield, &tilde))
-                        || (maybe_says && pg_match(&re.says_commander, &tilde))
-                    {
-                        is_leader = true;
+                    let maybe_off = is_legendary
+                        && faces.iter().any(|&id| {
+                            contains_pg_ilike(
+                                &re.ci_off_battlefield,
+                                "isn't on the battlefield",
+                                id,
+                                ctx.text(id),
+                                &c.str_flags,
+                            )
+                        });
+                    if maybe_says || maybe_off {
+                        let tilde = ctx.joined_tuple(c.p_f_tilde[i]);
+                        if (maybe_off && pg_match(&re.creature_off_battlefield, &tilde))
+                            || (maybe_says && pg_match(&re.says_commander, &tilde))
+                        {
+                            is_leader = true;
+                        }
                     }
                 }
-            }
-            if is_leader {
-                set_bit(&mut leader_bits, i);
+                if is_leader {
+                    set_bit(leader, local);
+                }
             }
         }
+    };
+    if jobs <= 1 || words < 64 {
+        fill_commander_chunk(
+            0,
+            &mut leader_bits,
+            &mut background_bits,
+            &mut planeswalker_bits,
+        );
+    } else {
+        let workers = jobs.min(words.div_ceil(64));
+        let step = words.div_ceil(workers);
+        std::thread::scope(|scope| {
+            let mut l_chunks = leader_bits.chunks_mut(step);
+            let mut b_chunks = background_bits.chunks_mut(step);
+            let mut p_chunks = planeswalker_bits.chunks_mut(step);
+            let first = l_chunks
+                .next()
+                .zip(b_chunks.next())
+                .zip(p_chunks.next())
+                .map(|((l, b), p)| (0usize, l, b, p));
+            let handles: Vec<_> = l_chunks
+                .zip(b_chunks)
+                .zip(p_chunks)
+                .enumerate()
+                .map(|(chunk_idx, ((l, b), p))| {
+                    let word_start = (chunk_idx + 1) * step;
+                    scope.spawn(move || fill_commander_chunk(word_start, l, b, p))
+                })
+                .collect();
+            if let Some((word_start, l, b, p)) = first {
+                fill_commander_chunk(word_start, l, b, p);
+            }
+            for handle in handles {
+                handle.join().unwrap();
+            }
+        });
     }
     ctx.leader_bits = leader_bits;
     ctx.background_bits = background_bits;
     ctx.planeswalker_bits = planeswalker_bits;
 
-    let need_new_art = plan
-        .terms
-        .iter()
-        .any(|t| t.native && matches!(t.key.as_str(), "new|:|art" | "new|:|artist"));
-    if need_new_art {
-        ctx.new_art_bits = ctx.first_with(false, |i| {
-            let start = c.p_illus_off[i] as usize;
-            let end = c.p_illus_off[i + 1] as usize;
-            (start < end).then(|| c.p_illus_items[start])
-        });
-    }
-
     // Precompute game string IDs and rarity table.
     let rarities = ["common", "uncommon", "rare", "special", "mythic", "bonus"];
 
-    for (k, term) in plan.terms.iter().enumerate() {
-        if !term.native {
-            continue;
+    if jobs <= 1 || words == 0 {
+        for (k, term) in plan.terms.iter().enumerate() {
+            if !term.native {
+                continue;
+            }
+            let out = &mut closed_true[k * words..(k + 1) * words];
+            eval_term(&ctx, &term.key, &rarities, out)?;
         }
-        let out = &mut closed_true[k * words..(k + 1) * words];
-        eval_term(&ctx, &term.key, &rarities, out)?;
+        return Ok(());
+    }
+
+    let mut slots: Vec<(usize, &str, Mutex<&mut [u64]>)> = plan
+        .terms
+        .iter()
+        .zip(closed_true[..plan.terms.len() * words].chunks_exact_mut(words))
+        .enumerate()
+        .filter(|(_, (term, _))| term.native)
+        .map(|(k, (term, slice))| (k, term.key.as_str(), Mutex::new(slice)))
+        .collect();
+    slots.sort_by_key(|&(k, key, _)| (term_priority(key), k));
+
+    let next = AtomicUsize::new(0);
+    let first_err: Mutex<Option<(usize, Error)>> = Mutex::new(None);
+    let workers = jobs.min(slots.len());
+    let work = || {
+        loop {
+            let idx = next.fetch_add(1, AtomicOrdering::Relaxed);
+            let Some((term_idx, key, slice_lock)) = slots.get(idx) else {
+                break;
+            };
+            let mut out = slice_lock.lock().unwrap();
+            if let Err(err) = eval_term(&ctx, key, &rarities, &mut out) {
+                let mut guard = first_err.lock().unwrap();
+                if guard.as_ref().is_none_or(|&(prev, _)| *term_idx < prev) {
+                    *guard = Some((*term_idx, err));
+                }
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..workers {
+            scope.spawn(work);
+        }
+        work();
+    });
+    if let Some((_, err)) = first_err.into_inner().unwrap() {
+        return Err(err);
     }
     Ok(())
 }
@@ -2201,5 +2396,315 @@ mod tests {
         assert!(is_ff_promo("ffxiv"));
         assert!(!is_ff_promo("ff"));
         assert!(!is_ff_promo("ff14"));
+    }
+
+    #[test]
+    fn parallel_compute_ranks_matches_serial_with_nulls_and_ties() {
+        use crate::intern::Strings;
+        use crate::testing::blank_sections;
+
+        let n = 1500;
+        let mut strings = Strings::default();
+        let names = ["Alpha", "Beta", "Gamma", "Delta"];
+        let folded = ["alpha", "beta", "gamma", "delta"];
+        let artists = ["alice", "bob", "carol"];
+        let sets = ["lea", "m10", "znr"];
+        let cns = ["1", "01", "2", "10", "10a", "★", "10-b", "002"];
+
+        let name_ids: Vec<i32> = names.iter().map(|s| strings.intern(s)).collect();
+        let folded_ids: Vec<i32> = folded.iter().map(|s| strings.intern(s)).collect();
+        let artist_ids: Vec<i32> = artists.iter().map(|s| strings.intern(s)).collect();
+        let set_ids: Vec<i32> = sets.iter().map(|s| strings.intern(s)).collect();
+        let cn_ids_raw: Vec<i32> = cns.iter().map(|s| strings.intern(s)).collect();
+        let (str_bytes, str_off, new_id) = strings.sorted();
+        let map = |id: i32| new_id[id as usize] as i32;
+
+        let (mut card, _) = blank_sections(n);
+        for i in 0..n {
+            card.p_name[i] = if i % 19 == 0 {
+                -1
+            } else {
+                map(name_ids[i % name_ids.len()])
+            };
+            card.p_folded_name[i] = if i % 23 == 0 {
+                -1
+            } else {
+                map(folded_ids[(i * 3) % folded_ids.len()])
+            };
+            card.p_folded_artist[i] = if i % 7 == 0 {
+                -1
+            } else {
+                map(artist_ids[(i * 5) % artist_ids.len()])
+            };
+            card.p_set_code[i] = if i % 17 == 0 {
+                -1
+            } else {
+                map(set_ids[(i * 2) % set_ids.len()])
+            };
+            card.p_collector_number[i] = if i % 11 == 0 {
+                -1
+            } else {
+                map(cn_ids_raw[(i * 7) % cn_ids_raw.len()])
+            };
+        }
+
+        let (r1, cn1) = compute_ranks(&card, &str_bytes, &str_off, 1);
+        let (r2, cn2) = compute_ranks(&card, &str_bytes, &str_off, 2);
+        let (r4, cn4) = compute_ranks(&card, &str_bytes, &str_off, 4);
+        assert_eq!(
+            (&r1.name, &r1.setnum, &r1.artist, &cn1),
+            (&r2.name, &r2.setnum, &r2.artist, &cn2)
+        );
+        assert_eq!(
+            (&r1.name, &r1.setnum, &r1.artist, &cn1),
+            (&r4.name, &r4.setnum, &r4.artist, &cn4)
+        );
+
+        // Verify artist NULLs remain -1 and non-nulls start at 1.
+        for i in 0..n {
+            if card.p_folded_artist[i] < 0 {
+                assert_eq!(r1.artist[i], -1);
+            } else {
+                assert!(r1.artist[i] >= 1);
+            }
+        }
+        // Verify setnum_rank respects numeric collector ordering ("2" < "10", "01" < "2", digits < "★" < NULL).
+        let id_of = |s: &str| pool_find(&str_off, &str_bytes, s.as_bytes()).unwrap();
+        let rank_of = |set: &str, cn: Option<&str>| {
+            let sid = id_of(set);
+            let cid = cn.map_or(-1, id_of);
+            (0..n)
+                .find(|&i| card.p_set_code[i] == sid && card.p_collector_number[i] == cid)
+                .map(|i| r1.setnum[i])
+                .unwrap()
+        };
+        assert!(rank_of("lea", Some("01")) < rank_of("lea", Some("1")));
+        assert!(rank_of("lea", Some("1")) < rank_of("lea", Some("2")));
+        assert!(rank_of("lea", Some("2")) < rank_of("lea", Some("10")));
+        assert!(rank_of("lea", Some("10")) < rank_of("lea", Some("10-b")));
+        assert!(rank_of("lea", Some("10a")) < rank_of("lea", Some("★")));
+        assert!(rank_of("lea", Some("★")) < rank_of("lea", None));
+        assert!(rank_of("lea", None) < rank_of("m10", Some("01")));
+    }
+
+    #[test]
+    fn parallel_fill_native_closed_matches_serial_and_errors_deterministically() {
+        use crate::intern::Strings;
+        use crate::plan::{Plan, Queries, StockQueries, Term};
+        use crate::testing::blank_sections;
+
+        let n: usize = 4200;
+        let words = n.div_ceil(64);
+        let mut strings = Strings::default();
+        let tl_creature = strings.intern("Legendary Creature — Elf Wizard");
+        let tl_land = strings.intern("Basic Land — Forest");
+        let tl_pw = strings.intern("Legendary Planeswalker — Jace");
+        let tl_bg = strings.intern("Legendary Enchantment — Background");
+        let lay_normal = strings.intern("normal");
+        let lay_token = strings.intern("token");
+        let cn_1 = strings.intern("1");
+        let cn_2 = strings.intern("2");
+        let artist_a = strings.intern("artist a");
+        let kw_empty = strings.intern("||");
+        let kw_partner = strings.intern("|partner|flying|");
+        let (str_bytes, str_off, new_id) = strings.sorted();
+        let m = |id: i32| new_id[id as usize] as i32;
+
+        let (mut card, _) = blank_sections(n);
+        card.str_flags = vec![0u8; str_off.len() - 1];
+        card.card_key = (0..100u32).map(|k| [k as u8; 16]).collect();
+        card.card_sets = vec![1; 100];
+        card.bits_shown = vec![u64::MAX; words];
+        let mut extra = ExtraPrintingData::with_capacity(n);
+        let f_2015 = extra.frames.intern("2015");
+        let f_1997 = extra.frames.intern("1997");
+        let modern_bit = format_bit("modern").unwrap();
+        let cmd_bit = format_bit("commander").unwrap();
+        for i in 0..n {
+            card.p_card[i] = (i % 100) as u32;
+            card.p_type_line[i] = match i % 4 {
+                0 => m(tl_creature),
+                1 => m(tl_land),
+                2 => m(tl_pw),
+                _ => m(tl_bg),
+            };
+            card.p_layout[i] = if i % 10 == 0 {
+                m(lay_token)
+            } else {
+                m(lay_normal)
+            };
+            card.p_collector_number[i] = if i % 2 == 0 { m(cn_1) } else { m(cn_2) };
+            card.p_folded_artist[i] = if i % 3 == 0 { m(artist_a) } else { -1 };
+            card.p_folded_keywords[i] = if i % 5 == 0 {
+                m(kw_partner)
+            } else {
+                m(kw_empty)
+            };
+            card.p_rarity_place[i] = (i % 6) as i32 + 1;
+            card.p_price_nonfoil[i] = ((i % 7) * 100) as i64;
+            card.p_released[i] = 2020_0101 + (i % 5) as i32;
+            card.p_illus_off[i] = i as u32;
+            card.p_illus_items.push((i % 20) as u32);
+            extra.flags.push(if i % 2 == 0 {
+                FLAG_FOIL_TEST
+            } else {
+                FLAG_REPRINT
+            });
+            extra.frame.push(if i % 2 == 0 { f_2015 } else { f_1997 });
+            extra.security_stamp.push(u16::MAX);
+            extra.meld_role.push(MELD_NONE);
+            extra.face_layouts.push(0);
+            extra.frame_effects.push(0);
+            extra.promo_off.push(0);
+            extra.present_fields.push(0);
+            extra
+                .legalities_legal
+                .push(if i % 3 == 0 { modern_bit } else { 0 });
+            extra
+                .legalities_banned
+                .push(if i % 11 == 0 { cmd_bit } else { 0 });
+            extra.legalities_restricted.push(0);
+        }
+        card.p_illus_off[n] = n as u32;
+        const FLAG_FOIL_TEST: u32 = FLAG_FINISH_FOIL | FLAG_FULL_ART;
+
+        let keys = [
+            "f|:|modern",
+            "r|:|rare",
+            "r|>=|mythic",
+            "frame|:|new",
+            "cheapest|:|usd",
+            "new|:|art",
+            "new|:|artist",
+            "new|:|frame",
+            "is|:|foil",
+            "is|:|reprint",
+            "is|:|permanent",
+            "is|:|historic",
+            "is|:|spell",
+            "is|:|party",
+            "is|:|commander",
+            "is|:|oathbreaker",
+            "is|:|partner",
+            "is|:|token",
+        ];
+        let plan = Plan {
+            version: 1,
+            fallback_time_zone: "UTC".into(),
+            hidden_tags: Vec::new(),
+            land_lists: HashMap::new(),
+            queries: Queries {
+                printing_ids: String::new(),
+                printings: String::new(),
+                sets: String::new(),
+                card_prices: String::new(),
+                printing_ranks: String::new(),
+                print_counts: String::new(),
+                illustration_counts: String::new(),
+                digital_printings: None,
+                keywords: String::new(),
+                card_types: String::new(),
+                tags: String::new(),
+                taggings: String::new(),
+                card_names: String::new(),
+                name_words: String::new(),
+                name_word_keys: String::new(),
+                name_keys: String::new(),
+                stock: StockQueries {
+                    shops: String::new(),
+                    lines: String::new(),
+                },
+            },
+            terms: keys
+                .iter()
+                .map(|&k| Term {
+                    key: k.into(),
+                    sql: String::new(),
+                    native: true,
+                })
+                .collect(),
+        };
+        let sets = Sets {
+            id: Vec::new(),
+            code: Vec::new(),
+            name: Vec::new(),
+            squashed: Vec::new(),
+            kind: Vec::new(),
+            released: Vec::new(),
+            block_code: Vec::new(),
+            parent: Vec::new(),
+            promo: Vec::new(),
+            promo_like: Vec::new(),
+            current: Vec::new(),
+            held_alone: Vec::new(),
+        };
+
+        let run = |jobs: usize| {
+            let mut truths = vec![0u64; plan.terms.len() * words];
+            fill_native_closed(
+                &card,
+                &str_bytes,
+                &str_off,
+                &[],
+                &[0],
+                &[],
+                &[0],
+                &sets,
+                &extra,
+                &plan,
+                &mut truths,
+                jobs,
+            )
+            .unwrap();
+            truths
+        };
+        let t1 = run(1);
+        let t2 = run(2);
+        let t4 = run(4);
+        assert_eq!(t1, t2);
+        assert_eq!(t1, t4);
+
+        // Multiple invalid keys must deterministically report the earliest term's error.
+        let mut bad_plan = plan;
+        bad_plan.terms[1].key = "bogus_first|:|x".into();
+        bad_plan.terms[10].key = "bogus_second|:|y".into();
+        let mut bad_truths = vec![0u64; bad_plan.terms.len() * words];
+        let err = fill_native_closed(
+            &card,
+            &str_bytes,
+            &str_off,
+            &[],
+            &[0],
+            &[],
+            &[0],
+            &sets,
+            &extra,
+            &bad_plan,
+            &mut bad_truths,
+            4,
+        )
+        .unwrap_err();
+        assert!(err.0.contains("bogus_first"), "{err}");
+
+        // Out-of-range type_line string ID returns a clean error instead of panicking.
+        let mut oob_card = card;
+        oob_card.p_type_line[0] = (str_off.len() - 1) as i32;
+        let mut oob_truths = vec![0u64; bad_plan.terms.len() * words];
+        let oob_err = fill_native_closed(
+            &oob_card,
+            &str_bytes,
+            &str_off,
+            &[],
+            &[0],
+            &[],
+            &[0],
+            &sets,
+            &extra,
+            &bad_plan,
+            &mut oob_truths,
+            4,
+        )
+        .unwrap_err();
+        assert!(oob_err.0.contains("out of bounds"), "{oob_err}");
     }
 }

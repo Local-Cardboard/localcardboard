@@ -1,3 +1,6 @@
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
@@ -38,11 +41,75 @@ fn ascending<T: Ord>(name: &str, items: &[T]) -> Result<()> {
     Ok(())
 }
 
-/// The texts of a string pool.
-fn pooled<'a>(off: &[u32], bytes: &'a [u8]) -> Vec<&'a [u8]> {
-    off.windows(2)
-        .map(|w| &bytes[w[0] as usize..w[1] as usize])
-        .collect()
+/// Checks that a string pool's entries are strictly ascending in byte order without
+/// allocating a `Vec<&[u8]>`.
+fn ascending_pool(name: &str, off: &[u32], bytes: &[u8]) -> Result<()> {
+    let mut windows = off.windows(2);
+    let Some(first) = windows.next() else {
+        return Ok(());
+    };
+    let mut prev = &bytes[first[0] as usize..first[1] as usize];
+    for w in windows {
+        let cur = &bytes[w[0] as usize..w[1] as usize];
+        if prev >= cur {
+            bail!("{name} isn't strictly ascending");
+        }
+        prev = cur;
+    }
+    Ok(())
+}
+
+/// Checks one chunk `[start..end)` of the `str` pool for strict ascending byte order
+/// (including the boundary pair `(end - 1, end)` when `end < total`) and valid UTF-8.
+/// Returns `(not_ascending, first_bad_utf8_index)`.
+fn check_str_chunk(
+    off: &[u32],
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    total: usize,
+) -> (bool, Option<usize>) {
+    let mut first_bad_utf8 = None;
+    let mut windows = off[start..=end].windows(2);
+    let Some(first_w) = windows.next() else {
+        return (false, None);
+    };
+    let mut prev = &bytes[first_w[0] as usize..first_w[1] as usize];
+    if std::str::from_utf8(prev).is_err() {
+        first_bad_utf8 = Some(start);
+    }
+    for (offset, w) in windows.enumerate() {
+        let cur = &bytes[w[0] as usize..w[1] as usize];
+        if prev >= cur {
+            return (true, None);
+        }
+        if first_bad_utf8.is_none() && std::str::from_utf8(cur).is_err() {
+            first_bad_utf8 = Some(start + 1 + offset);
+        }
+        prev = cur;
+    }
+    if end < total {
+        let next = &bytes[off[end] as usize..off[end + 1] as usize];
+        if prev >= next {
+            return (true, None);
+        }
+    }
+    (false, first_bad_utf8)
+}
+
+fn finish_str_checks(off: &[u32], bytes: &[u8], chunks: &[(bool, Option<usize>)]) -> Result<()> {
+    if chunks.iter().any(|&(not_asc, _)| not_asc) {
+        bail!("str isn't strictly ascending");
+    }
+    if let Some(bad_idx) = chunks.iter().find_map(|&(_, bad)| bad) {
+        let bad = &bytes[off[bad_idx] as usize..off[bad_idx + 1] as usize];
+        bail!("string {:?} isn't UTF-8", String::from_utf8_lossy(bad));
+    }
+    Ok(())
+}
+
+fn check_jobs() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
 }
 
 fn zero_tail(name: &str, bits: &[u64], rows: usize, items: usize) -> Result<()> {
@@ -150,18 +217,22 @@ fn check_suggest(card: &CardView) -> Result<()> {
     }
     ascending("sug.word", card.sug_word)?;
     ascending("sug.run.keys", card.sug_run_keys)?;
-    let stripped: Vec<_> = card
+    if card
         .sug_stripped_text
-        .iter()
-        .zip(card.sug_stripped_rank)
-        .collect();
-    ascending("sug.stripped", &stripped)?;
-    let acronyms: Vec<_> = card
+        .windows(2)
+        .zip(card.sug_stripped_rank.windows(2))
+        .any(|(t, r)| (t[0], r[0]) >= (t[1], r[1]))
+    {
+        bail!("sug.stripped isn't strictly ascending");
+    }
+    if card
         .sug_acronym_text
-        .iter()
-        .zip(card.sug_acronym_rank)
-        .collect();
-    ascending("sug.acronym", &acronyms)?;
+        .windows(2)
+        .zip(card.sug_acronym_rank.windows(2))
+        .any(|(t, r)| (t[0], r[0]) >= (t[1], r[1]))
+    {
+        bail!("sug.acronym isn't strictly ascending");
+    }
     below("sug.acronym.spoken", card.sug_acronym_spoken, 2, false)?;
     rising_runs("sug.word.ranks", card.sug_word_off, card.sug_word_ranks)?;
     rising_runs("sug.run.ranks", card.sug_run_off, card.sug_run_ranks)?;
@@ -175,38 +246,65 @@ fn check_suggest(card: &CardView) -> Result<()> {
         card.sug_name_key_off,
         card.sug_name_key_items,
     )?;
-    let low = |items: &[u32]| {
-        items
-            .iter()
-            .map(|&i| (i & 0xFFFF) as u16)
-            .collect::<Vec<_>>()
-    };
-    below(
-        "sug.word_key.items",
-        &low(card.sug_word_key_items),
-        words as u64,
-        false,
-    )?;
-    below(
-        "sug.name_key.items",
-        &low(card.sug_name_key_items),
-        names as u64,
-        false,
-    )?;
+    if let Some(bad) = card
+        .sug_word_key_items
+        .iter()
+        .map(|&i| (i & 0xFFFF) as u16)
+        .find(|&v| usize::from(v) >= words)
+    {
+        bail!("sug.word_key.items holds {bad}, which indexes none of its {words} rows");
+    }
+    if let Some(bad) = card
+        .sug_name_key_items
+        .iter()
+        .map(|&i| (i & 0xFFFF) as u16)
+        .find(|&v| usize::from(v) >= names)
+    {
+        bail!("sug.name_key.items holds {bad}, which indexes none of its {names} rows");
+    }
+    Ok(())
+}
+
+/// Checks that every `p.sid` UUID is unique. Uses 256-way first-byte radix bucketing
+/// on large tables so each bucket fits in L1 cache.
+fn check_unique_sids(sids: &[[u8; 16]]) -> Result<()> {
+    if sids.len() < 4096 {
+        let mut sorted = sids.to_vec();
+        sorted.sort_unstable();
+        return ascending("p.sid, once sorted,", &sorted);
+    }
+    let mut counts = [0usize; 256];
+    for sid in sids {
+        counts[sid[0] as usize] += 1;
+    }
+    let mut buckets: Vec<Vec<[u8; 16]>> = counts.iter().map(|&n| Vec::with_capacity(n)).collect();
+    for &sid in sids {
+        buckets[sid[0] as usize].push(sid);
+    }
+    for mut bucket in buckets {
+        if bucket.len() > 1 {
+            bucket.sort_unstable();
+            if bucket.windows(2).any(|w| w[0] == w[1]) {
+                bail!("p.sid, once sorted, isn't strictly ascending");
+            }
+        }
+    }
     Ok(())
 }
 
 /// Checks that each printing is listed once and lies where builder::order puts it.
 fn check_order(card: &CardView) -> Result<()> {
-    let mut sids = card.p_sid.to_vec();
-    sids.sort_unstable();
-    ascending("p.sid, once sorted,", &sids)?;
-    let (mut before, mut seen) = (None, vec![false; card.card_rank.len()]);
+    check_unique_sids(card.p_sid)?;
+    let cards = card.card_rank.len();
+    let (mut before, mut seen) = (None, vec![false; cards]);
     for run in card.p_card.chunk_by(|a, b| a == b).scan(0, |at, run| {
         *at += run.len();
         Some(*at - run.len()..*at)
     }) {
         let id = card.p_card[run.start] as usize;
+        if id >= cards {
+            bail!("p.card holds {id}, which indexes none of its {cards} rows");
+        }
         if std::mem::replace(&mut seen[id], true) {
             bail!("card {id}'s printings aren't together");
         }
@@ -264,98 +362,7 @@ pub fn check_stock_tail(
     })
 }
 
-fn check_card_part(counts: &Counts, card: &CardView) -> Result<()> {
-    let (n, words) = (counts.printings as usize, counts.words as usize);
-    if words != n.div_ceil(64) {
-        bail!("{words} words don't hold {n} printings");
-    }
-    for (name, len) in card.lengths() {
-        let want = match name {
-            "p.illus_off" => Some(n + 1),
-            _ if is_printing_column(name) => Some(n),
-            _ if name.starts_with("bits.") => Some(words),
-            "card.key" | "card.rank" | "card.prints" | "card.paper_prints" | "card.sets"
-            | "card.paper_sets" | "card.illustrations" => Some(counts.cards as usize),
-            "tag.id" => Some(counts.tags as usize),
-            "closed.true" => Some(counts.closed_terms as usize * words),
-            "closed.null_index" => Some(counts.closed_terms as usize),
-            "closed.null" => Some(counts.closed_with_nulls as usize * words),
-            "str.flags" => Some(counts.strings as usize),
-            _ if name.starts_with("name.") => Some(counts.names as usize),
-            _ => None,
-        };
-        if let Some(want) = want
-            && want != len
-        {
-            bail!("section {name} holds {len} items, not {want}");
-        }
-    }
-    for (name, off, items) in [
-        ("str", card.str_off, card.str_bytes.len()),
-        ("tup", card.tup_off, card.tup_items.len()),
-        ("ntup", card.ntup_off, card.ntup_items.len()),
-        ("p.illus", card.p_illus_off, card.p_illus_items.len()),
-        ("row", card.row_off, card.row_json.len()),
-        ("image", card.image_off, card.image_json.len()),
-        (
-            "illus.print",
-            card.illus_print_off,
-            card.illus_print_items.len(),
-        ),
-        ("cn", card.cn_off, card.cn_bytes.len()),
-        ("tag.name", card.tag_name_off, card.tag_name_items.len()),
-        ("tag.child", card.tag_child_off, card.tag_child_items.len()),
-        ("tag.card", card.tag_card_off, card.tag_card_items.len()),
-        ("tag.illus", card.tag_illus_off, card.tag_illus_items.len()),
-        (
-            "idx.folded_names",
-            card.idx_folded_names_off,
-            card.idx_folded_names_items.len(),
-        ),
-        ("types", card.types_off, card.types_bytes.len()),
-        ("stats", card.stats_off, card.stats_values.len()),
-        ("names", card.names_off, card.names_bytes.len()),
-        ("flavors", card.flavors_off, card.flavors_bytes.len()),
-        ("oracle", card.oracle_off, card.oracle_bytes.len()),
-        (
-            "oracle.trigram",
-            card.oracle_trigram_off,
-            card.oracle_trigram_items.len(),
-        ),
-    ] {
-        offsets(name, off, items)?;
-    }
-    for (name, off, rows) in [
-        ("str.off", card.str_off, counts.strings as usize),
-        ("tup.off", card.tup_off, counts.tuples as usize),
-        ("ntup.off", card.ntup_off, counts.number_tuples as usize),
-        (
-            "illus.print_off",
-            card.illus_print_off,
-            counts.illustrations as usize,
-        ),
-        ("cn.off", card.cn_off, card.cn_ids.len()),
-        ("row.off", card.row_off, n),
-        ("image.off", card.image_off, n),
-        ("tag.name_off", card.tag_name_off, card.tag_name_keys.len()),
-        ("tag.child_off", card.tag_child_off, counts.tags as usize),
-        ("tag.card_off", card.tag_card_off, counts.tags as usize),
-        ("tag.illus_off", card.tag_illus_off, counts.tags as usize),
-        (
-            "idx.folded_names.off",
-            card.idx_folded_names_off,
-            card.idx_folded_names_keys.len(),
-        ),
-    ] {
-        if off.len() != rows + 1 {
-            bail!("{name} holds {} offsets for {rows} rows", off.len());
-        }
-    }
-    let strings = pooled(card.str_off, card.str_bytes);
-    ascending("str", &strings)?;
-    if let Some(bad) = strings.iter().find(|s| std::str::from_utf8(s).is_err()) {
-        bail!("string {:?} isn't UTF-8", String::from_utf8_lossy(bad));
-    }
+fn check_card_columns(counts: &Counts, card: &CardView, n: usize) -> Result<()> {
     ascending("tag.id", card.tag_id)?;
     ascending("tag.name_keys", card.tag_name_keys)?;
     ascending("idx.folded_names.keys", card.idx_folded_names_keys)?;
@@ -470,9 +477,202 @@ fn check_card_part(counts: &Counts, card: &CardView) -> Result<()> {
     ] {
         zero_tail(name, bits, rows, items)?;
     }
-    check_order(card)?;
-    check_card_terms(card, n)?;
-    check_suggest(card)
+    Ok(())
+}
+
+fn check_card_part(counts: &Counts, card: &CardView) -> Result<()> {
+    check_card_part_with_jobs(counts, card, check_jobs())
+}
+
+fn check_card_part_with_jobs(counts: &Counts, card: &CardView, jobs: usize) -> Result<()> {
+    let (n, words) = (counts.printings as usize, counts.words as usize);
+    if words != n.div_ceil(64) {
+        bail!("{words} words don't hold {n} printings");
+    }
+    for (name, len) in card.lengths() {
+        let want = match name {
+            "p.illus_off" => Some(n + 1),
+            _ if is_printing_column(name) => Some(n),
+            _ if name.starts_with("bits.") => Some(words),
+            "card.key" | "card.rank" | "card.prints" | "card.paper_prints" | "card.sets"
+            | "card.paper_sets" | "card.illustrations" => Some(counts.cards as usize),
+            "tag.id" => Some(counts.tags as usize),
+            "closed.true" => Some(counts.closed_terms as usize * words),
+            "closed.null_index" => Some(counts.closed_terms as usize),
+            "closed.null" => Some(counts.closed_with_nulls as usize * words),
+            "str.flags" => Some(counts.strings as usize),
+            _ if name.starts_with("name.") => Some(counts.names as usize),
+            _ => None,
+        };
+        if let Some(want) = want
+            && want != len
+        {
+            bail!("section {name} holds {len} items, not {want}");
+        }
+    }
+    for (name, off, items) in [
+        ("str", card.str_off, card.str_bytes.len()),
+        ("tup", card.tup_off, card.tup_items.len()),
+        ("ntup", card.ntup_off, card.ntup_items.len()),
+        ("p.illus", card.p_illus_off, card.p_illus_items.len()),
+        ("row", card.row_off, card.row_json.len()),
+        ("image", card.image_off, card.image_json.len()),
+        (
+            "illus.print",
+            card.illus_print_off,
+            card.illus_print_items.len(),
+        ),
+        ("cn", card.cn_off, card.cn_bytes.len()),
+        ("tag.name", card.tag_name_off, card.tag_name_items.len()),
+        ("tag.child", card.tag_child_off, card.tag_child_items.len()),
+        ("tag.card", card.tag_card_off, card.tag_card_items.len()),
+        ("tag.illus", card.tag_illus_off, card.tag_illus_items.len()),
+        (
+            "idx.folded_names",
+            card.idx_folded_names_off,
+            card.idx_folded_names_items.len(),
+        ),
+        ("types", card.types_off, card.types_bytes.len()),
+        ("stats", card.stats_off, card.stats_values.len()),
+        ("names", card.names_off, card.names_bytes.len()),
+        ("flavors", card.flavors_off, card.flavors_bytes.len()),
+        ("oracle", card.oracle_off, card.oracle_bytes.len()),
+        (
+            "oracle.trigram",
+            card.oracle_trigram_off,
+            card.oracle_trigram_items.len(),
+        ),
+    ] {
+        offsets(name, off, items)?;
+    }
+    for (name, off, rows) in [
+        ("str.off", card.str_off, counts.strings as usize),
+        ("tup.off", card.tup_off, counts.tuples as usize),
+        ("ntup.off", card.ntup_off, counts.number_tuples as usize),
+        (
+            "illus.print_off",
+            card.illus_print_off,
+            counts.illustrations as usize,
+        ),
+        ("cn.off", card.cn_off, card.cn_ids.len()),
+        ("row.off", card.row_off, n),
+        ("image.off", card.image_off, n),
+        ("tag.name_off", card.tag_name_off, card.tag_name_keys.len()),
+        ("tag.child_off", card.tag_child_off, counts.tags as usize),
+        ("tag.card_off", card.tag_card_off, counts.tags as usize),
+        ("tag.illus_off", card.tag_illus_off, counts.tags as usize),
+        (
+            "idx.folded_names.off",
+            card.idx_folded_names_off,
+            card.idx_folded_names_keys.len(),
+        ),
+    ] {
+        if off.len() != rows + 1 {
+            bail!("{name} holds {} offsets for {rows} rows", off.len());
+        }
+    }
+
+    let str_count = card.str_off.len() - 1;
+    if jobs <= 1 || (n < 1024 && str_count < 4096) {
+        let str_res = check_str_chunk(card.str_off, card.str_bytes, 0, str_count, str_count);
+        finish_str_checks(card.str_off, card.str_bytes, &[str_res])?;
+        check_card_columns(counts, card, n)?;
+        check_order(card)?;
+        check_card_terms(card, n)?;
+        return check_suggest(card);
+    }
+
+    enum Task {
+        Terms,
+        Order,
+        Columns,
+        Suggest,
+        StrChunk(usize, usize, usize),
+    }
+
+    let str_chunks = if str_count == 0 {
+        0
+    } else {
+        jobs.min(str_count.div_ceil(4096)).max(1)
+    };
+    let str_step = if str_chunks == 0 {
+        0
+    } else {
+        str_count.div_ceil(str_chunks)
+    };
+    let mut tasks = Vec::with_capacity(4 + str_chunks);
+    tasks.push(Task::Terms);
+    tasks.push(Task::Order);
+    for chunk_idx in 0..str_chunks {
+        let start = chunk_idx * str_step;
+        let end = (start + str_step).min(str_count);
+        if start < end {
+            tasks.push(Task::StrChunk(chunk_idx, start, end));
+        }
+    }
+    tasks.push(Task::Columns);
+    tasks.push(Task::Suggest);
+
+    let str_chunk_count = tasks
+        .iter()
+        .filter(|t| matches!(t, Task::StrChunk(..)))
+        .count();
+    let str_results: Vec<OnceLock<(bool, Option<usize>)>> =
+        (0..str_chunk_count).map(|_| OnceLock::new()).collect();
+    let cols_res = OnceLock::new();
+    let order_res = OnceLock::new();
+    let terms_res = OnceLock::new();
+    let suggest_res = OnceLock::new();
+
+    let next = AtomicUsize::new(0);
+    let workers = jobs.min(tasks.len());
+    let work = || {
+        loop {
+            let idx = next.fetch_add(1, AtomicOrdering::Relaxed);
+            let Some(task) = tasks.get(idx) else {
+                break;
+            };
+            match *task {
+                Task::Terms => {
+                    let _ = terms_res.set(check_card_terms(card, n));
+                }
+                Task::Order => {
+                    let _ = order_res.set(check_order(card));
+                }
+                Task::Columns => {
+                    let _ = cols_res.set(check_card_columns(counts, card, n));
+                }
+                Task::Suggest => {
+                    let _ = suggest_res.set(check_suggest(card));
+                }
+                Task::StrChunk(chunk_idx, start, end) => {
+                    let _ = str_results[chunk_idx].set(check_str_chunk(
+                        card.str_off,
+                        card.str_bytes,
+                        start,
+                        end,
+                        str_count,
+                    ));
+                }
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..workers {
+            scope.spawn(work);
+        }
+        work();
+    });
+
+    let str_checked: Vec<(bool, Option<usize>)> = str_results
+        .into_iter()
+        .map(|cell| cell.into_inner().unwrap())
+        .collect();
+    finish_str_checks(card.str_off, card.str_bytes, &str_checked)?;
+    cols_res.into_inner().unwrap()?;
+    order_res.into_inner().unwrap()?;
+    terms_res.into_inner().unwrap()?;
+    suggest_res.into_inner().unwrap()
 }
 
 fn check_stock_part(counts: &Counts, stock: &StockView) -> Result<()> {
@@ -956,7 +1156,7 @@ fn check_card_terms(card: &CardView, printings: usize) -> Result<()> {
         bail!("names.off doesn't give each folded name its text");
     }
     check_postings("terms", &card.postings(), printings, &terms)?;
-    ascending("types", &pooled(card.types_off, card.types_bytes))?;
+    ascending_pool("types", card.types_off, card.types_bytes)?;
     if card.stats_off.len() != 5 {
         bail!("stats.off holds {} offsets, not 5", card.stats_off.len());
     }
@@ -988,9 +1188,13 @@ fn check_card_terms(card: &CardView, printings: usize) -> Result<()> {
 /// Checks what searches look listing terms up in.
 fn check_stock_terms(stock: &StockView) -> Result<()> {
     let lines = stock.stock_printing.len();
-    let langs = pooled(stock.stock_langs_off, stock.stock_langs_bytes);
-    ascending("stock.langs", &langs)?;
-    let terms = [usize::from(FINISH_ETCHED) + 1, langs.len()];
+    ascending_pool(
+        "stock.langs",
+        stock.stock_langs_off,
+        stock.stock_langs_bytes,
+    )?;
+    let langs = stock.stock_langs_off.len().saturating_sub(1);
+    let terms = [usize::from(FINISH_ETCHED) + 1, langs];
     check_postings("line_terms", &stock.postings(), lines, &terms)?;
     let priced = stock.priced_lines;
     below("priced.lines", priced, lines as u64, false)?;
@@ -1241,5 +1445,75 @@ mod tests {
             "bits.shown has stray bits past its 1 items"
         );
         assert!(zero_tail("bits.shown", &[u64::MAX], 1, 64).is_ok());
+    }
+
+    #[test]
+    fn parallel_str_pool_check_catches_chunk_boundary_order_and_utf8_errors() {
+        let mut bytes = Vec::new();
+        let mut off = vec![0u32];
+        let count = 10_000usize;
+        for i in 0..count {
+            let s = format!("s{i:06}");
+            bytes.extend_from_slice(s.as_bytes());
+            off.push(bytes.len() as u32);
+        }
+
+        let check_chunks = |off: &[u32], bytes: &[u8]| {
+            let total = off.len() - 1;
+            let step = total.div_ceil(4);
+            let results: Vec<_> = (0..4)
+                .map(|c| {
+                    let start = c * step;
+                    let end = (start + step).min(total);
+                    check_str_chunk(off, bytes, start, end, total)
+                })
+                .collect();
+            finish_str_checks(off, bytes, &results)
+        };
+        check_chunks(&off, &bytes).unwrap();
+
+        // Duplicate right across chunk 0 -> chunk 1 boundary (index 2499 and 2500).
+        let mut dup_bytes = bytes.clone();
+        let a = off[2499] as usize..off[2500] as usize;
+        let b = off[2500] as usize..off[2501] as usize;
+        let copied = dup_bytes[a].to_vec();
+        dup_bytes[b].copy_from_slice(&copied);
+        let err = check_chunks(&off, &dup_bytes).unwrap_err();
+        assert_eq!(err.0, "str isn't strictly ascending");
+
+        // Invalid UTF-8 in chunk 2 while still strictly ascending in bytes (0xff > 's').
+        let mut bad_utf8 = bytes.clone();
+        let last_start = off[count - 1] as usize;
+        bad_utf8[last_start] = 0xff;
+        let err = check_chunks(&off, &bad_utf8).unwrap_err();
+        assert!(err.0.contains("isn't UTF-8"), "{err}");
+
+        // Ascending error takes precedence over an earlier UTF-8 error in chunk 0.
+        let mut both_bad = dup_bytes;
+        let first_end = off[1] as usize;
+        both_bad[first_end - 1] = 0xff;
+        let err = check_chunks(&off, &both_bad).unwrap_err();
+        assert_eq!(err.0, "str isn't strictly ascending");
+    }
+
+    #[test]
+    fn parallel_check_card_part_matches_serial_on_large_snapshot() {
+        let (mut card, _) = empty_sections();
+        let count = 5000usize;
+        card.str_off = Vec::with_capacity(count + 1);
+        card.str_off.push(0);
+        for i in 0..count {
+            let s = format!("str{i:06}");
+            card.str_bytes.extend_from_slice(s.as_bytes());
+            card.str_off.push(card.str_bytes.len() as u32);
+        }
+        card.str_flags = vec![0; count];
+        let counts = Counts {
+            strings: count as u64,
+            ..Counts::default()
+        };
+        let view = card.view();
+        check_card_part_with_jobs(&counts, &view, 1).unwrap();
+        check_card_part_with_jobs(&counts, &view, 4).unwrap();
     }
 }

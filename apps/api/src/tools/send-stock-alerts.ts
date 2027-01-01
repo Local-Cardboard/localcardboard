@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { postWebhook, validateAlertUrl, type WebhookNotice } from "@/lib/alert-webhook";
 import {
   replaceFile,
   resolveStockHistory,
@@ -27,7 +28,7 @@ const MAX_CONCURRENT_SENDS = 8;
 
 // What leaves the server, in the fields Grafana documents for a formatted webhook. A recovery
 // carries its alert's alert_uid, which is how Grafana finds the alert group to resolve.
-function receiverBody(slug: string, opened: StockAlert, record: StockAlert) {
+function receiverBody(slug: string, opened: StockAlert, record: StockAlert): WebhookNotice {
   const since = opened.checkedAt.toISOString();
   const problem =
     opened.issue === "missed"
@@ -98,36 +99,6 @@ function waitAfter(failures: number) {
   return Math.min(5, 2 ** Math.max(0, failures - 1)) * 60_000 - 30_000;
 }
 
-// The codes worth telling apart. Any other is only text, which could quote the address.
-const KNOWN_CODES = new Set([
-  ...["ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENETUNREACH", "EPIPE", "ETIMEDOUT"],
-  ...["ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET"],
-  ...["CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID", "ERR_TLS_CERT_ALTNAME_INVALID"],
-  ...["DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN"],
-  ...["UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "UNABLE_TO_VERIFY_LEAF_SIGNATURE"],
-]);
-
-// Returns why the receiver did not accept the notice, or undefined if it did.
-async function post(url: string, body: object, send: typeof fetch) {
-  try {
-    const response = await send(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      // Following one would give the notice to another address, or drop it and still answer 200.
-      redirect: "manual",
-      signal: AbortSignal.timeout(ANSWER_LIMIT_MS),
-    });
-    await response.body?.cancel();
-    return response.ok ? undefined : `HTTP ${response.status}`;
-  } catch (error) {
-    if (!(error instanceof Error)) return "request failed";
-    if (error.name === "TimeoutError") return `no answer in ${ANSWER_LIMIT_MS / 1000} seconds`;
-    const code = error.cause instanceof Error && "code" in error.cause ? error.cause.code : null;
-    return typeof code === "string" && KNOWN_CODES.has(code) ? code : "request failed";
-  }
-}
-
 // Sends at most one notice, so an alert reaches the receiver well before its recovery. Grafana
 // answers before it processes a notice, and two sent together could be processed in either order.
 async function sendNext(slug: string, url: string, { directory, now, send }: Sender) {
@@ -145,7 +116,7 @@ async function sendNext(slug: string, url: string, { directory, now, send }: Sen
   if (sinceTry >= 0 && sinceTry < waitAfter(progress.failures)) return;
 
   const { opened, record } = notice;
-  const problem = await post(url, receiverBody(slug, opened, record), send);
+  const problem = await postWebhook(url, receiverBody(slug, opened, record), send, ANSWER_LIMIT_MS);
   const failures = problem ? progress.failures + 1 : 0;
   const sent = problem ? accepted : [...accepted, record.id];
   const sentThrough = problem ? progress.sentThrough : new Date(record.time);
@@ -169,13 +140,8 @@ export async function sendStockAlerts(sender: Sender): Promise<boolean> {
   }
   rmSync(toldUnset, { force: true });
 
-  const address = URL.parse(url);
-  const secure =
-    address?.protocol === "https:" ||
-    (address?.protocol === "http:" && address.hostname === "127.0.0.1");
-  // fetch refuses an address with a username or password before it connects.
-  if (!secure || address.username || address.password) {
-    const problem = secure ? "has a username or password" : "is not an https address";
+  const problem = validateAlertUrl(url);
+  if (problem) {
     console.error(`LCB_ALERT_URL ${problem}. Stock alerts are waiting on this server.`);
     return false;
   }

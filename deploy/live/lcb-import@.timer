@@ -1,0 +1,11 @@
+[Unit]
+Description=Load the stock delivery of %i at 6 am Central time
+
+[Timer]
+# Exact 6 am deadline; 1 s accuracy leaves room for scheduling delay plus save time to stay under
+# the 60 s window before the 6:01 stock check.
+OnCalendar=*-*-* 06:00:00 America/Chicago
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

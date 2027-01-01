@@ -127,6 +127,17 @@ regexTarget = "line"
 regexes = ['''^\s*await work\(`postgresql://lcb:s3cret@127\.0\.0\.1:\$\{port\}/lcb_private`\);$''']
 paths = ['''^apps/api/test/search-outage\.test\.ts$''']
 
+[[rules.allowlists]]
+description = "Made-up DATABASE_URL test fixtures verifying backup.sh keeps credentials out of argv and redacts parse errors."
+condition = "AND"
+regexTarget = "match"
+regexes = [
+  '''^postgresql://other_user:\$\{encodeURIComponent\(secret\)\}@$''',
+  '''^postgresql://u:line1%0A\$\{canary\}@$''',
+  '''^postgresql://user:s3cr3t/canary@$''',
+]
+paths = ['''^apps/api/test/live-postgres-grants\.test\.ts$''']
+
 # No entry for postgres://localcardboard:x@, which test/search-stock.test.ts held until b5ecacf:
 # gitleaks' own allowlist already passes a password that is one letter, or one letter repeated.
 

@@ -134,6 +134,47 @@ export const NIGHTLY_FLAGS = {
   check: { type: "boolean", default: false },
 } as const;
 
+const ORCHESTRATOR_FLAGS = {
+  ...NIGHTLY_FLAGS,
+  publish: { type: "boolean", default: false },
+} as const;
+
+interface OrchestratorFlags {
+  force: boolean;
+  allowMissing: boolean;
+  publish: boolean;
+}
+
+interface OrchestratorSteps {
+  check: () => Promise<boolean>;
+  run: (flags: OrchestratorFlags) => Promise<boolean>;
+}
+
+/** Runs an orchestrator command that manages its own per-lane connections and optional publish. */
+export async function runOrchestratorCommand(
+  name: string,
+  steps: OrchestratorSteps,
+  argv?: readonly string[],
+): Promise<void> {
+  try {
+    const { values } = parseArgs({
+      ...(argv !== undefined ? { args: [...argv] } : {}),
+      options: ORCHESTRATOR_FLAGS,
+    });
+    const ok = values.check
+      ? await steps.check()
+      : await steps.run({
+          force: values.force,
+          allowMissing: values["allow-missing"],
+          publish: values.publish,
+        });
+    if (!ok) process.exitCode = 1;
+  } catch (error) {
+    console.error(`${name}: ${errorMessage(error)}`);
+    process.exitCode = 1;
+  }
+}
+
 async function runNightly<O extends Outcome>(steps: NightlySteps<O>) {
   const { values } = parseArgs({ options: NIGHTLY_FLAGS });
   if (values.check) {
