@@ -972,119 +972,185 @@ pg_dump -f "$LCB_DUMP_DIR"
     }
   });
 
-  it("postgres-setup.sh restarts running lcb-player-api.service and checks /api/health on cutover, and fails if health check fails", () => {
-    const dir = mkdtempSync(join(tmpdir(), "lcb-api-cutover-"));
-    try {
-      const binDir = join(dir, "bin");
-      mkdirSync(binDir);
-      const systemctlLog = join(dir, "systemctl.log");
-      writeFileSync(
-        join(binDir, "systemctl"),
-        `#!/usr/bin/env bash
-printf '%s\\n' "$*" >>"${systemctlLog}"
-case $1 in
-  is-active)
-    if [[ \${2:-} == --quiet ]]; then
-      [[ \${STUB_API_AFTER_RESTART:-active} == active ]]
-      exit $?
-    fi
-    echo "\${STUB_API_STATE:-inactive}"
-    [[ \${STUB_API_STATE:-inactive} == active ]]
-    ;;
-  restart)
-    exit 0
-    ;;
-  *)
-    exit 0
-    ;;
-esac
-`,
-        { mode: 0o755 },
-      );
-      writeFileSync(
-        join(binDir, "curl"),
-        `#!/usr/bin/env bash
-if [[ \${STUB_HEALTH_FAIL:-0} == 1 ]]; then
-  exit 22
-fi
-default_body='{"ok":true,"searches":"daemon","checks":[{"name":"postgres","status":"ok"}]}'
-printf '%s\\n' "\${STUB_HEALTH_BODY:-\$default_body}"
-`,
-        { mode: 0o755 },
-      );
+  describe("postgres-setup.sh player API cutover", () => {
+    let dir: string;
+    let envDir: string;
+    let marker: string;
+    let log: string;
 
-      const runRestartHelper = (setupCode: string, extraEnv: Record<string, string> = {}) => {
-        rmSync(systemctlLog, { force: true });
-        return spawnSync(
-          "bash",
-          [
-            "-euo",
-            "pipefail",
-            "-c",
-            `source "$1"; ${setupCode}; restart_running_api_if_needed`,
-            "--",
-            POSTGRES_SETUP_SH,
-          ],
-          {
-            encoding: "utf8",
-            env: {
-              ...process.env,
-              PATH: `${binDir}:${process.env.PATH ?? ""}`,
-              LCB_API_HEALTH_TIMEOUT_SEC: "1",
-              ...extraEnv,
-            },
-          },
-        );
-      };
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "lcb-api-cutover-"));
+      envDir = join(dir, "live env");
+      marker = join(dir, "state", "restart-pending");
+      log = join(dir, "systemctl.log");
+    });
 
-      // 1. Active API + rewritten database.env -> restarts API and verifies postgres: ok health check.
-      const ok = runRestartHelper("ENV_DATABASE_CHANGED=1", { STUB_API_STATE: "active" });
-      expect(ok.status, `${ok.stdout}\n${ok.stderr}`).toBe(0);
-      expect(readFileSync(systemctlLog, "utf8")).toContain("restart lcb-player-api.service");
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-      // 2. Active API + Postgres TCP disabled -> restarts API even if database.env was unchanged.
-      const tcpCut = runRestartHelper("PG_TCP_DISABLED=1", { STUB_API_STATE: "active" });
-      expect(tcpCut.status, `${tcpCut.stdout}\n${tcpCut.stderr}`).toBe(0);
-      expect(readFileSync(systemctlLog, "utf8")).toContain("restart lcb-player-api.service");
-
-      // 3. API was active before Postgres restart and crashed to failed -> still restarted and verified.
-      const crashedDuringPg = runRestartHelper("PG_TCP_DISABLED=1; API_WAS_ACTIVE=1", {
-        STUB_API_STATE: "failed",
+    // Run the actual command dispatch in a new shell each time. Keep the files
+    // across attempts but isolate packages, ownership, PostgreSQL and systemd.
+    function run(command: "install" | "env-files" | "verify", extra: Record<string, string> = {}) {
+      writeFileSync(log, "");
+      const script = `
+source "$1"
+API_RESTART_MARKER="$STUB_DIR/state/restart-pending"
+PG_CONF_DIR="$STUB_DIR/conf.d"
+PG_MAIN_CONF="$STUB_DIR/postgresql.conf"
+PG_HBA_CONF="$STUB_DIR/pg_hba.conf"
+PG_IDENT_CONF="$STUB_DIR/pg_ident.conf"
+require_root() { :; }
+install_pins() { :; }
+install_packages() { :; }
+ensure_cluster_running() { :; }
+wait_for_postgres() { :; }
+preflight_existing_database() { :; }
+setup_roles_and_db() { :; }
+apply_grants() { [[ \${STUB_FAIL_GRANTS:-0} != 1 ]] || exit 42; }
+if [[ $2 != verify ]]; then verify_setup() { :; }; fi
+psql_at() {
+  case $* in
+    *current_setting*listen_addresses*) echo "\${STUB_LISTEN:-}" ;;
+    *to_regclass*) echo t ;;
+    *) echo 0 ;;
+  esac
+}
+chown() { :; }
+install() {
+  local dest=\${!#}
+  if [[ $dest == "\${STUB_EXPECT_PENDING_BEFORE:-}" && ! -f $API_RESTART_MARKER ]]; then
+    fail "missing restart marker before writing $dest"
+  fi
+  if [[ $1 == -d ]]; then
+    command install -d -m "$3" -- "$dest"
+  else
+    command install -m "$2" -- "$7" "$dest"
+  fi
+}
+systemctl() {
+  echo "$*" >>"$STUB_DIR/systemctl.log"
+  case $1 in
+    is-active)
+      if [[ $2 == --quiet ]]; then
+        [[ \${STUB_API_AFTER_RESTART:-active} == active ]]
+      else
+        echo "\${STUB_API_STATE:-active}"
+        [[ \${STUB_API_STATE:-active} == active ]]
+      fi
+      ;;
+    show)
+      echo '/etc/lcb/other.env (ignore_errors=yes)'
+      echo "$STUB_DIR/live env/database.env (ignore_errors=no)"
+      ;;
+  esac
+}
+curl() {
+  [[ \${STUB_HEALTH_FAIL:-0} != 1 ]] || return 22
+  echo "{\\"checks\\":[{\\"name\\":\\"postgres\\",\\"status\\":\\"\${STUB_PG_HEALTH:-ok}\\"}]}"
+}
+main "$2"
+`;
+      const result = spawnSync("bash", ["-c", script, "--", POSTGRES_SETUP_SH, command], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          STUB_DIR: dir,
+          LCB_ENV_DIR: envDir,
+          LCB_API_SERVICE: "lcb-player-api.service",
+          LCB_API_HEALTH_TIMEOUT_SEC: "1",
+          ...extra,
+        },
       });
-      expect(crashedDuringPg.status, `${crashedDuringPg.stdout}\n${crashedDuringPg.stderr}`).toBe(
-        0,
-      );
-      expect(readFileSync(systemctlLog, "utf8")).toContain("restart lcb-player-api.service");
-
-      // 4. Active API + /api/health returns HTTP 503 or postgres: failed -> FAILS loudly.
-      const badHttp = runRestartHelper("ENV_DATABASE_CHANGED=1", {
-        STUB_API_STATE: "active",
-        STUB_HEALTH_FAIL: "1",
-      });
-      expect(badHttp.status).not.toBe(0);
-      expect(badHttp.stderr).toContain("failed PostgreSQL health check");
-
-      const badJson = runRestartHelper("ENV_DATABASE_CHANGED=1", {
-        STUB_API_STATE: "active",
-        STUB_HEALTH_BODY:
-          '{"ok":false,"searches":"unavailable","checks":[{"name":"postgres","status":"failed"}]}',
-      });
-      expect(badJson.status).not.toBe(0);
-      expect(badJson.stderr).toContain("failed PostgreSQL health check");
-
-      // 5. Inactive API or unchanged config -> does NOT restart.
-      const inactive = runRestartHelper("ENV_DATABASE_CHANGED=1", { STUB_API_STATE: "inactive" });
-      expect(inactive.status, inactive.stderr).toBe(0);
-      expect(readFileSync(systemctlLog, "utf8")).not.toContain("restart");
-
-      const unchanged = runRestartHelper("ENV_DATABASE_CHANGED=0; PG_TCP_DISABLED=0", {
-        STUB_API_STATE: "active",
-      });
-      expect(unchanged.status, unchanged.stderr).toBe(0);
-      expect(existsSync(systemctlLog)).toBe(false);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+      expect(result.error).toBeUndefined();
+      return { ...result, calls: readFileSync(log, "utf8") };
     }
+
+    it("restarts the selected unit only when its database.env changes", () => {
+      const options = { LCB_API_SERVICE: "custom-api.service" };
+      const changed = run("env-files", {
+        ...options,
+        STUB_EXPECT_PENDING_BEFORE: join(envDir, "database.env"),
+      });
+      expect(changed.status, changed.stderr).toBe(0);
+      expect(changed.calls).toContain(
+        "show --property=EnvironmentFiles --value custom-api.service",
+      );
+      expect(changed.calls).toContain("restart custom-api.service");
+      expect(existsSync(marker)).toBe(false);
+      const unchanged = run("env-files", options);
+      expect(unchanged.status, unchanged.stderr).toBe(0);
+      expect(unchanged.calls).toBe("");
+    });
+
+    it("leaves an inactive API stopped", () => {
+      const inactive = run("env-files", { STUB_API_STATE: "inactive" });
+      expect(inactive.status, inactive.stderr).toBe(0);
+      expect(inactive.calls).not.toContain("restart");
+      expect(existsSync(marker)).toBe(false);
+    });
+
+    it("never restarts the live API for staged env files, even with a pending live restart", () => {
+      const staging = { LCB_ENV_DIR: join(dir, "staging"), STUB_HEALTH_FAIL: "1" };
+      const staged = run("env-files", staging);
+      expect(staged.status, staged.stderr).toBe(0);
+      expect(existsSync(join(staging.LCB_ENV_DIR, "database.env"))).toBe(true);
+      expect(staged.calls).not.toContain("restart");
+      expect(existsSync(marker)).toBe(false);
+
+      const cutover = run("install", {
+        ...staging,
+        STUB_EXPECT_PENDING_BEFORE: join(dir, "conf.d", "localcardboard-socket.conf"),
+        STUB_LISTEN: "localhost",
+        STUB_FAIL_GRANTS: "1",
+      });
+      expect(cutover.status, cutover.stderr).toBe(42);
+      expect(cutover.calls).toContain("restart postgresql@18-main.service");
+      expect(existsSync(marker)).toBe(true);
+      const unrelated = run("env-files", staging);
+      expect(unrelated.status, unrelated.stderr).toBe(0);
+      expect(unrelated.calls).not.toContain("restart");
+      expect(existsSync(marker)).toBe(true);
+
+      const retry = run("install", { LCB_ENV_DIR: staging.LCB_ENV_DIR, STUB_API_STATE: "failed" });
+      expect(retry.status, retry.stderr).toBe(0);
+      expect(retry.calls).not.toContain("restart postgresql");
+      expect(retry.calls).toContain("restart lcb-player-api.service");
+      expect(existsSync(marker)).toBe(false);
+    });
+
+    it("recovers after grants fail between a live env rewrite and the API restart", () => {
+      // Start socket-only, with the API still using the old database.env.
+      const initial = run("install", { STUB_API_STATE: "inactive", LCB_PG_PORT: "5433" });
+      expect(initial.status, initial.stderr).toBe(0);
+      const interrupted = run("install", {
+        STUB_EXPECT_PENDING_BEFORE: join(envDir, "database.env"),
+        STUB_FAIL_GRANTS: "1",
+      });
+      expect(interrupted.status, interrupted.stderr).toBe(42);
+      expect(interrupted.calls).not.toContain("restart");
+      const verify = run("verify");
+      expect(verify.status).not.toBe(0);
+      expect(verify.stderr).toContain("health check still pending");
+
+      const retry = run("install");
+      expect(retry.status, retry.stderr).toBe(0);
+      expect(retry.calls).toContain("restart lcb-player-api.service");
+      expect(existsSync(marker)).toBe(false);
+    });
+
+    it.each([
+      ["inactive unit", { STUB_API_AFTER_RESTART: "failed" }, "not active after cutover"],
+      ["HTTP failure", { STUB_HEALTH_FAIL: "1" }, "failed PostgreSQL health check"],
+      ["unhealthy database", { STUB_PG_HEALTH: "failed" }, "failed PostgreSQL health check"],
+    ] as const)("retries unchanged env files after %s", (_, failure, diagnostic) => {
+      const failed = run("env-files", failure);
+      expect(failed.status).not.toBe(0);
+      expect(failed.stderr).toContain(diagnostic);
+      expect(existsSync(marker)).toBe(true);
+      const retry = run("env-files");
+      expect(retry.status, retry.stderr).toBe(0);
+      expect(retry.calls).toContain("restart lcb-player-api.service");
+      expect(existsSync(marker)).toBe(false);
+    });
   });
 
   it("backup.sh prune uses directory-FD locking (no .backup.lock file), survives damaged backups, rejects symlinks, and cleans stale staging dirs", () => {

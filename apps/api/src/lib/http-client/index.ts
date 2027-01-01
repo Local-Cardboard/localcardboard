@@ -135,7 +135,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     // sends a request again by itself as fetch does after a 421. A network error comes back
     // as a value, so a failure of the pace itself, which nothing retries, is all that
     // rejects.
-    const sendOnce = async (): Promise<Sent> => {
+    const sendOnce = async (): Promise<Sent | undefined> => {
       checkStoppedBy429(url);
       const unsent = new AbortController();
       const advance =
@@ -148,9 +148,10 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         advanced = true;
         advance?.();
       };
-      if (rateLimit.stoppedBy429) {
+      if (rateLimit.stoppedBy429 || rateLimit.activeCooldown) {
         release();
         checkStoppedBy429(url);
+        return;
       }
       let send: () => Promise<Response>;
       try {
@@ -168,11 +169,14 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         release();
         return { error };
       }
-      const inTurn = async (): Promise<Sent> => {
+      const inTurn = async (): Promise<Sent | undefined> => {
         release();
-        if (rateLimit.stoppedBy429) {
+        // A redirect can start a cooldown while we connect or wait for this turn,
+        // before the shared pace directory reflects it. Never hold the turn open.
+        if (rateLimit.stoppedBy429 || rateLimit.activeCooldown) {
           unsent.abort();
           checkStoppedBy429(url);
+          return;
         }
         const dispatchEpoch = rateLimit.cooldownEpoch;
         try {
@@ -191,14 +195,16 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       }
     };
     for (let attempt = 0; ; attempt++) {
-      checkStoppedBy429(url);
-      // Wait out any active 429 cooldown before dispatching a new request so concurrent
-      // callers sharing this client don't send into an active lockout.
-      while (rateLimit.activeCooldown) {
-        await rateLimit.activeCooldown;
+      // An abandoned connection didn't send a request or spend a retry.
+      let sent: Sent | undefined;
+      do {
         checkStoppedBy429(url);
-      }
-      const sent = await sendOnce();
+        while (rateLimit.activeCooldown) {
+          await rateLimit.activeCooldown;
+          checkStoppedBy429(url);
+        }
+        sent = await sendOnce();
+      } while (!sent);
       if ("error" in sent) {
         if (attempt >= maxRetries) throw failure(url, attempt, errorMessage(sent.error));
         checkStoppedBy429(url);

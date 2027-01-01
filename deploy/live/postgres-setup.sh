@@ -22,6 +22,7 @@ LCB_REWRITE_ENV_FILES="${LCB_REWRITE_ENV_FILES:-0}"
 LCB_API_SERVICE="${LCB_API_SERVICE:-lcb-player-api.service}"
 LCB_API_HEALTH_URL="${LCB_API_HEALTH_URL:-http://127.0.0.1:3000/api/health}"
 LCB_API_HEALTH_TIMEOUT_SEC="${LCB_API_HEALTH_TIMEOUT_SEC:-15}"
+API_RESTART_MARKER="/var/lib/lcb-postgres-setup/${LCB_API_SERVICE}.restart-pending"
 
 MANAGED_BEGIN="# BEGIN localcardboard managed"
 MANAGED_END="# END localcardboard managed"
@@ -50,6 +51,7 @@ validate_ident "database" "$LCB_PG_DB"
   fail "LCB_REWRITE_ENV_FILES must be 0 or 1"
 [[ $LCB_API_HEALTH_TIMEOUT_SEC =~ ^[1-9][0-9]{0,2}$ ]] ||
   fail "invalid LCB_API_HEALTH_TIMEOUT_SEC: ${LCB_API_HEALTH_TIMEOUT_SEC}"
+[[ $LCB_API_SERVICE != */* && $LCB_API_SERVICE != -* ]] || fail "invalid LCB_API_SERVICE"
 
 require_root() {
   [[ $EUID -eq 0 ]] || fail "subcommand '${1}' must run as root"
@@ -571,22 +573,11 @@ preflight_existing_database() {
   fi
 }
 
-PG_TCP_DISABLED=0
 install_postgres_config() {
-  PG_TCP_DISABLED=0
   local tuning_src="${SCRIPT_DIR}/postgresql-localcardboard.conf"
   [[ -f $tuning_src ]] || fail "missing tuning config: ${tuning_src}"
-  install -d -m 755 -o postgres -g postgres "$PG_CONF_DIR"
 
-  if [[ -f $PG_MAIN_CONF ]] && ! grep -Eq "^[[:space:]]*include_dir[[:space:]]*=[[:space:]]*'conf\.d'" "$PG_MAIN_CONF"; then
-    printf "\ninclude_dir = 'conf.d'\n" >>"$PG_MAIN_CONF"
-  fi
-
-  local needs_restart=0 needs_reload=0
-  install_file_if_changed "$tuning_src" "${PG_CONF_DIR}/localcardboard.conf" 644 postgres postgres
-  (( FILE_CHANGED )) && needs_restart=1
-
-  local tmp
+  local tmp listen
   tmp=$(mktemp)
   register_cleanup "$tmp"
   cat >"$tmp" <<'EOF'
@@ -594,11 +585,21 @@ install_postgres_config() {
 # Listen strictly on the local Unix domain socket (/run/postgresql); no TCP sockets.
 listen_addresses = ''
 EOF
-  install_file_if_changed "$tmp" "${PG_CONF_DIR}/localcardboard-socket.conf" 644 postgres postgres
-  if (( FILE_CHANGED )); then
-    needs_restart=1
-    PG_TCP_DISABLED=1
+  listen=$(psql_at postgres -c "SELECT current_setting('listen_addresses')")
+  if [[ -n $listen ]] || ! cmp -s "$tmp" "${PG_CONF_DIR}/localcardboard-socket.conf"; then
+    mark_api_restart_pending
   fi
+
+  install -d -m 755 -o postgres -g postgres "$PG_CONF_DIR"
+  if [[ -f $PG_MAIN_CONF ]] && ! grep -Eq "^[[:space:]]*include_dir[[:space:]]*=[[:space:]]*'conf\.d'" "$PG_MAIN_CONF"; then
+    printf "\ninclude_dir = 'conf.d'\n" >>"$PG_MAIN_CONF"
+  fi
+
+  local needs_restart=0 needs_reload=0
+  install_file_if_changed "$tuning_src" "${PG_CONF_DIR}/localcardboard.conf" 644 postgres postgres
+  (( FILE_CHANGED )) && needs_restart=1
+  install_file_if_changed "$tmp" "${PG_CONF_DIR}/localcardboard-socket.conf" 644 postgres postgres
+  (( FILE_CHANGED )) && needs_restart=1
 
   # Peer identity map so Linux user `lcb` can authenticate as each dedicated least-privilege
   # runtime role over Unix socket without passwords and without giving `lcb` backup/admin rights.
@@ -620,16 +621,12 @@ EOF
   upsert_managed_block "$PG_HBA_CONF" top 640 postgres postgres "$hba_block"
   (( FILE_CHANGED )) && needs_reload=1
 
-  local pending listen
+  local pending
   pending=$(psql_at postgres -c "
     SELECT count(*) FROM pg_settings
     WHERE name IN ('jit', 'shared_buffers', 'work_mem', 'maintenance_work_mem', 'listen_addresses')
       AND pending_restart
   ")
-  listen=$(psql_at postgres -c "SELECT current_setting('listen_addresses')")
-  if [[ -n $listen ]]; then
-    PG_TCP_DISABLED=1
-  fi
   if [[ $needs_restart == 1 || $pending != 0 || -n $listen ]]; then
     info "Restarting ${PG_SERVICE} to apply configuration"
     systemctl restart "$PG_SERVICE"
@@ -640,10 +637,8 @@ EOF
   fi
 }
 
-ENV_DATABASE_CHANGED=0
 install_role_env_files() {
   require_root env-files
-  ENV_DATABASE_CHANGED=0
   if [[ ! -d $LCB_ENV_DIR ]]; then
     install -d -m 755 -o root -g root "$LCB_ENV_DIR"
   fi
@@ -680,10 +675,10 @@ install_role_env_files() {
     fi
 
     printf '%s\nDATABASE_URL=%s\n' "$MANAGED_ENV_HEADER" "$url" >"$tmp"
-    install_file_if_changed "$tmp" "$dst" 600 root root
-    if [[ $file == database.env && $FILE_CHANGED == 1 ]]; then
-      ENV_DATABASE_CHANGED=1
+    if [[ $file == database.env ]] && ! cmp -s "$tmp" "$dst"; then
+      mark_api_restart_pending env-files
     fi
+    install_file_if_changed "$tmp" "$dst" 600 root root
   done
 }
 
@@ -731,22 +726,43 @@ record_running_api_state() {
   esac
 }
 
-# Restarts the long-running player API if active whenever database.env was updated or
-# PostgreSQL switched from TCP to socket-only, then verifies its /api/health reports
-# Postgres connectivity ok. Oneshot units reload EnvironmentFile= on next run.
-restart_running_api_if_needed() {
-  (( ENV_DATABASE_CHANGED == 1 || PG_TCP_DISABLED == 1 )) || return 0
-  command -v systemctl >/dev/null 2>&1 || return 0
+# LCB_ENV_DIR may be a staging directory. Check the selected unit's effective
+# EnvironmentFile paths (including drop-ins) without reading any of their values.
+api_uses_database_env() {
+  local files target path
+  files=$(systemctl show --property=EnvironmentFiles --value "$LCB_API_SERVICE") ||
+    fail "cannot read EnvironmentFiles for ${LCB_API_SERVICE}"
+  target=$(realpath -m -- "${LCB_ENV_DIR}/database.env") || fail "cannot resolve database.env"
+  while IFS= read -r path; do
+    path=${path%" (ignore_errors="*}
+    [[ $path == /* ]] || continue
+    [[ $(realpath -m -- "$path") == "$target" ]] && return 0
+  done <<<"$files"
+  return 1
+}
 
-  local should_restart=$API_WAS_ACTIVE
-  if (( ! should_restart )); then
-    local state
-    state=$(systemctl is-active "$LCB_API_SERVICE" 2>/dev/null || true)
-    case $state in
-      active|activating|reloading) should_restart=1 ;;
-    esac
+# Persist the obligation BEFORE changing either file. A failed grant, interrupted
+# install or failed health probe must survive a retry with byte-identical files,
+# even if the previously running service has since crashed.
+mark_api_restart_pending() {
+  [[ ! -f $API_RESTART_MARKER ]] || return 0
+  (( API_WAS_ACTIVE )) || record_running_api_state
+  (( API_WAS_ACTIVE )) || return 0
+  if [[ ${1:-} == env-files ]]; then
+    api_uses_database_env || return 0
   fi
-  (( should_restart == 1 )) || return 0
+  local dir=${API_RESTART_MARKER%/*}
+  install -d -m 700 -- "$dir"
+  touch -- "$API_RESTART_MARKER"
+  sync -- "$API_RESTART_MARKER" "$dir" "${dir%/*}"
+}
+
+restart_running_api_if_needed() {
+  [[ -f $API_RESTART_MARKER ]] || return 0
+  # An unrelated staging run must not consume a pending live restart.
+  if [[ ${1:-} == env-files ]]; then
+    api_uses_database_env || return 0
+  fi
 
   info "Restarting running ${LCB_API_SERVICE} after PostgreSQL/database.env cutover"
   systemctl restart "$LCB_API_SERVICE"
@@ -763,6 +779,8 @@ restart_running_api_if_needed() {
     if body=$(curl -qfsS --noproxy '*' --max-time 4 "$LCB_API_HEALTH_URL" 2>/dev/null) \
       && health_response_postgres_ok "$body" \
       && systemctl is-active --quiet "$LCB_API_SERVICE"; then
+      rm -- "$API_RESTART_MARKER"
+      sync -- "${API_RESTART_MARKER%/*}"
       info "${LCB_API_SERVICE} passed PostgreSQL health check (${LCB_API_HEALTH_URL})"
       return 0
     fi
@@ -1000,6 +1018,8 @@ apply_grants() {
 }
 
 verify_setup() {
+  [[ ! -f $API_RESTART_MARKER ]] ||
+    fail "${LCB_API_SERVICE} restart and PostgreSQL health check still pending; rerun install"
   local failures=0
   check_eq() {
     local label=$1 actual=$2 expected=$3
@@ -1262,7 +1282,7 @@ EOF
   exit 2
 }
 
-if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+main() {
   case ${1:-} in
     install)
       require_root install
@@ -1290,7 +1310,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
       ;;
     env-files)
       install_role_env_files
-      restart_running_api_if_needed
+      restart_running_api_if_needed env-files
       ;;
     verify)
       verify_setup
@@ -1299,4 +1319,8 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
       usage
       ;;
   esac
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  main "$@"
 fi

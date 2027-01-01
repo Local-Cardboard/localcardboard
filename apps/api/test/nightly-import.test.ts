@@ -1083,6 +1083,64 @@ describe("shared Scryfall 429 lockout concurrency and cleanup edge cases", () =>
     expect(fetchedUrls.filter((url) => url === symbolUrl)).toEqual([]);
   });
 
+  it("takes a fresh symbol turn without spending a retry when a redirect starts a cooldown", async () => {
+    const rateLimit = createScryfallRateLimitState();
+    const waiting = deferred();
+    const turn = deferred();
+    const pausing = deferred();
+    const publishPause = deferred();
+    let apiCalls = 0;
+    const api = createHttpClient({
+      scryfallRateLimit: rateLimit,
+      fetch: async (input) => {
+        if (String(input) === hopUrl) return Response.redirect(apiUrl);
+        return ++apiCalls === 1 ? new Response(null, { status: 429 }) : new Response("ok");
+      },
+      scryfallPace: {
+        send: (request) => request(),
+        async pause() {
+          pausing.resolve();
+          await publishPause.promise;
+        },
+      },
+      sleep: async () => {},
+    });
+    let turns = 0;
+    let releases = 0;
+    let sent = 0;
+    const symbols = createHttpClient({
+      scryfallRateLimit: rateLimit,
+      maxRetries: 1,
+      beforeScryfallConnect: async () => () => {
+        releases++;
+      },
+      scryfallPace: {
+        async send(request) {
+          turns++;
+          waiting.resolve();
+          await turn.promise;
+          return request();
+        },
+        async pause() {},
+      },
+      fetch: async () => (++sent === 1 ? new Response(null, { status: 503 }) : new Response("svg")),
+      sleep: async () => {},
+    });
+
+    const symbol = symbols.getText(symbolUrl);
+    await waiting.promise;
+    const redirected = api.getText(hopUrl);
+    await pausing.promise;
+    // The first turn opens before the machine-wide pause marker is visible.
+    turn.resolve();
+    await flush();
+    expect({ turns, releases, sent }).toEqual({ turns: 1, releases: 1, sent: 0 });
+
+    publishPause.resolve();
+    expect(await Promise.all([redirected, symbol])).toEqual(["ok", "svg"]);
+    expect({ turns, releases, sent }).toEqual({ turns: 3, releases: 3, sent: 2 });
+  });
+
   it("aborts a symbol request waiting on a pacing turn when a second 429 locks out the shared state", async () => {
     const rateLimit = createScryfallRateLimitState();
     const symbolTurnWaiting = deferred<void>();
@@ -1357,6 +1415,7 @@ describe("concurrent MTGJSON 429 burst handling", () => {
 
     const client = createHttpClient({
       fetch: fakeFetch,
+      now: () => 1_000,
       sleep: async (ms) => {
         waited.push(ms);
         await flush();
