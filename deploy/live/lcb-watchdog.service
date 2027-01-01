@@ -13,6 +13,7 @@ EnvironmentFile=/etc/lcb/database.env
 EnvironmentFile=-/etc/lcb/database-monitor.env
 # LCB_ALERT_URL is a secret. Without this file, alerts stay recorded in lcb-watchdog.
 EnvironmentFile=-/etc/lcb/alerts.env
+EnvironmentFile=-/etc/lcb/backup.env
 StateDirectory=lcb-watchdog
 StateDirectoryMode=0700
 ExecStart=/usr/local/bin/node dist/tools/watchdog.mjs

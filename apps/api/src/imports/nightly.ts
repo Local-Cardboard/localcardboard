@@ -6,7 +6,8 @@
 // npm run import:nightly -- --allow-missing  Override removal safety brakes for this run only
 // after a person verifies the missing records.
 // npm run import:nightly -- --check          Fetch and read every remote source without a database.
-// npm run import:nightly -- --publish        Publish searchd once after cards, prices and tags commit
+// npm run import:nightly -- --publish        Publish searchd once after cards, prices and tags commit,
+// permitting full catalog search builds when LCB_SEARCH_SOCKET and LCB_SEARCH_SNAPSHOT are set
 // (off by default so lcb-search-publish.service handles the quiet-window publish).
 import type { TableCounts } from "@/db/scryfall";
 import {

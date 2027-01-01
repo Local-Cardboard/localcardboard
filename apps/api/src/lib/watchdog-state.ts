@@ -54,8 +54,11 @@ const watchdogAlertEntrySchema = z.object({
   message: z.string(),
   openedAt: isoTimestamp,
   resolvedAt: isoTimestamp.nullable(),
+  failedAt: isoTimestamp.nullable().default(null),
+  failedInvocationId: z.string().nullable().default(null),
   deliveredState: z.enum(["alerting", "ok"]).nullable(),
   deliveredAt: isoTimestamp.nullable().default(null),
+  uncertainAlerting: z.boolean().default(false),
   triedAt: isoTimestamp.nullable(),
   failures: z.int().nonnegative(),
   updatedRev: z.int().nonnegative().default(0),
@@ -78,6 +81,8 @@ export interface ActiveAlertInput {
   alert_uid: string;
   title: string;
   message: string;
+  failedAt?: string | null;
+  failedInvocationId?: string | null;
 }
 
 export interface AlertScope {
@@ -327,17 +332,62 @@ function isClaimActive(claim: InFlightClaim | null, nowMs: number): boolean {
   return nowMs < expiresMs;
 }
 
+const DEFINITE_NON_ACCEPTANCE_CODES = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+]);
+
+const DEFINITE_TLS_PREFIXES = ["CERT_", "ERR_TLS_", "DEPTH_ZERO_", "SELF_SIGNED_", "UNABLE_TO_"];
+
+function isDefiniteNonAcceptance(problem: string): boolean {
+  if (DEFINITE_NON_ACCEPTANCE_CODES.has(problem)) return true;
+  if (DEFINITE_TLS_PREFIXES.some((prefix) => problem.startsWith(prefix))) return true;
+  return /^HTTP 4\d\d$/.test(problem);
+}
+
+function laterIso(a: string | null, b: string | null): string | null {
+  if (!a) return b;
+  if (!b) return a;
+  const aMs = Date.parse(a);
+  const bMs = Date.parse(b);
+  if (Number.isNaN(aMs)) return b;
+  if (Number.isNaN(bMs)) return a;
+  return bMs > aMs ? b : a;
+}
+
+function latestRefIso(entry: WatchdogAlertEntry): string | null {
+  return laterIso(laterIso(entry.deliveredAt, entry.triedAt), entry.inFlight?.claimedAt ?? null);
+}
+
 function pruneSettled(state: WatchdogState, now: Date): boolean {
   let changed = false;
   const nowMs = now.getTime();
   for (const [uid, entry] of Object.entries(state.alerts)) {
-    // Clear expired in-flight leases so interrupted sends never make settled entries unprunable.
+    // Clear expired in-flight leases so interrupted sends never make settled entries unprunable,
+    // while preserving the abandoned claim timestamp and uncertainty for interrupted alerting sends.
     if (entry.inFlight && !isClaimActive(entry.inFlight, nowMs)) {
-      state.alerts[uid] = { ...entry, inFlight: null };
+      const nextTriedAt = laterIso(entry.triedAt, entry.inFlight.claimedAt);
+      const nextUncertainAlerting =
+        entry.uncertainAlerting ||
+        (entry.inFlight.target === "alerting" && entry.deliveredState !== "alerting");
+      state.alerts[uid] = {
+        ...entry,
+        triedAt: nextTriedAt,
+        uncertainAlerting: nextUncertainAlerting,
+        inFlight: null,
+      };
       changed = true;
     }
     const current = state.alerts[uid]!;
-    if (current.active || current.deliveredState === "alerting" || current.inFlight !== null) {
+    if (
+      current.active ||
+      current.deliveredState === "alerting" ||
+      current.uncertainAlerting ||
+      current.inFlight !== null
+    ) {
       continue;
     }
     const settledAt = settlementTimeMs(current);
@@ -360,6 +410,10 @@ function applyActive(
   nowIso: string,
   forceBumpRev = false,
 ): boolean {
+  const inputFailedAt = input.failedAt === undefined ? undefined : (input.failedAt ?? null);
+  const inputFailedInvocationId =
+    input.failedInvocationId === undefined ? undefined : input.failedInvocationId || null;
+
   const existing = state.alerts[input.alert_uid];
   if (!existing) {
     const rev = bumpRev(state);
@@ -369,8 +423,11 @@ function applyActive(
       message: input.message,
       openedAt: nowIso,
       resolvedAt: null,
+      failedAt: inputFailedAt ?? null,
+      failedInvocationId: inputFailedInvocationId ?? null,
       deliveredState: null,
       deliveredAt: null,
+      uncertainAlerting: false,
       triedAt: null,
       failures: 0,
       updatedRev: rev,
@@ -390,18 +447,32 @@ function applyActive(
       message: input.message,
       openedAt: stillOpenAtReceiver ? existing.openedAt : nowIso,
       resolvedAt: null,
+      failedAt: inputFailedAt ?? null,
+      failedInvocationId: inputFailedInvocationId ?? null,
       failures: 0,
       updatedRev: rev,
     };
     return true;
   }
 
-  if (forceBumpRev || existing.title !== input.title || existing.message !== input.message) {
+  const nextFailedAt = inputFailedAt !== undefined ? inputFailedAt : existing.failedAt;
+  const nextFailedInvocationId =
+    inputFailedInvocationId !== undefined ? inputFailedInvocationId : existing.failedInvocationId;
+
+  if (
+    forceBumpRev ||
+    existing.title !== input.title ||
+    existing.message !== input.message ||
+    existing.failedAt !== nextFailedAt ||
+    existing.failedInvocationId !== nextFailedInvocationId
+  ) {
     const rev = bumpRev(state);
     state.alerts[input.alert_uid] = {
       ...existing,
       title: input.title,
       message: input.message,
+      failedAt: nextFailedAt,
+      failedInvocationId: nextFailedInvocationId,
       updatedRev: rev,
     };
     return true;
@@ -649,13 +720,15 @@ export async function reconcileWatchdogState(
 
 function wantedState(entry: WatchdogAlertEntry): "alerting" | "ok" | null {
   if (entry.active) return entry.deliveredState === "alerting" ? null : "alerting";
-  // Never send an orphan "ok" if "alerting" was never delivered to the receiver.
-  return entry.deliveredState === "alerting" ? "ok" : null;
+  // Send "ok" when alerting was accepted OR had an uncertain outcome (timeout, mid-flight reset,
+  // HTTP 5xx, or worker crash before commit), while never sending an orphan "ok" for alerts that
+  // definitely never reached the receiver.
+  return entry.deliveredState === "alerting" || entry.uncertainAlerting ? "ok" : null;
 }
 
 function canAttemptNow(entry: WatchdogAlertEntry, nowMs: number): boolean {
   if (isClaimActive(entry.inFlight, nowMs)) return false;
-  const refIso = entry.failures > 0 ? entry.triedAt : (entry.deliveredAt ?? entry.triedAt);
+  const refIso = entry.failures > 0 ? entry.triedAt : latestRefIso(entry);
   if (!refIso) return true;
   const refMs = Date.parse(refIso);
   if (Number.isNaN(refMs)) return true;
@@ -693,6 +766,7 @@ interface PendingDelivery {
   token: string;
   target: "alerting" | "ok";
   notice: WebhookNotice;
+  priorUncertainAlerting: boolean;
 }
 
 interface DeliveryOutcome {
@@ -738,8 +812,12 @@ function claimDueUnlocked(
 
     const token = randomUUID();
     const notice = noticeForEntry(uid, entry, target, nowIso);
+    const priorUncertainAlerting = entry.uncertainAlerting;
     state.alerts[uid] = {
       ...entry,
+      // Persist uncertainty BEFORE dispatching an alerting webhook so a worker crash mid-send
+      // still triggers a reconciling "ok" once the incident clears.
+      uncertainAlerting: target === "alerting" ? true : entry.uncertainAlerting,
       inFlight: {
         token,
         target,
@@ -748,7 +826,7 @@ function claimDueUnlocked(
       },
     };
     attemptedUids.add(uid);
-    claimed.push({ alert_uid: uid, token, target, notice });
+    claimed.push({ alert_uid: uid, token, target, notice, priorUncertainAlerting });
   }
   return claimed;
 }
@@ -854,6 +932,7 @@ export async function drainWatchdogAlerts(options: DrainOptions): Promise<DrainR
               ...current,
               deliveredState: item.target,
               deliveredAt: finishedIso,
+              uncertainAlerting: false,
               triedAt: finishedIso,
               failures: 0,
               inFlight: null,
@@ -862,10 +941,21 @@ export async function drainWatchdogAlerts(options: DrainOptions): Promise<DrainR
           } else {
             failed++;
             const failures = current.failures + 1;
+            const nextUncertainAlerting =
+              item.target === "alerting"
+                ? current.deliveredState === "alerting"
+                  ? false
+                  : isDefiniteNonAcceptance(problem)
+                    ? item.priorUncertainAlerting
+                    : true
+                : current.uncertainAlerting;
+            const nextFailures =
+              item.target === "alerting" && !current.active && nextUncertainAlerting ? 0 : failures;
             state.alerts[item.alert_uid] = {
               ...current,
+              uncertainAlerting: nextUncertainAlerting,
               triedAt: finishedIso,
-              failures,
+              failures: nextFailures,
               inFlight: null,
             };
             console.error(
@@ -902,7 +992,12 @@ export async function drainWatchdogAlerts(options: DrainOptions): Promise<DrainR
         let changed = repairedCorrupt;
         const current = state.alerts[item.alert_uid];
         if (current && current.inFlight?.token === item.token) {
-          state.alerts[item.alert_uid] = { ...current, inFlight: null };
+          state.alerts[item.alert_uid] = {
+            ...current,
+            uncertainAlerting:
+              item.target === "alerting" ? item.priorUncertainAlerting : current.uncertainAlerting,
+            inFlight: null,
+          };
           changed = true;
         }
         if (pruneSettled(state, releaseNow)) changed = true;

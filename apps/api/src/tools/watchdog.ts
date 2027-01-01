@@ -52,11 +52,26 @@ export const CATALOG_IMPORT_SOURCES = [
 /** @internal Exported for tests. */
 export const BACKUP_STAMP_PATH = "/var/lib/lcb-backup/last-success.json";
 
+/** @internal Exported for tests. */
+export const CORE_EXPECTED_SERVICES = [
+  "lcb-player-api.service",
+  "lcb-searchd.service",
+  "lcb-photon.service",
+] as const;
+
 const CORE_EXPECTED_TIMERS = [
   "lcb-stock-alerts.timer",
   "lcb-search-publish.timer",
   "lcb-nightly-imports.timer",
 ] as const;
+
+/** @internal Exported for tests. */
+export function resolveBackupStampPath(
+  backupDir: string | undefined = process.env.LCB_BACKUP_DIR,
+): string {
+  const trimmed = backupDir?.trim();
+  return trimmed ? join(trimmed, "last-success.json") : BACKUP_STAMP_PATH;
+}
 
 const SELF_SERVICE_UNIT = "lcb-watchdog.service";
 const VALID_TIMER_UNIT = /^lcb-[a-z0-9@._-]+\.timer$/;
@@ -90,8 +105,10 @@ export interface SystemdUnitInfo {
   activeState: string;
   subState: string;
   result: string;
+  execMainCode: string;
   execMainStatus: string;
   execMainExitTimestamp: Date | null;
+  invocationId: string;
   lastTriggerAt: Date | null;
   nextElapseAt: Date | null;
   activeEnterAt: Date | null;
@@ -180,8 +197,10 @@ export function parseSystemctlUnits(stdout: string): SystemdUnitInfo[] {
       activeState: props.get("ActiveState") ?? "",
       subState: props.get("SubState") ?? "",
       result: props.get("Result") ?? "",
+      execMainCode: props.get("ExecMainCode") ?? "",
       execMainStatus: props.get("ExecMainStatus") ?? "",
       execMainExitTimestamp: parseSystemdTimestamp(props.get("ExecMainExitTimestamp")),
+      invocationId: props.get("InvocationID") ?? "",
       lastTriggerAt: parseSystemdTimestamp(props.get("LastTriggerUSec")),
       nextElapseAt: parseSystemdTimestamp(props.get("NextElapseUSecRealtime")),
       activeEnterAt: parseSystemdTimestamp(props.get("ActiveEnterTimestamp")),
@@ -199,7 +218,7 @@ function defaultListSystemdUnits(requestedUnits: readonly string[]): SystemdUnit
       "show",
       "--all",
       "--timestamp=unix",
-      "--property=Id,LoadState,ActiveState,SubState,Result,ExecMainStatus,ExecMainExitTimestamp,LastTriggerUSec,NextElapseUSecRealtime,ActiveEnterTimestamp,UnitFileState",
+      "--property=Id,LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,ExecMainExitTimestamp,InvocationID,LastTriggerUSec,NextElapseUSecRealtime,ActiveEnterTimestamp,UnitFileState",
       ...queryUnits,
     ],
     { encoding: "utf8", timeout: SYSTEMCTL_TIMEOUT_MS },
@@ -236,18 +255,46 @@ function isDynamicMonitoredTimer(unit: SystemdUnitInfo): boolean {
   );
 }
 
+// Clean normal main-process exit: status 0 with CLD_EXITED ("1" from systemctl show,
+// symbolic "exited", or omitted ""), rejecting killed/dumped/never-exited codes and nonzero status.
+function isCleanExecMainExit(execMainCode: string, execMainStatus: string): boolean {
+  if (execMainStatus !== "0") return false;
+  const code = execMainCode.trim().toLowerCase();
+  return code === "" || code === "1" || code === "exited";
+}
+
 // Strict allowlist of systemd service states confirmed healthy enough to resolve an existing
-// ops:unit-failed:<unit> incident. For inactive oneshots, requires affirmative post-failure
-// evidence: LoadState=loaded, Result=success (never empty ""), and a non-null
-// ExecMainExitTimestamp at or after the incident's openedAt timestamp.
-function isConfirmedHealthyService(unit: SystemdUnitInfo, openEntry?: WatchdogAlertEntry): boolean {
+// ops:unit-failed:<unit> incident. Long-running expectedServices resolve ONLY when loaded+active.
+// Inactive oneshots require affirmative clean post-failure exit evidence: LoadState=loaded,
+// Result=success, clean ExecMainCode + ExecMainStatus=0 (defeating systemctl reset-failed), and
+// ExecMainExitTimestamp after the failed execution's baseline (or >= baseline with a new InvocationID).
+function isConfirmedHealthyService(
+  unit: SystemdUnitInfo,
+  openEntry: WatchdogAlertEntry | undefined,
+  isExpectedService: boolean,
+): boolean {
   if (unit.loadState !== "loaded") return false;
   if (unit.activeState === "active") return true;
+  if (isExpectedService) return false;
   if (unit.activeState === "inactive") {
-    if (unit.result !== "success" || !unit.execMainExitTimestamp) return false;
+    if (
+      unit.result !== "success" ||
+      !isCleanExecMainExit(unit.execMainCode, unit.execMainStatus) ||
+      !unit.execMainExitTimestamp
+    ) {
+      return false;
+    }
     if (!openEntry) return true;
-    const openedMs = Date.parse(openEntry.openedAt);
-    return !Number.isNaN(openedMs) && unit.execMainExitTimestamp.getTime() >= openedMs;
+    const baselineMs = Date.parse(openEntry.failedAt ?? openEntry.openedAt);
+    if (Number.isNaN(baselineMs)) return false;
+    const exitMs = unit.execMainExitTimestamp.getTime();
+    if (exitMs > baselineMs) return true;
+    return Boolean(
+      openEntry.failedInvocationId &&
+      unit.invocationId &&
+      unit.invocationId !== openEntry.failedInvocationId &&
+      exitMs >= baselineMs,
+    );
   }
   // lcb-watchdog.service is a Type=oneshot that is always activating/start while this process runs.
   // Reaching reconciliation on a healthy run confirms the watchdog service itself recovered.
@@ -261,9 +308,13 @@ function isConfirmedHealthyService(unit: SystemdUnitInfo, openEntry?: WatchdogAl
   return false;
 }
 
-function describeFailedService(unit: SystemdUnitInfo): string {
-  if (BROKEN_LOAD_STATES.has(unit.loadState) || unit.loadState === "not-found") {
-    return `Unit ${unit.id} has load state ${unit.loadState}.`;
+function describeFailedService(unit: SystemdUnitInfo, isExpectedService = false): string {
+  if (
+    BROKEN_LOAD_STATES.has(unit.loadState) ||
+    unit.loadState === "not-found" ||
+    (isExpectedService && unit.loadState !== "loaded")
+  ) {
+    return `Unit ${unit.id} has load state ${unit.loadState || "unknown"}.`;
   }
   const parts: string[] = [];
   if (unit.activeState) {
@@ -274,7 +325,33 @@ function describeFailedService(unit: SystemdUnitInfo): string {
   if (unit.execMainExitTimestamp) {
     parts.push(`exited ${unit.execMainExitTimestamp.toISOString()}`);
   }
+  if (isExpectedService && unit.activeState !== "failed") {
+    return parts.length > 0
+      ? `Expected service ${unit.id} is not active (${parts.join(", ")}).`
+      : `Expected service ${unit.id} is not active.`;
+  }
   return parts.length > 0 ? `Unit failed (${parts.join(", ")}).` : "Systemd unit failed.";
+}
+
+function failureMetadataForUnit(
+  unit: SystemdUnitInfo,
+  openEntry: WatchdogAlertEntry | undefined,
+  observedAt: Date,
+): { failedAt: string; failedInvocationId: string | null } {
+  const invocationId = unit.invocationId.trim() || null;
+  if (unit.execMainExitTimestamp) {
+    return {
+      failedAt: unit.execMainExitTimestamp.toISOString(),
+      failedInvocationId: invocationId,
+    };
+  }
+  const sameInvocation =
+    openEntry !== undefined &&
+    (invocationId === null || invocationId === openEntry.failedInvocationId);
+  return {
+    failedAt: sameInvocation && openEntry.failedAt ? openEntry.failedAt : observedAt.toISOString(),
+    failedInvocationId: invocationId ?? openEntry?.failedInvocationId ?? null,
+  };
 }
 
 function evaluateTimer(
@@ -435,39 +512,49 @@ function evaluateSystemd(
     seenServices.add(unit.id);
     const uid = `ops:unit-failed:${unit.id}`;
     const companionTimer = unit.id.replace(/\.service$/, ".timer");
-    const isRequiredService =
-      expectedServiceSet.has(unit.id) || monitoredTimers.has(companionTimer);
+    const isExpectedService = expectedServiceSet.has(unit.id);
+    const isRequiredService = isExpectedService || monitoredTimers.has(companionTimer);
+    const openEntry = activeFailedEntries.get(unit.id);
 
+    const expectedServiceDown =
+      isExpectedService && (unit.loadState !== "loaded" || unit.activeState !== "active");
     if (
+      expectedServiceDown ||
       unit.activeState === "failed" ||
       BROKEN_LOAD_STATES.has(unit.loadState) ||
       (unit.loadState === "not-found" && isRequiredService)
     ) {
+      const { failedAt, failedInvocationId } = failureMetadataForUnit(unit, openEntry, now);
       pushActive({
         alert_uid: uid,
         title: `Systemd unit failed: ${unit.id}`,
-        message: describeFailedService(unit),
+        message: describeFailedService(unit, isExpectedService),
+        failedAt,
+        failedInvocationId,
       });
     }
   }
 
   for (const service of expectedServices) {
     if (seenServices.has(service)) continue;
+    const openEntry = activeFailedEntries.get(service);
     pushActive({
       alert_uid: `ops:unit-failed:${service}`,
       title: `Systemd unit failed: ${service}`,
       message: `Expected service ${service} is not loaded.`,
+      failedAt: openEntry?.failedAt ?? now.toISOString(),
+      failedInvocationId: null,
     });
   }
 
   // Strict allowlist for resolving existing ops:unit-failed:<unit> incidents: preserve EVERY
   // open incident unless the unit is explicitly present in systemctl output AND confirmed healthy
-  // (including post-failure ExecMainExitTimestamp >= openedAt for inactive oneshots).
+  // (loaded+active for expectedServices; clean post-failure exit for inactive oneshots).
   for (const [unitName, openEntry] of activeFailedEntries) {
     const uid = `ops:unit-failed:${unitName}`;
     if (activeUidSet.has(uid)) continue;
     const unit = byId.get(unitName);
-    if (!unit || !isConfirmedHealthyService(unit, openEntry)) {
+    if (!unit || !isConfirmedHealthyService(unit, openEntry, expectedServiceSet.has(unitName))) {
       preserveUids.add(uid);
     }
   }
@@ -950,35 +1037,50 @@ async function checkPostgres(
     }
   }
 
-  for (const item of freshness.imports) {
-    if (item.latestStatus === "failed") {
-      const lastOk = item.lastOkAt
-        ? ` (last good run ${item.lastOkAt.toISOString()})`
-        : " (no successful run recorded)";
-      active.push({
-        alert_uid: `ops:import-stale:${item.source}`,
-        title: `Catalog import failed: ${item.source}`,
-        message: `Latest ${item.source} import failed at ${item.latestFinishedAt.toISOString()}${lastOk}.`,
-      });
-      continue;
-    }
+  // Keep empty-DB grace before the first catalog import runs; once any import lane has
+  // recorded history, alert on every missing, failed, or > 36h stale lane in CATALOG_IMPORT_SOURCES.
+  if (freshness.imports.length > 0) {
+    const importsBySource = new Map(freshness.imports.map((item) => [item.source, item]));
+    for (const source of CATALOG_IMPORT_SOURCES) {
+      const item = importsBySource.get(source);
+      if (!item) {
+        active.push({
+          alert_uid: `ops:import-stale:${source}`,
+          title: `Catalog import missing: ${source}`,
+          message: `No ${source} import run is recorded.`,
+        });
+        continue;
+      }
 
-    if (!item.lastOkAt) {
-      active.push({
-        alert_uid: `ops:import-stale:${item.source}`,
-        title: `Catalog import stale: ${item.source}`,
-        message: `No successful ${item.source} import is recorded.`,
-      });
-      continue;
-    }
+      if (item.latestStatus === "failed") {
+        const lastOk = item.lastOkAt
+          ? ` (last good run ${item.lastOkAt.toISOString()})`
+          : " (no successful run recorded)";
+        active.push({
+          alert_uid: `ops:import-stale:${item.source}`,
+          title: `Catalog import failed: ${item.source}`,
+          message: `Latest ${item.source} import failed at ${item.latestFinishedAt.toISOString()}${lastOk}.`,
+        });
+        continue;
+      }
 
-    const ageMs = now.getTime() - item.lastOkAt.getTime();
-    if (ageMs > IMPORT_STALE_MS) {
-      active.push({
-        alert_uid: `ops:import-stale:${item.source}`,
-        title: `Catalog import stale: ${item.source}`,
-        message: `Last good ${item.source} import finished ${item.lastOkAt.toISOString()} (${formatAge(ageMs)} ago, limit 36h).`,
-      });
+      if (!item.lastOkAt) {
+        active.push({
+          alert_uid: `ops:import-stale:${item.source}`,
+          title: `Catalog import stale: ${item.source}`,
+          message: `No successful ${item.source} import is recorded.`,
+        });
+        continue;
+      }
+
+      const ageMs = now.getTime() - item.lastOkAt.getTime();
+      if (ageMs > IMPORT_STALE_MS) {
+        active.push({
+          alert_uid: `ops:import-stale:${item.source}`,
+          title: `Catalog import stale: ${item.source}`,
+          message: `Last good ${item.source} import finished ${item.lastOkAt.toISOString()} (${formatAge(ageMs)} ago, limit 36h).`,
+        });
+      }
     }
   }
 
@@ -1161,7 +1263,7 @@ export async function runWatchdog(options: WatchdogOptions): Promise<WatchdogRes
   const clock = options.clock ?? (options.now ? () => options.now! : () => new Date());
   const checkNow = clock();
   const expectedTimers = options.expectedTimers ?? CORE_EXPECTED_TIMERS;
-  const expectedServices = options.expectedServices ?? [];
+  const expectedServices = options.expectedServices ?? CORE_EXPECTED_SERVICES;
   const postgresTimeoutMs = options.postgresTimeoutMs ?? DEFAULT_POSTGRES_TIMEOUT_MS;
   const drainBudgetMs = options.drainBudgetMs ?? DEFAULT_WATCHDOG_DRAIN_BUDGET_MS;
   const urlConfigured = Boolean(options.url);
@@ -1198,6 +1300,7 @@ export async function runWatchdog(options: WatchdogOptions): Promise<WatchdogRes
     "lcb-backup.service",
   ];
 
+  const systemdObservedAt = clock();
   const [systemdRead, stockScope, postgresOutcome, backupStamp] = await Promise.all([
     readSystemdUnits(options.listUnits, requestedSystemdUnits),
     Promise.resolve().then(() =>
@@ -1229,7 +1332,7 @@ export async function runWatchdog(options: WatchdogOptions): Promise<WatchdogRes
     authoritativeShopTimers,
     retiredTimers,
     activeFailedEntries,
-    now: checkNow,
+    now: systemdObservedAt,
     observedBeforeRev: snapshot.rev,
   });
 
@@ -1333,7 +1436,7 @@ export async function runWatchdogCli(
   const result = await runWatchdog({
     watchdogDirectory,
     stockDirectory: overrides.stockDirectory ?? STOCK_ALERT_DIRECTORY,
-    backupStampPath: overrides.backupStampPath ?? BACKUP_STAMP_PATH,
+    backupStampPath: overrides.backupStampPath ?? resolveBackupStampPath(),
     url: overrides.url ?? process.env.LCB_ALERT_URL,
     clock: overrides.clock,
   });

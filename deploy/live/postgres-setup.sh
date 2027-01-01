@@ -18,6 +18,7 @@ LCB_PG_HOST="${LCB_PG_HOST:-/run/postgresql}"
 LCB_PG_PORT="${LCB_PG_PORT:-5432}"
 LCB_ENV_DIR="${LCB_ENV_DIR:-/etc/lcb}"
 LCB_MIGRATE_OWNERSHIP="${LCB_MIGRATE_OWNERSHIP:-0}"
+LCB_REWRITE_ENV_FILES="${LCB_REWRITE_ENV_FILES:-0}"
 
 MANAGED_BEGIN="# BEGIN localcardboard managed"
 MANAGED_END="# END localcardboard managed"
@@ -42,6 +43,8 @@ validate_ident "database" "$LCB_PG_DB"
 [[ $LCB_PG_PORT =~ ^[1-9][0-9]{0,4}$ ]] || fail "invalid LCB_PG_PORT: ${LCB_PG_PORT}"
 [[ $LCB_MIGRATE_OWNERSHIP == 0 || $LCB_MIGRATE_OWNERSHIP == 1 ]] ||
   fail "LCB_MIGRATE_OWNERSHIP must be 0 or 1"
+[[ $LCB_REWRITE_ENV_FILES == 0 || $LCB_REWRITE_ENV_FILES == 1 ]] ||
+  fail "LCB_REWRITE_ENV_FILES must be 0 or 1"
 
 require_root() {
   [[ $EUID -eq 0 ]] || fail "subcommand '${1}' must run as root"
@@ -310,10 +313,240 @@ SELECT (
 SQL
 }
 
-# Preflights an existing database's encoding, exact C.UTF-8 locale, and application
-# object ownership BEFORE modifying PostgreSQL configs, HBA/ident, restarts, roles, or ACLs.
+# Percent-decodes %XX sequences in URI host/query segments, rejecting CR/LF/NUL.
+percent_decode() {
+  local input=$1 out="" hex ch
+  while [[ $input =~ ^([^%]*)%([0-9A-Fa-f]{2})(.*)$ ]]; do
+    out+="${BASH_REMATCH[1]}"
+    hex="${BASH_REMATCH[2]^^}"
+    if [[ $hex == 00 || $hex == 0A || $hex == 0D ]]; then
+      return 1
+    fi
+    printf -v ch '%b' "\\x${hex}"
+    out+="$ch"
+    input="${BASH_REMATCH[3]}"
+  done
+  out+="$input"
+  printf '%s' "$out"
+}
+
+# Returns 0 iff host_list is non-empty and every comma-separated host starts with '/'.
+hosts_all_unix_sockets() {
+  local host_list=$1
+  [[ -n $host_list && $host_list != *, ]] || return 1
+  local IFS=','
+  local parts=() part
+  read -r -a parts <<<"$host_list"
+  (( ${#parts[@]} > 0 )) || return 1
+  for part in "${parts[@]}"; do
+    [[ $part == /* ]] || return 1
+  done
+  return 0
+}
+
+# Returns 0 iff DATABASE_URL connects exclusively over a Unix domain socket path (/...).
+# Node `pg` and `postgres.js` use TCP for postgresql://user@127.0.0.1/db,
+# postgresql://localhost/db, and postgresql:///db (without ?host=/...); only an explicit
+# host starting with '/' (query ?host=/..., percent-encoded authority, or libpq host=/...)
+# without hostaddr uses Unix sockets.
+database_url_uses_unix_socket() {
+  local url=$1
+  [[ -n $url ]] || return 1
+
+  if [[ ${url,,} =~ ^postgres(ql)?:// ]]; then
+    local rest="${url#*://}"
+    local before_hash="${rest%%#*}"
+    local auth_and_path query=""
+    if [[ $before_hash == *\?* ]]; then
+      auth_and_path="${before_hash%%\?*}"
+      query="${before_hash#*\?}"
+    else
+      auth_and_path="$before_hash"
+    fi
+
+    local authority="${auth_and_path%%/*}"
+    local hostport="$authority"
+    if [[ $authority == *@* ]]; then
+      hostport="${authority##*@}"
+    fi
+
+    local auth_host=""
+    if [[ -n $hostport ]]; then
+      if [[ $hostport == \[* ]]; then
+        # IPv6 literal in authority -> TCP unless overridden by ?host=/...
+        auth_host=""
+      else
+        local IFS=','
+        local raw_hosts=() seg h decoded_seg decoded_hosts=()
+        read -r -a raw_hosts <<<"$hostport"
+        if [[ $hostport == *, ]]; then
+          raw_hosts+=("")
+        fi
+        for seg in "${raw_hosts[@]}"; do
+          if [[ $seg == *:* ]]; then
+            h="${seg%:*}"
+          else
+            h="$seg"
+          fi
+          decoded_seg=$(percent_decode "$h") || return 1
+          decoded_hosts+=("$decoded_seg")
+        done
+        auth_host=$(IFS=','; printf '%s' "${decoded_hosts[*]}")
+      fi
+    fi
+
+    local effective_host="$auth_host"
+    local has_hostaddr=0
+    if [[ -n $query ]]; then
+      local IFS='&'
+      local pairs=() pair k v
+      read -r -a pairs <<<"$query"
+      for pair in "${pairs[@]}"; do
+        [[ -n $pair ]] || continue
+        if [[ $pair == *=* ]]; then
+          k="${pair%%=*}"
+          v=$(percent_decode "${pair#*=}") || return 1
+        else
+          k="$pair"
+          v=""
+        fi
+        case $k in
+          host)
+            effective_host="$v"
+            ;;
+          hostaddr)
+            [[ -n $v ]] && has_hostaddr=1
+            ;;
+        esac
+      done
+    fi
+
+    (( has_hostaddr == 0 )) || return 1
+    hosts_all_unix_sockets "$effective_host"
+    return $?
+  fi
+
+  # Libpq keyword=value conninfo string (e.g. "host=/run/postgresql dbname=localcardboard").
+  local conn="$url" k v effective_host="" has_hostaddr=0
+  while [[ $conn =~ ^[[:space:]]*([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$ ]]; do
+    k="${BASH_REMATCH[1]}"
+    conn="${BASH_REMATCH[2]}"
+    if [[ $conn == \'* ]]; then
+      conn="${conn#\'}"
+      v=""
+      local closed=0 c
+      while [[ -n $conn ]]; do
+        c="${conn:0:1}"
+        conn="${conn:1}"
+        if [[ $c == \\ && -n $conn ]]; then
+          v+="${conn:0:1}"
+          conn="${conn:1}"
+        elif [[ $c == \' ]]; then
+          closed=1
+          break
+        else
+          v+="$c"
+        fi
+      done
+      (( closed )) || return 1
+    else
+      if [[ $conn =~ ^([^[:space:]]+)(.*)$ ]]; then
+        v="${BASH_REMATCH[1]}"
+        conn="${BASH_REMATCH[2]}"
+      else
+        v=""
+      fi
+    fi
+    case $k in
+      host) effective_host="$v" ;;
+      hostaddr) [[ -n $v ]] && has_hostaddr=1 ;;
+    esac
+  done
+  [[ ! $conn =~ [^[:space:]] ]] || return 1
+  (( has_hostaddr == 0 )) || return 1
+  hosts_all_unix_sockets "$effective_host"
+}
+
+strip_env_quotes() {
+  local val=$1
+  val=${val%$'\r'}
+  if [[ ( $val == \"*\" || $val == \'*\' ) && ${#val} -ge 2 ]]; then
+    val="${val:1:${#val}-2}"
+  fi
+  printf '%s' "$val"
+}
+
+# Refuses socket-only cutover BEFORE touching PostgreSQL config or restarting Postgres if
+# any retained env file under LCB_ENV_DIR would still attempt a TCP connection.
+preflight_existing_env_files() {
+  [[ -d $LCB_ENV_DIR ]] || return 0
+  if [[ $LCB_REWRITE_ENV_FILES == 1 ]] && ! hosts_all_unix_sockets "$LCB_PG_HOST"; then
+    fail "LCB_REWRITE_ENV_FILES=1 requires a Unix-socket LCB_PG_HOST starting with '/', got '${LCB_PG_HOST}'"
+  fi
+
+  local file dst line
+  local has_db_url db_url has_pghost pghost has_pghostaddr pghostaddr
+  for file in \
+    database.env \
+    database-import.env \
+    database-publish.env \
+    database-monitor.env \
+    database-backup.env; do
+    dst="${LCB_ENV_DIR}/${file}"
+    if [[ -L $dst ]]; then
+      fail "refusing to manage symlinked environment file: ${dst}"
+    fi
+    [[ -f $dst ]] || continue
+
+    if [[ $LCB_REWRITE_ENV_FILES == 1 ]]; then
+      continue
+    fi
+
+    has_db_url=0
+    db_url=""
+    has_pghost=0
+    pghost=""
+    has_pghostaddr=0
+    pghostaddr=""
+    while IFS= read -r line || [[ -n $line ]]; do
+      line=${line%$'\r'}
+      [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+      if [[ $line =~ ^[[:space:]]*(export[[:space:]]+)?DATABASE_URL=(.*)$ ]]; then
+        has_db_url=1
+        db_url=$(strip_env_quotes "${BASH_REMATCH[2]}")
+      elif [[ $line =~ ^[[:space:]]*(export[[:space:]]+)?PGHOST=(.*)$ ]]; then
+        has_pghost=1
+        pghost=$(strip_env_quotes "${BASH_REMATCH[2]}")
+      elif [[ $line =~ ^[[:space:]]*(export[[:space:]]+)?PGHOSTADDR=(.*)$ ]]; then
+        has_pghostaddr=1
+        pghostaddr=$(strip_env_quotes "${BASH_REMATCH[2]}")
+      fi
+    done <"$dst"
+
+    if (( has_pghostaddr )) && [[ -n $pghostaddr ]]; then
+      fail "existing ${dst} sets PGHOSTADDR (TCP) and will be retained (LCB_REWRITE_ENV_FILES != 1); disabling TCP (listen_addresses = '') would break connections. Switch ${dst} to a Unix-socket DATABASE_URL (?host=${LCB_PG_HOST}) or re-run with LCB_REWRITE_ENV_FILES=1"
+    fi
+    if (( has_db_url )); then
+      if ! database_url_uses_unix_socket "$db_url"; then
+        fail "existing ${dst} has a non-Unix-socket DATABASE_URL and will be retained (LCB_REWRITE_ENV_FILES != 1); disabling TCP (listen_addresses = '') would break connections. Switch ${dst} to a Unix-socket URL (?host=${LCB_PG_HOST}) or re-run with LCB_REWRITE_ENV_FILES=1"
+      fi
+    elif [[ $file == database.env ]]; then
+      if (( ! has_pghost )) || ! hosts_all_unix_sockets "$pghost"; then
+        fail "existing ${dst} does not specify a Unix-socket DATABASE_URL and will be retained (LCB_REWRITE_ENV_FILES != 1); switch ${dst} to a Unix-socket URL (?host=${LCB_PG_HOST}) or re-run with LCB_REWRITE_ENV_FILES=1"
+      fi
+    elif (( has_pghost )) && ! hosts_all_unix_sockets "$pghost"; then
+      fail "existing ${dst} sets a non-Unix-socket PGHOST and will be retained (LCB_REWRITE_ENV_FILES != 1); switch ${dst} to a Unix-socket URL (?host=${LCB_PG_HOST}) or re-run with LCB_REWRITE_ENV_FILES=1"
+    fi
+  done
+}
+
+# Preflights retained env files plus an existing database's encoding, exact C.UTF-8 locale,
+# and application object ownership BEFORE modifying PostgreSQL configs, HBA/ident, restarts,
+# roles, or ACLs.
 PREFLIGHT_DB_EXISTS=0
 preflight_existing_database() {
+  preflight_existing_env_files
+
   PREFLIGHT_DB_EXISTS=$(psql_at postgres -v db="$LCB_PG_DB" \
     <<<"SELECT count(*) FROM pg_catalog.pg_database WHERE datname = :'db'")
 
@@ -422,8 +655,12 @@ install_role_env_files() {
     if [[ -f $dst ]]; then
       first_line=$(head -n 1 "$dst" || true)
       if [[ $first_line != "$MANAGED_ENV_HEADER" ]]; then
-        info "Preserving operator-customized ${dst} (not managed by postgres-setup.sh)"
-        continue
+        if [[ $LCB_REWRITE_ENV_FILES == 1 ]]; then
+          info "Rewriting existing ${dst} to canonical Unix-socket DATABASE_URL (LCB_REWRITE_ENV_FILES=1)"
+        else
+          info "Preserving operator-customized ${dst} (not managed by postgres-setup.sh)"
+          continue
+        fi
       fi
     fi
 
@@ -918,40 +1155,43 @@ Environment overrides:
   LCB_PG_PORT            PostgreSQL port (default: 5432)
   LCB_ENV_DIR            Role env file directory (default: /etc/lcb)
   LCB_MIGRATE_OWNERSHIP  Set to 1 to transfer existing foreign-owned application objects
+  LCB_REWRITE_ENV_FILES  Set to 1 to rewrite existing database*.env files to Unix-socket URLs
 EOF
   exit 2
 }
 
-case ${1:-} in
-  install)
-    require_root install
-    install_pins
-    install_packages
-    ensure_cluster_running
-    preflight_existing_database
-    install_postgres_config
-    setup_roles_and_db
-    install_role_env_files
-    if [[ $(psql_at "$LCB_PG_DB" -c "SELECT to_regclass('public.shop') IS NOT NULL") == t ]]; then
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  case ${1:-} in
+    install)
+      require_root install
+      install_pins
+      install_packages
+      ensure_cluster_running
+      preflight_existing_database
+      install_postgres_config
+      setup_roles_and_db
+      install_role_env_files
+      if [[ $(psql_at "$LCB_PG_DB" -c "SELECT to_regclass('public.shop') IS NOT NULL") == t ]]; then
+        apply_grants
+      else
+        info "Schema not migrated yet; run db:migrate as lcb_migrate, then run '$0 grants'"
+      fi
+      verify_setup
+      ;;
+    roles)
+      setup_roles_and_db
+      ;;
+    grants)
       apply_grants
-    else
-      info "Schema not migrated yet; run db:migrate as lcb_migrate, then run '$0 grants'"
-    fi
-    verify_setup
-    ;;
-  roles)
-    setup_roles_and_db
-    ;;
-  grants)
-    apply_grants
-    ;;
-  env-files)
-    install_role_env_files
-    ;;
-  verify)
-    verify_setup
-    ;;
-  *)
-    usage
-    ;;
-esac
+      ;;
+    env-files)
+      install_role_env_files
+      ;;
+    verify)
+      verify_setup
+      ;;
+    *)
+      usage
+      ;;
+  esac
+fi

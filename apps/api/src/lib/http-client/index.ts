@@ -52,10 +52,18 @@ export interface ScryfallRateLimitState {
   previousScryfallRequest: Promise<unknown>;
   limitedEarlier: boolean;
   stoppedBy429?: string;
+  cooldownEpoch: number;
+  activeCooldown?: Promise<void>;
+  activeCooldownMs?: number;
+  lastCooldownMs?: number;
 }
 
 export function createScryfallRateLimitState(): ScryfallRateLimitState {
-  return { previousScryfallRequest: Promise.resolve(), limitedEarlier: false };
+  return {
+    previousScryfallRequest: Promise.resolve(),
+    limitedEarlier: false,
+    cooldownEpoch: 0,
+  };
 }
 
 export type HttpClientOptions = Network & {
@@ -67,7 +75,7 @@ export type HttpClientOptions = Network & {
   scryfallRateLimit?: ScryfallRateLimitState;
 };
 
-type Sent = { response: Response } | { error: unknown };
+type Sent = { response: Response; dispatchEpoch: number } | { error: unknown };
 
 // A download gives the file's size, or its SHA-256 and the most bytes it may hold.
 type ExpectedFile = { bytes: number } | { sha256: string; maxBytes: number };
@@ -162,8 +170,9 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
           unsent.abort();
           checkStoppedBy429(url);
         }
+        const dispatchEpoch = rateLimit.cooldownEpoch;
         try {
-          return { response: await send() };
+          return { response: await send(), dispatchEpoch };
         } catch (error) {
           return { error };
         }
@@ -179,6 +188,12 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     };
     for (let attempt = 0; ; attempt++) {
       checkStoppedBy429(url);
+      // Wait out any active 429 cooldown before dispatching a new request so concurrent
+      // callers sharing this client don't send into an active lockout.
+      while (rateLimit.activeCooldown) {
+        await rateLimit.activeCooldown;
+        checkStoppedBy429(url);
+      }
       const sent = await sendOnce();
       if ("error" in sent) {
         if (attempt >= maxRetries) throw failure(url, attempt, errorMessage(sent.error));
@@ -188,7 +203,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         continue;
       }
 
-      const { response } = sent;
+      const { response, dispatchEpoch } = sent;
       const location = REDIRECTS.includes(response.status) && response.headers.get("location");
       if (location) {
         await response.body?.cancel();
@@ -202,74 +217,127 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       const retryable = limited || response.status >= 500;
       const asked = retryAfterMs(response);
       // Record 429 state synchronously before awaiting pause or body cancel so a throwing
-      // cancel/pause or an overlapping request never loses the job-level lockout.
+      // cancel/pause or an overlapping request never loses the job-level lockout. Concurrent
+      // requests already in flight from the same burst join one shared cooldown instead of
+      // tripping the post-lockout terminal stop.
       let stopError: Error | undefined;
+      let finishCooldown: (() => void) | undefined;
+      let joinedCooldown: Promise<void> | undefined;
+      let burstWaitMs = 0;
       if (limited) {
-        if (rateLimit.limitedEarlier) {
+        const waitMs = Math.max(asked ?? 0, RATE_LIMIT_LOCKOUT_MS);
+        const sameBurst =
+          rateLimit.activeCooldown !== undefined || dispatchEpoch < rateLimit.cooldownEpoch;
+        if (rateLimit.stoppedBy429) {
+          // Another request already stopped the job; cancel body and abort before retrying.
+        } else if (!sameBurst && rateLimit.limitedEarlier) {
           stopError = failure(url, attempt, "HTTP 429 again after waiting out the lockout");
+        } else if (attempt >= maxRetries) {
+          rateLimit.limitedEarlier = true;
+          stopError = failure(url, attempt, `HTTP ${response.status}`);
+        } else if (asked !== undefined && asked > MAX_RETRY_AFTER_MS) {
+          rateLimit.limitedEarlier = true;
+          const wait = Number.isFinite(asked)
+            ? `${Math.ceil(asked / 1000)} seconds`
+            : "more seconds than we can count";
+          stopError = failure(
+            url,
+            attempt,
+            `HTTP ${response.status}, asked to wait ${wait}, ` +
+              `more than the ${MAX_RETRY_AFTER_MS / 1000} we allow`,
+          );
+        } else if (sameBurst) {
+          if (rateLimit.activeCooldown) {
+            joinedCooldown = rateLimit.activeCooldown;
+            rateLimit.activeCooldownMs = Math.max(rateLimit.activeCooldownMs ?? 0, waitMs);
+          } else {
+            burstWaitMs = waitMs;
+          }
         } else {
           rateLimit.limitedEarlier = true;
-          if (attempt >= maxRetries) {
-            stopError = failure(url, attempt, `HTTP ${response.status}`);
-          } else if (asked !== undefined && asked > MAX_RETRY_AFTER_MS) {
-            const wait = Number.isFinite(asked)
-              ? `${Math.ceil(asked / 1000)} seconds`
-              : "more seconds than we can count";
-            stopError = failure(
-              url,
-              attempt,
-              `HTTP ${response.status}, asked to wait ${wait}, ` +
-                `more than the ${MAX_RETRY_AFTER_MS / 1000} we allow`,
-            );
-          }
+          let resolveCooldown: () => void = () => {};
+          const cooldownPromise = new Promise<void>((resolve) => {
+            resolveCooldown = resolve;
+          });
+          rateLimit.activeCooldown = cooldownPromise;
+          rateLimit.activeCooldownMs = waitMs;
+          finishCooldown = () => {
+            if (rateLimit.activeCooldown === cooldownPromise) {
+              rateLimit.activeCooldown = undefined;
+              rateLimit.activeCooldownMs = undefined;
+              rateLimit.cooldownEpoch += 1;
+            }
+            resolveCooldown();
+          };
         }
         if (stopError) rateLimit.stoppedBy429 ??= stopError.message;
       }
       try {
         try {
-          // Share the lockout with other callers using the same pace directory.
-          if (limited && paced) await paced.pause(Math.max(asked ?? 0, RATE_LIMIT_LOCKOUT_MS));
-        } finally {
-          await response.body?.cancel();
+          try {
+            // Share the lockout with other callers using the same pace directory.
+            if (limited && paced) await paced.pause(Math.max(asked ?? 0, RATE_LIMIT_LOCKOUT_MS));
+          } finally {
+            await response.body?.cancel();
+          }
+        } catch (cleanupError) {
+          if (limited) {
+            rateLimit.stoppedBy429 ??= failure(
+              url,
+              attempt,
+              `HTTP 429, failed while handling lockout (${errorMessage(cleanupError)})`,
+            ).message;
+          }
+          throw cleanupError;
         }
-      } catch (cleanupError) {
-        if (limited) {
-          rateLimit.stoppedBy429 ??= failure(
+        if (!retryable) throw new Error(`${url}: HTTP ${response.status}`);
+        if (stopError) throw stopError;
+        if (attempt >= maxRetries) throw failure(url, attempt, `HTTP ${response.status}`);
+        if (asked !== undefined && asked > MAX_RETRY_AFTER_MS) {
+          const wait = Number.isFinite(asked)
+            ? `${Math.ceil(asked / 1000)} seconds`
+            : "more seconds than we can count";
+          throw failure(
             url,
             attempt,
-            `HTTP 429, failed while handling lockout (${errorMessage(cleanupError)})`,
-          ).message;
+            `HTTP ${response.status}, asked to wait ${wait}, ` +
+              `more than the ${MAX_RETRY_AFTER_MS / 1000} we allow`,
+          );
         }
-        throw cleanupError;
-      }
-      if (!retryable) throw new Error(`${url}: HTTP ${response.status}`);
-      if (stopError) throw stopError;
-      if (attempt >= maxRetries) throw failure(url, attempt, `HTTP ${response.status}`);
-      if (asked !== undefined && asked > MAX_RETRY_AFTER_MS) {
-        const wait = Number.isFinite(asked)
-          ? `${Math.ceil(asked / 1000)} seconds`
-          : "more seconds than we can count";
-        throw failure(
-          url,
-          attempt,
-          `HTTP ${response.status}, asked to wait ${wait}, ` +
-            `more than the ${MAX_RETRY_AFTER_MS / 1000} we allow`,
-        );
-      }
-      checkStoppedBy429(url);
-      try {
-        await sleep(
-          limited ? Math.max(asked ?? 0, RATE_LIMIT_LOCKOUT_MS) : (asked ?? backoff(attempt)),
-        );
-      } catch (sleepError) {
-        if (limited) {
-          rateLimit.stoppedBy429 ??= failure(
-            url,
-            attempt,
-            `HTTP 429, failed while waiting out lockout (${errorMessage(sleepError)})`,
-          ).message;
+        checkStoppedBy429(url);
+        try {
+          if (finishCooldown) {
+            let sleptMs = 0;
+            while (sleptMs < (rateLimit.activeCooldownMs ?? RATE_LIMIT_LOCKOUT_MS)) {
+              checkStoppedBy429(url);
+              const targetMs = rateLimit.activeCooldownMs ?? RATE_LIMIT_LOCKOUT_MS;
+              await sleep(targetMs - sleptMs);
+              sleptMs = targetMs;
+            }
+            rateLimit.lastCooldownMs = Math.max(rateLimit.lastCooldownMs ?? 0, sleptMs);
+          } else if (joinedCooldown) {
+            await joinedCooldown;
+          } else if (limited) {
+            const remainingMs = burstWaitMs - (rateLimit.lastCooldownMs ?? 0);
+            if (remainingMs > 0) {
+              await sleep(remainingMs);
+              rateLimit.lastCooldownMs = Math.max(rateLimit.lastCooldownMs ?? 0, burstWaitMs);
+            }
+          } else {
+            await sleep(asked ?? backoff(attempt));
+          }
+        } catch (sleepError) {
+          if (limited) {
+            rateLimit.stoppedBy429 ??= failure(
+              url,
+              attempt,
+              `HTTP 429, failed while waiting out lockout (${errorMessage(sleepError)})`,
+            ).message;
+          }
+          throw sleepError;
         }
-        throw sleepError;
+      } finally {
+        finishCooldown?.();
       }
       checkStoppedBy429(url);
     }

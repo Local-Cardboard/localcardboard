@@ -33,9 +33,12 @@ import {
 } from "@/lib/watchdog-state";
 import { notifyUnitFailure, parseFailedUnitShow } from "@/tools/notify-unit-failure";
 import {
+  BACKUP_STAMP_PATH,
   CATALOG_IMPORT_SOURCES,
+  CORE_EXPECTED_SERVICES,
   parseSystemctlUnits,
   queryPostgresFreshness,
+  resolveBackupStampPath,
   runWatchdog,
   runWatchdogCli,
   type PostgresFreshness,
@@ -92,14 +95,30 @@ function makeUnit(overrides: Partial<SystemdUnitInfo> & { id: string }): Systemd
     activeState: "active",
     subState: overrides.id.endsWith(".timer") ? "waiting" : "running",
     result: "success",
+    execMainCode: "",
     execMainStatus: "0",
     execMainExitTimestamp: null,
+    invocationId: "",
     lastTriggerAt: null,
     nextElapseAt: null,
     activeEnterAt: new Date(BASE_TIME - 48 * 3_600_000),
     unitFileState: "enabled",
     ...overrides,
   };
+}
+
+function healthyCoreServices(): SystemdUnitInfo[] {
+  return CORE_EXPECTED_SERVICES.map((id) =>
+    makeUnit({
+      id,
+      loadState: "loaded",
+      activeState: "active",
+      subState: "running",
+      result: "success",
+      execMainCode: "0",
+      execMainStatus: "0",
+    }),
+  );
 }
 
 function healthyCoreTimers(now: Date, extraShopSlugs: readonly string[] = []): SystemdUnitInfo[] {
@@ -341,20 +360,24 @@ describe("watchdog-state", () => {
       message: `Open from ${t(0).toISOString()} to ${t(15).toISOString()}.`,
     });
 
-    // 4. Orphan ok + settlement-time pruning: undelivered alert tried 8d ago resolves today -> kept 7d!
+    // 4. Orphan ok + settlement-time pruning: definitely undelivered alert (ECONNREFUSED)
+    // tried 8d ago resolves today -> no orphan ok sent, entry kept 7d from resolution!
     await openWatchdogAlert(
       watchdogDir,
       { alert_uid: "ops:test:undelivered", title: "Long outage", message: "Never delivered." },
       t(100),
     );
-    answer = () => new Response(null, { status: 500 });
     await drainWatchdogAlerts({
       directory: watchdogDir,
       url: ALERT_URL,
       now: t(100),
-      send: sendMock(),
+      send: async () => {
+        throw new TypeError("fetch failed", {
+          cause: Object.assign(new Error("refused"), { code: "ECONNREFUSED" }),
+        });
+      },
     });
-    answer = () => new Response("Ok.");
+    expect(readWatchdogAlerts(watchdogDir)["ops:test:undelivered"]?.uncertainAlerting).toBe(false);
 
     const day8 = new Date(t(100).getTime() + 8 * 24 * 3_600_000);
     await reconcileWatchdogState(
@@ -442,6 +465,7 @@ describe("watchdog-state", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       clock,
+      expectedServices: [],
       listUnits: () => healthyCoreTimers(clock()),
       queryPostgres: async () => {
         // Simulate 8s spent querying Postgres BEFORE drain starts.
@@ -789,6 +813,7 @@ describe("watchdog-state", () => {
             backupStampPath: join(backupDir, "last-success.json"),
             url: ALERT_URL,
             now: t0,
+            expectedServices: [],
             send: sendMock(),
             queryPostgres: async () => emptyPostgres(),
             listUnits: () => healthyCoreTimers(t0),
@@ -813,6 +838,7 @@ describe("watchdog-state", () => {
           backupStampPath: join(backupDir, "last-success.json"),
           url: ALERT_URL,
           now: t0,
+          expectedServices: [],
           send: sendMock(),
           queryPostgres: async () => emptyPostgres(),
           listUnits: () => healthyCoreTimers(t0),
@@ -831,6 +857,7 @@ describe("watchdog-state", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t0,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => healthyCoreTimers(t0),
@@ -857,6 +884,7 @@ describe("watchdog-state", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t1,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => healthyCoreTimers(t1),
@@ -935,28 +963,37 @@ describe("notify-unit-failure", () => {
 
   it("parses systemd Key=Value and positional --value output accurately", () => {
     const kv = [
+      "LoadState=loaded",
       "ActiveState=failed",
       "SubState=failed",
+      "InvocationID=03952abf79ec4f98afd15b9a4f2bad7b",
       "Result=exit-code",
       "ExecMainExitTimestamp=@1793548800",
+      "ExecMainCode=1",
       "ExecMainStatus=1",
       "",
     ].join("\n");
     expect(parseFailedUnitShow(kv)).toEqual({
+      loadState: "loaded",
       activeState: "failed",
       subState: "failed",
       result: "exit-code",
+      execMainCode: "1",
       execMainStatus: "1",
       execMainExitTimestamp: new Date(1793548800 * 1000).toISOString(),
+      invocationId: "03952abf79ec4f98afd15b9a4f2bad7b",
     });
 
     const positional = ["failed", "failed", "exit-code", "@1793548800", "2", ""].join("\n");
     expect(parseFailedUnitShow(positional)).toEqual({
+      loadState: "",
       activeState: "failed",
       subState: "failed",
       result: "exit-code",
+      execMainCode: "",
       execMainStatus: "2",
       execMainExitTimestamp: new Date(1793548800 * 1000).toISOString(),
+      invocationId: "",
     });
   });
 
@@ -981,6 +1018,7 @@ describe("notify-unit-failure", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t0,
+      expectedServices: [],
       send: sendMock(),
       listUnits: () => {
         systemdChecked();
@@ -1051,6 +1089,7 @@ describe("notify-unit-failure", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t2,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => [
@@ -1088,6 +1127,7 @@ describe("notify-unit-failure", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t2b,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => healthyCoreTimers(t2b),
@@ -1107,6 +1147,7 @@ describe("notify-unit-failure", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t2c,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => [
@@ -1144,6 +1185,7 @@ describe("notify-unit-failure", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t2d,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => [
@@ -1201,6 +1243,7 @@ describe("notify-unit-failure", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t3,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => [
@@ -1270,6 +1313,7 @@ describe("notify-unit-failure", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t0,
+      expectedServices: [],
       send: sendMock(),
       listUnits: () => {
         passAObserved();
@@ -1314,6 +1358,7 @@ describe("notify-unit-failure", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t1,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => [
@@ -1368,7 +1413,9 @@ describe("watchdog checks", () => {
       "LoadState=loaded",
       "ActiveState=failed",
       "SubState=failed",
+      "InvocationID=a0cd81dd64c54e00b81126279a300cad",
       "Result=exit-code",
+      "ExecMainCode=1",
       "ExecMainStatus=1",
       "ExecMainExitTimestamp=@1793548750",
       "",
@@ -1383,7 +1430,9 @@ describe("watchdog checks", () => {
     expect(parsed[1]).toMatchObject({
       id: "lcb-search-publish.service",
       activeState: "failed",
+      execMainCode: "1",
       execMainStatus: "1",
+      invocationId: "a0cd81dd64c54e00b81126279a300cad",
     });
   });
 
@@ -1407,6 +1456,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t0,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => pgWithDowntown(),
       listUnits: () => healthyCoreTimers(t0, [slug]),
@@ -1423,6 +1473,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t1,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => pgWithDowntown(),
       listUnits: (requested) => {
@@ -1450,6 +1501,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t2,
+      expectedServices: [],
       send: sendMock(),
       listUnits: () => {
         staleSystemdDone();
@@ -1486,6 +1538,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t3,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => pgWithDowntown(),
       listUnits: () => healthyCoreTimers(t3),
@@ -1515,6 +1568,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t4,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => pgWithDowntown(),
       listUnits: () => healthyCoreTimers(t4),
@@ -1549,6 +1603,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t5,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => healthyCoreTimers(t5),
@@ -1568,6 +1623,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => [
@@ -1602,6 +1658,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => [
@@ -1685,6 +1742,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t0,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => healthyCoreTimers(t0, [slug]),
@@ -1725,6 +1783,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t1,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => healthyCoreTimers(t1, [slug]),
@@ -1756,6 +1815,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: undefined,
       now: t0,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => healthyCoreTimers(t0, [slug, standalone]),
@@ -1769,6 +1829,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t0,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => healthyCoreTimers(t0, [slug, standalone]),
@@ -1786,6 +1847,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t1,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => healthyCoreTimers(t1, [slug, standalone]),
@@ -1817,6 +1879,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t2,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => healthyCoreTimers(t2, [slug, standalone]),
@@ -1840,6 +1903,7 @@ describe("watchdog checks", () => {
       backupStampPath: stampPath,
       url: ALERT_URL,
       now: t0,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => [
@@ -1865,6 +1929,7 @@ describe("watchdog checks", () => {
       backupStampPath: stampPath,
       url: ALERT_URL,
       now: t0,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => [
@@ -1888,6 +1953,7 @@ describe("watchdog checks", () => {
       backupStampPath: stampPath,
       url: ALERT_URL,
       now: t1,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => {
@@ -1915,6 +1981,7 @@ describe("watchdog checks", () => {
         backupStampPath: stampPath,
         url: ALERT_URL,
         now: t2,
+        expectedServices: [],
         send: sendMock(),
         queryPostgres: async () => emptyPostgres(),
         listUnits: () => [
@@ -1942,6 +2009,7 @@ describe("watchdog checks", () => {
       backupStampPath: stampPath,
       url: ALERT_URL,
       now: t3,
+      expectedServices: [],
       send: sendMock(),
       queryPostgres: async () => emptyPostgres(),
       listUnits: () => [
@@ -1981,6 +2049,7 @@ describe("watchdog checks", () => {
         backupStampPath: join(backupDir, "last-success.json"),
         url: ALERT_URL,
         now: t0,
+        expectedServices: [],
         databaseUrl: `postgresql://lcb_monitor@127.0.0.1:${port}/localcardboard`,
         postgresTimeoutMs: 120,
         send: sendMock(),
@@ -2009,6 +2078,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t2,
+      expectedServices: [],
       send: sendMock(),
       listUnits: () => healthyCoreTimers(t2),
       queryPostgres: async () => {
@@ -2026,6 +2096,7 @@ describe("watchdog checks", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: t2,
+      expectedServices: [],
       send: sendMock(),
       listUnits: () => healthyCoreTimers(t2),
       queryPostgres: async () => {
@@ -2063,6 +2134,7 @@ describe("watchdog Postgres freshness (real database)", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now,
+      expectedServices: [],
       send: sendMock(),
       db: database.db,
       listUnits: () => healthyCoreTimers(now),
@@ -2124,6 +2196,7 @@ describe("watchdog Postgres freshness (real database)", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now,
+      expectedServices: [],
       send: sendMock(),
       db: database.db,
       listUnits: () => healthyCoreTimers(now),
@@ -2150,9 +2223,13 @@ describe("watchdog Postgres freshness (real database)", () => {
     const startedIso = new Date(quietTime.getTime() - 50 * 60_000).toISOString();
     const finishedIso = new Date(quietTime.getTime() - 45 * 60_000).toISOString();
     await database.rows(
-      sql`INSERT INTO import_run (source, status, started_at, finished_at, search_revision, counts)
-          VALUES ('scryfall', 'succeeded', ${startedIso}::timestamptz,
-            ${finishedIso}::timestamptz, 5, '{}'::jsonb)`,
+      sql`INSERT INTO import_run (source, status, started_at, finished_at, search_revision, counts) VALUES
+            ('scryfall', 'succeeded', ${startedIso}::timestamptz, ${finishedIso}::timestamptz, 5, '{}'::jsonb),
+            ('mtgjson', 'succeeded', ${startedIso}::timestamptz, ${finishedIso}::timestamptz, NULL, '{}'::jsonb),
+            ('scryfall-function-tags', 'succeeded', ${startedIso}::timestamptz, ${finishedIso}::timestamptz, NULL, '{}'::jsonb),
+            ('scryfall-art-tags', 'succeeded', ${startedIso}::timestamptz, ${finishedIso}::timestamptz, NULL, '{}'::jsonb),
+            ('scryfall-rulings', 'succeeded', ${startedIso}::timestamptz, ${finishedIso}::timestamptz, NULL, '{}'::jsonb),
+            ('scryfall-set-symbols', 'succeeded', ${startedIso}::timestamptz, ${finishedIso}::timestamptz, NULL, '{}'::jsonb)`,
     );
     const quietOk = await runWatchdog({
       watchdogDirectory: watchdogDir,
@@ -2160,6 +2237,7 @@ describe("watchdog Postgres freshness (real database)", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: quietTime,
+      expectedServices: [],
       send: sendMock(),
       db: database.db,
       listUnits: () => healthyCoreTimers(quietTime),
@@ -2173,6 +2251,7 @@ describe("watchdog Postgres freshness (real database)", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: quietTooLong,
+      expectedServices: [],
       send: sendMock(),
       db: database.db,
       listUnits: () => healthyCoreTimers(quietTooLong),
@@ -2185,6 +2264,7 @@ describe("watchdog Postgres freshness (real database)", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: daytime,
+      expectedServices: [],
       send: sendMock(),
       db: database.db,
       listUnits: () => healthyCoreTimers(daytime),
@@ -2199,6 +2279,7 @@ describe("watchdog Postgres freshness (real database)", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: resolvedAt,
+      expectedServices: [],
       send: sendMock(),
       db: database.db,
       listUnits: () => healthyCoreTimers(resolvedAt),
@@ -2219,8 +2300,10 @@ describe("watchdog Postgres freshness (real database)", () => {
         ('scryfall', 'succeeded', ${fresh}::timestamptz, ${fresh}::timestamptz, '{}'::jsonb),
         ('mtgjson', 'succeeded', ${fresh}::timestamptz, ${fresh}::timestamptz, '{}'::jsonb),
         ('mtgjson', 'failed', ${recentFail}::timestamptz, ${recentFail}::timestamptz, '{}'::jsonb),
+        ('scryfall-function-tags', 'succeeded', ${fresh}::timestamptz, ${fresh}::timestamptz, '{}'::jsonb),
         ('scryfall-rulings', 'succeeded', ${stale}::timestamptz, ${stale}::timestamptz, '{}'::jsonb),
-        ('scryfall-art-tags', 'unchanged', ${fresh}::timestamptz, ${fresh}::timestamptz, '{}'::jsonb)
+        ('scryfall-art-tags', 'unchanged', ${fresh}::timestamptz, ${fresh}::timestamptz, '{}'::jsonb),
+        ('scryfall-set-symbols', 'unchanged', ${fresh}::timestamptz, ${fresh}::timestamptz, '{}'::jsonb)
     `);
     expect(CATALOG_IMPORT_SOURCES).toHaveLength(6);
 
@@ -2230,6 +2313,7 @@ describe("watchdog Postgres freshness (real database)", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now,
+      expectedServices: [],
       send: sendMock(),
       db: database.db,
       listUnits: () => healthyCoreTimers(now),
@@ -2253,6 +2337,7 @@ describe("watchdog Postgres freshness (real database)", () => {
       backupStampPath: join(backupDir, "last-success.json"),
       url: ALERT_URL,
       now: recoveredAt,
+      expectedServices: [],
       send: sendMock(),
       db: database.db,
       listUnits: () => healthyCoreTimers(recoveredAt),
@@ -2265,6 +2350,796 @@ describe("watchdog Postgres freshness (real database)", () => {
         .filter((n) => n.alert_uid === "ops:import-stale:scryfall-rulings")
         .map((n) => n.state),
     ).toEqual(["alerting", "ok"]);
+  });
+
+  it("alerts on individual missing catalog import lanes once initialized while keeping empty imports quiet (Thread 18)", async () => {
+    const now = new Date(BASE_TIME);
+    const fresh = new Date(now.getTime() - 6 * 3_600_000).toISOString();
+
+    // Empty import_run stays quiet (empty-DB grace before initial catalog seed).
+    const emptyRes = await runWatchdog({
+      watchdogDirectory: watchdogDir,
+      stockDirectory: stockDir,
+      backupStampPath: join(backupDir, "last-success.json"),
+      url: ALERT_URL,
+      now,
+      expectedServices: [],
+      send: sendMock(),
+      db: database.db,
+      listUnits: () => healthyCoreTimers(now),
+    });
+    expect(emptyRes.activeAlerts).toEqual([]);
+
+    // Seed 5 of 6 catalog sources (omitting mtgjson) -> raises ops:import-stale:mtgjson!
+    await database.rows(sql`
+      INSERT INTO import_run (source, status, started_at, finished_at, counts) VALUES
+        ('scryfall', 'succeeded', ${fresh}::timestamptz, ${fresh}::timestamptz, '{}'::jsonb),
+        ('scryfall-function-tags', 'succeeded', ${fresh}::timestamptz, ${fresh}::timestamptz, '{}'::jsonb),
+        ('scryfall-art-tags', 'unchanged', ${fresh}::timestamptz, ${fresh}::timestamptz, '{}'::jsonb),
+        ('scryfall-rulings', 'succeeded', ${fresh}::timestamptz, ${fresh}::timestamptz, '{}'::jsonb),
+        ('scryfall-set-symbols', 'unchanged', ${fresh}::timestamptz, ${fresh}::timestamptz, '{}'::jsonb)
+    `);
+
+    const missingMtgjson = await runWatchdog({
+      watchdogDirectory: watchdogDir,
+      stockDirectory: stockDir,
+      backupStampPath: join(backupDir, "last-success.json"),
+      url: ALERT_URL,
+      now,
+      expectedServices: [],
+      send: sendMock(),
+      db: database.db,
+      listUnits: () => healthyCoreTimers(now),
+    });
+    expect(missingMtgjson.activeAlerts).toEqual([
+      {
+        alert_uid: "ops:import-stale:mtgjson",
+        title: "Catalog import missing: mtgjson",
+        message: "No mtgjson import run is recorded.",
+      },
+    ]);
+
+    // Once mtgjson completes cleanly, the missing-lane alert resolves cleanly.
+    const recoveredAt = new Date(now.getTime() + 60_000);
+    const recIso = recoveredAt.toISOString();
+    await database.rows(sql`
+      INSERT INTO import_run (source, status, started_at, finished_at, counts)
+      VALUES ('mtgjson', 'succeeded', ${recIso}::timestamptz, ${recIso}::timestamptz, '{}'::jsonb)
+    `);
+    const resolved = await runWatchdog({
+      watchdogDirectory: watchdogDir,
+      stockDirectory: stockDir,
+      backupStampPath: join(backupDir, "last-success.json"),
+      url: ALERT_URL,
+      now: recoveredAt,
+      expectedServices: [],
+      send: sendMock(),
+      db: database.db,
+      listUnits: () => healthyCoreTimers(recoveredAt),
+    });
+    expect(resolved.activeAlerts).toEqual([]);
+    expect(
+      received.filter((n) => n.alert_uid === "ops:import-stale:mtgjson").map((n) => n.state),
+    ).toEqual(["alerting", "ok"]);
+  });
+});
+
+describe("watchdog Round 1 reliability regressions", () => {
+  it("resolves failed oneshot cleanly using failedAt when operator restarts during slow Postgres (Thread 2)", async () => {
+    let fakeNowMs = BASE_TIME;
+    const clock = () => new Date(fakeNowMs);
+    const unitWithExit = "lcb-search-publish.service";
+    const unitWithoutExit = "lcb-nightly-imports.service";
+
+    // Pass 1: systemd observed at t=0; Postgres stalls 15s (reconciles at t=+15s).
+    // Meanwhile operator restarts both oneshots cleanly at t=+3s (AFTER failedAt, BEFORE openedAt!).
+    const failedExitAt = new Date(BASE_TIME - 5_000);
+    const cleanRestartAt = new Date(BASE_TIME + 3_000);
+
+    await runWatchdog({
+      watchdogDirectory: watchdogDir,
+      stockDirectory: stockDir,
+      backupStampPath: join(backupDir, "last-success.json"),
+      url: ALERT_URL,
+      clock,
+      expectedServices: [],
+      send: sendMock(),
+      listUnits: () => [
+        ...healthyCoreTimers(clock()),
+        makeUnit({
+          id: unitWithExit,
+          loadState: "loaded",
+          activeState: "failed",
+          subState: "failed",
+          result: "exit-code",
+          execMainCode: "1",
+          execMainStatus: "1",
+          execMainExitTimestamp: failedExitAt,
+          invocationId: "inv-fail-1",
+        }),
+        makeUnit({
+          id: unitWithoutExit,
+          loadState: "loaded",
+          activeState: "failed",
+          subState: "failed",
+          result: "start-limit-hit",
+          execMainCode: "0",
+          execMainStatus: "0",
+          execMainExitTimestamp: null,
+          invocationId: "inv-fail-2",
+        }),
+      ],
+      queryPostgres: async () => {
+        fakeNowMs += 15_000;
+        return emptyPostgres();
+      },
+    });
+
+    const opened = readWatchdogAlerts(watchdogDir);
+    expect(opened[`ops:unit-failed:${unitWithExit}`]).toMatchObject({
+      active: true,
+      openedAt: new Date(BASE_TIME + 15_000).toISOString(),
+      failedAt: failedExitAt.toISOString(),
+      failedInvocationId: "inv-fail-1",
+    });
+    expect(opened[`ops:unit-failed:${unitWithoutExit}`]).toMatchObject({
+      active: true,
+      openedAt: new Date(BASE_TIME + 15_000).toISOString(),
+      failedAt: new Date(BASE_TIME).toISOString(),
+      failedInvocationId: "inv-fail-2",
+    });
+
+    // Pass 2 at t=+60s: both oneshots exited cleanly at t=+3s (< openedAt t=+15s, > failedAt!).
+    fakeNowMs = BASE_TIME + 60_000;
+    await runWatchdog({
+      watchdogDirectory: watchdogDir,
+      stockDirectory: stockDir,
+      backupStampPath: join(backupDir, "last-success.json"),
+      url: ALERT_URL,
+      clock,
+      expectedServices: [],
+      send: sendMock(),
+      queryPostgres: async () => emptyPostgres(),
+      listUnits: () => [
+        ...healthyCoreTimers(clock()),
+        makeUnit({
+          id: unitWithExit,
+          loadState: "loaded",
+          activeState: "inactive",
+          subState: "dead",
+          result: "success",
+          execMainCode: "1",
+          execMainStatus: "0",
+          execMainExitTimestamp: cleanRestartAt,
+          invocationId: "inv-ok-1",
+        }),
+        makeUnit({
+          id: unitWithoutExit,
+          loadState: "loaded",
+          activeState: "inactive",
+          subState: "dead",
+          result: "success",
+          execMainCode: "1",
+          execMainStatus: "0",
+          execMainExitTimestamp: cleanRestartAt,
+          invocationId: "inv-ok-2",
+        }),
+      ],
+    });
+
+    expect(
+      received.filter((n) => n.alert_uid === `ops:unit-failed:${unitWithExit}`).map((n) => n.state),
+    ).toEqual(["alerting", "ok"]);
+    expect(
+      received
+        .filter((n) => n.alert_uid === `ops:unit-failed:${unitWithoutExit}`)
+        .map((n) => n.state),
+    ).toEqual(["alerting", "ok"]);
+
+    // Same-second clean retry (exitMs === baselineMs): requires a DIFFERENT InvocationID!
+    const sameSecUnit = "lcb-stock-check@same-sec.service";
+    const tSame = new Date(BASE_TIME + 120_000);
+    await openWatchdogAlert(
+      watchdogDir,
+      {
+        alert_uid: `ops:unit-failed:${sameSecUnit}`,
+        title: `Systemd unit failed: ${sameSecUnit}`,
+        message: "Exit status 1.",
+        failedAt: tSame.toISOString(),
+        failedInvocationId: "inv-same-sec-fail",
+      },
+      tSame,
+    );
+    await drainWatchdogAlerts({
+      directory: watchdogDir,
+      url: ALERT_URL,
+      now: tSame,
+      send: sendMock(),
+    });
+
+    // Same timestamp AND same invocationId -> MUST NOT clear!
+    const tCheck1 = new Date(BASE_TIME + 160_000);
+    await runWatchdog({
+      watchdogDirectory: watchdogDir,
+      stockDirectory: stockDir,
+      backupStampPath: join(backupDir, "last-success.json"),
+      url: ALERT_URL,
+      now: tCheck1,
+      expectedServices: [],
+      send: sendMock(),
+      queryPostgres: async () => emptyPostgres(),
+      listUnits: () => [
+        ...healthyCoreTimers(tCheck1),
+        makeUnit({
+          id: sameSecUnit,
+          loadState: "loaded",
+          activeState: "inactive",
+          subState: "dead",
+          result: "success",
+          execMainCode: "1",
+          execMainStatus: "0",
+          execMainExitTimestamp: tSame,
+          invocationId: "inv-same-sec-fail",
+        }),
+      ],
+    });
+    expect(readWatchdogAlerts(watchdogDir)[`ops:unit-failed:${sameSecUnit}`]?.active).toBe(true);
+
+    // Same timestamp WITH a NEW invocationId -> clears cleanly!
+    const tCheck2 = new Date(BASE_TIME + 190_000);
+    await runWatchdog({
+      watchdogDirectory: watchdogDir,
+      stockDirectory: stockDir,
+      backupStampPath: join(backupDir, "last-success.json"),
+      url: ALERT_URL,
+      now: tCheck2,
+      expectedServices: [],
+      send: sendMock(),
+      queryPostgres: async () => emptyPostgres(),
+      listUnits: () => [
+        ...healthyCoreTimers(tCheck2),
+        makeUnit({
+          id: sameSecUnit,
+          loadState: "loaded",
+          activeState: "inactive",
+          subState: "dead",
+          result: "success",
+          execMainCode: "1",
+          execMainStatus: "0",
+          execMainExitTimestamp: tSame,
+          invocationId: "inv-same-sec-ok",
+        }),
+      ],
+    });
+    expect(readWatchdogAlerts(watchdogDir)[`ops:unit-failed:${sameSecUnit}`]?.active).toBe(false);
+    expect(
+      received.filter((n) => n.alert_uid === `ops:unit-failed:${sameSecUnit}`).map((n) => n.state),
+    ).toEqual(["alerting", "ok"]);
+  });
+
+  it("refuses to clear inactive oneshot after systemctl reset-failed or killed/dumped exit codes (Thread 9)", async () => {
+    const unit = "lcb-nightly-imports.service";
+    const uid = `ops:unit-failed:${unit}`;
+    const t0 = new Date(BASE_TIME);
+
+    // Initial failure at t=0.
+    await runWatchdog({
+      watchdogDirectory: watchdogDir,
+      stockDirectory: stockDir,
+      backupStampPath: join(backupDir, "last-success.json"),
+      url: ALERT_URL,
+      now: t0,
+      expectedServices: [],
+      send: sendMock(),
+      queryPostgres: async () => emptyPostgres(),
+      listUnits: () => [
+        ...healthyCoreTimers(t0),
+        makeUnit({
+          id: unit,
+          loadState: "loaded",
+          activeState: "failed",
+          subState: "failed",
+          result: "exit-code",
+          execMainCode: "1",
+          execMainStatus: "1",
+          execMainExitTimestamp: t0,
+          invocationId: "inv-1",
+        }),
+      ],
+    });
+    expect(readWatchdogAlerts(watchdogDir)[uid]?.active).toBe(true);
+
+    // Operator retries (fails again at t+30s with status 2) and runs `systemctl reset-failed`:
+    // systemd resets ActiveState=inactive, Result=success, while retaining nonzero ExecMainStatus
+    // and newer ExecMainExitTimestamp. Also verify killed ("2"/"killed"), dumped ("3"/"dumped"),
+    // and unexited ("0") ExecMainCode values MUST NOT clear even if ExecMainStatus="0"!
+    const uncleanCases: Array<{ execMainCode: string; execMainStatus: string }> = [
+      { execMainCode: "1", execMainStatus: "2" },
+      { execMainCode: "exited", execMainStatus: "1" },
+      { execMainCode: "2", execMainStatus: "15" },
+      { execMainCode: "2", execMainStatus: "0" },
+      { execMainCode: "killed", execMainStatus: "0" },
+      { execMainCode: "3", execMainStatus: "0" },
+      { execMainCode: "dumped", execMainStatus: "0" },
+      { execMainCode: "0", execMainStatus: "0" },
+    ];
+
+    let step = 1;
+    for (const bad of uncleanCases) {
+      const checkTime = new Date(BASE_TIME + step * 60_000);
+      const exitTime = new Date(checkTime.getTime() - 5_000);
+      await runWatchdog({
+        watchdogDirectory: watchdogDir,
+        stockDirectory: stockDir,
+        backupStampPath: join(backupDir, "last-success.json"),
+        url: ALERT_URL,
+        now: checkTime,
+        expectedServices: [],
+        send: sendMock(),
+        queryPostgres: async () => emptyPostgres(),
+        listUnits: () => [
+          ...healthyCoreTimers(checkTime),
+          makeUnit({
+            id: unit,
+            loadState: "loaded",
+            activeState: "inactive",
+            subState: "dead",
+            result: "success",
+            execMainCode: bad.execMainCode,
+            execMainStatus: bad.execMainStatus,
+            execMainExitTimestamp: exitTime,
+            invocationId: `inv-bad-${step}`,
+          }),
+        ],
+      });
+      expect(readWatchdogAlerts(watchdogDir)[uid]?.active, JSON.stringify(bad)).toBe(true);
+      step++;
+    }
+    expect(received.filter((n) => n.alert_uid === uid).map((n) => n.state)).toEqual(["alerting"]);
+
+    // Genuine clean post-failure exit (ExecMainCode="1", ExecMainStatus="0", Result="success") clears!
+    const cleanTime = new Date(BASE_TIME + (step + 1) * 60_000);
+    await runWatchdog({
+      watchdogDirectory: watchdogDir,
+      stockDirectory: stockDir,
+      backupStampPath: join(backupDir, "last-success.json"),
+      url: ALERT_URL,
+      now: cleanTime,
+      expectedServices: [],
+      send: sendMock(),
+      queryPostgres: async () => emptyPostgres(),
+      listUnits: () => [
+        ...healthyCoreTimers(cleanTime),
+        makeUnit({
+          id: unit,
+          loadState: "loaded",
+          activeState: "inactive",
+          subState: "dead",
+          result: "success",
+          execMainCode: "1",
+          execMainStatus: "0",
+          execMainExitTimestamp: new Date(cleanTime.getTime() - 1_000),
+          invocationId: "inv-clean",
+        }),
+      ],
+    });
+    expect(readWatchdogAlerts(watchdogDir)[uid]?.active).toBe(false);
+    expect(received.filter((n) => n.alert_uid === uid).map((n) => n.state)).toEqual([
+      "alerting",
+      "ok",
+    ]);
+  });
+
+  it("suppresses late notifyUnitFailure once a retry already succeeded, while recording genuine failures with failedAt and failedInvocationId (Thread 14)", async () => {
+    const unit = "lcb-stock-check@retry-shop.service";
+    const t0 = new Date(BASE_TIME);
+
+    // 1. Late queued notifyUnitFailure arrives AFTER a retry already exited cleanly -> suppressed!
+    const okInactive = await notifyUnitFailure({
+      unit,
+      directory: watchdogDir,
+      url: ALERT_URL,
+      now: t0,
+      send: sendMock(),
+      inspectUnit: () => ({
+        loadState: "loaded",
+        activeState: "inactive",
+        subState: "dead",
+        result: "success",
+        execMainCode: "1",
+        execMainStatus: "0",
+        execMainExitTimestamp: t0.toISOString(),
+        invocationId: "inv-retry-ok",
+      }),
+    });
+    expect(okInactive).toBe(true);
+    expect(readWatchdogAlerts(watchdogDir)).toEqual({});
+    expect(received).toEqual([]);
+
+    // 2. Late queued notifyUnitFailure for a service that is already back active -> suppressed!
+    const okActive = await notifyUnitFailure({
+      unit: "lcb-player-api.service",
+      directory: watchdogDir,
+      url: ALERT_URL,
+      now: t0,
+      send: sendMock(),
+      inspectUnit: () => ({
+        loadState: "loaded",
+        activeState: "active",
+        subState: "running",
+        result: "success",
+        execMainCode: "0",
+        execMainStatus: "0",
+        execMainExitTimestamp: "",
+        invocationId: "inv-active-ok",
+      }),
+    });
+    expect(okActive).toBe(true);
+    expect(readWatchdogAlerts(watchdogDir)).toEqual({});
+    expect(received).toEqual([]);
+
+    // 3. After systemctl reset-failed (Result=success but ExecMainStatus="1") -> NOT superseded; opens alert!
+    const t1 = new Date(BASE_TIME + 10_000);
+    const notSuperseded = await notifyUnitFailure({
+      unit,
+      directory: watchdogDir,
+      url: ALERT_URL,
+      now: t1,
+      send: sendMock(),
+      inspectUnit: () => ({
+        loadState: "loaded",
+        activeState: "inactive",
+        subState: "dead",
+        result: "success",
+        execMainCode: "1",
+        execMainStatus: "1",
+        execMainExitTimestamp: new Date(BASE_TIME + 5_000).toISOString(),
+        invocationId: "inv-reset-failed",
+      }),
+    });
+    expect(notSuperseded).toBe(true);
+    expect(readWatchdogAlerts(watchdogDir)[`ops:unit-failed:${unit}`]).toMatchObject({
+      active: true,
+      failedAt: new Date(BASE_TIME + 5_000).toISOString(),
+      failedInvocationId: "inv-reset-failed",
+      deliveredState: "alerting",
+    });
+    expect(received.map((n) => [n.alert_uid, n.state])).toEqual([
+      [`ops:unit-failed:${unit}`, "alerting"],
+    ]);
+  });
+
+  it("reconciles uncertain alerting sends (timeout, HTTP 5xx, expired inFlight) with ok while avoiding orphan ok on definite non-acceptance (Thread 3)", async () => {
+    const t = (seconds: number) => new Date(BASE_TIME + seconds * 1000);
+
+    // 1. Timeout during alerting send -> uncertainAlerting stays true, never pruned, sends ok after 30s!
+    await openWatchdogAlert(
+      watchdogDir,
+      { alert_uid: "ops:uncertain:timeout", title: "Timeout alert", message: "Timed out." },
+      t(0),
+    );
+    await drainWatchdogAlerts({
+      directory: watchdogDir,
+      url: ALERT_URL,
+      now: t(0),
+      send: async () => {
+        throw new DOMException("timed out", "TimeoutError");
+      },
+    });
+    expect(readWatchdogAlerts(watchdogDir)["ops:uncertain:timeout"]).toMatchObject({
+      deliveredState: null,
+      uncertainAlerting: true,
+    });
+
+    // Clear incident at t=5s -> NOT sent at t=25s (< 30s from triedAt t=0s), NOT pruned even after 8d!
+    await reconcileWatchdogState(
+      watchdogDir,
+      [{ managedPrefixes: ["ops:uncertain:timeout"], active: [] }],
+      t(5),
+    );
+    await drainWatchdogAlerts({
+      directory: watchdogDir,
+      url: ALERT_URL,
+      now: t(25),
+      send: sendMock(),
+    });
+    expect(received).toEqual([]);
+
+    // Even 8 days later if receiver is still unreachable (wait: reconcile at day 8 with no drain),
+    // pruneSettled MUST NOT prune an entry with uncertainAlerting === true!
+    const day8 = new Date(BASE_TIME + 8 * 24 * 3_600_000);
+    await reconcileWatchdogState(watchdogDir, [], day8);
+    expect(readWatchdogAlerts(watchdogDir)["ops:uncertain:timeout"]?.uncertainAlerting).toBe(true);
+
+    // Drain at t=35s (>= 30s from triedAt t=0s) -> sends reconciling "ok" and clears uncertainAlerting!
+    await drainWatchdogAlerts({
+      directory: watchdogDir,
+      url: ALERT_URL,
+      now: t(35),
+      send: sendMock(),
+    });
+    expect(received).toEqual([
+      {
+        alert_uid: "ops:uncertain:timeout",
+        title: "Cleared: Timeout alert",
+        state: "ok",
+        message: `Open from ${t(0).toISOString()} to ${t(5).toISOString()}.`,
+      },
+    ]);
+    expect(readWatchdogAlerts(watchdogDir)["ops:uncertain:timeout"]).toMatchObject({
+      deliveredState: "ok",
+      uncertainAlerting: false,
+    });
+
+    // 2. Crashed worker leaving an expired alerting inFlight lease -> issue clears -> sends ok!
+    await openWatchdogAlert(
+      watchdogDir,
+      { alert_uid: "ops:uncertain:crashed", title: "Crashed send", message: "Worker died." },
+      t(100),
+    );
+    const statePath = join(watchdogDir, "alerts.json");
+    const rawState = JSON.parse(readFileSync(statePath, "utf8")) as {
+      alerts: Record<string, Record<string, unknown>>;
+    };
+    rawState.alerts["ops:uncertain:crashed"] = {
+      ...rawState.alerts["ops:uncertain:crashed"],
+      uncertainAlerting: true,
+      inFlight: {
+        token: "dead-worker-token",
+        target: "alerting",
+        claimedAt: t(100).toISOString(),
+        expiresAt: t(130).toISOString(),
+      },
+    };
+    writeFileSync(statePath, JSON.stringify(rawState));
+
+    await reconcileWatchdogState(
+      watchdogDir,
+      [{ managedPrefixes: ["ops:uncertain:crashed"], active: [] }],
+      t(110),
+    );
+    // Still inside 30s lease at t=120s -> does not send yet.
+    await drainWatchdogAlerts({
+      directory: watchdogDir,
+      url: ALERT_URL,
+      now: t(120),
+      send: sendMock(),
+    });
+    expect(received.filter((n) => n.alert_uid === "ops:uncertain:crashed")).toEqual([]);
+
+    // After lease expires at t=135s -> reaps lease, preserves uncertainAlerting, sends reconciling ok!
+    await drainWatchdogAlerts({
+      directory: watchdogDir,
+      url: ALERT_URL,
+      now: t(135),
+      send: sendMock(),
+    });
+    expect(
+      received.filter((n) => n.alert_uid === "ops:uncertain:crashed").map((n) => n.state),
+    ).toEqual(["ok"]);
+    expect(readWatchdogAlerts(watchdogDir)["ops:uncertain:crashed"]).toMatchObject({
+      deliveredState: "ok",
+      uncertainAlerting: false,
+      inFlight: null,
+    });
+
+    // 3. Definite non-acceptance (ECONNREFUSED, HTTP 400, CERT_HAS_EXPIRED) -> NO orphan ok!
+    const definiteErrors: Array<{ uid: string; send: typeof fetch }> = [
+      {
+        uid: "ops:definite:refused",
+        send: async () => {
+          throw new TypeError("fetch failed", {
+            cause: Object.assign(new Error("refused"), { code: "ECONNREFUSED" }),
+          });
+        },
+      },
+      {
+        uid: "ops:definite:http400",
+        send: async () => new Response(null, { status: 400 }),
+      },
+      {
+        uid: "ops:definite:tls",
+        send: async () => {
+          throw new TypeError("fetch failed", {
+            cause: Object.assign(new Error("expired"), { code: "CERT_HAS_EXPIRED" }),
+          });
+        },
+      },
+    ];
+
+    for (const item of definiteErrors) {
+      await openWatchdogAlert(
+        watchdogDir,
+        { alert_uid: item.uid, title: "Definite miss", message: "Never accepted." },
+        t(200),
+      );
+      await drainWatchdogAlerts({
+        directory: watchdogDir,
+        url: ALERT_URL,
+        now: t(200),
+        send: item.send,
+      });
+      expect(readWatchdogAlerts(watchdogDir)[item.uid]?.uncertainAlerting, item.uid).toBe(false);
+    }
+
+    await reconcileWatchdogState(
+      watchdogDir,
+      [{ managedPrefixes: ["ops:definite:"], active: [] }],
+      t(210),
+    );
+    const receivedBeforeDefinite = received.length;
+    await drainWatchdogAlerts({
+      directory: watchdogDir,
+      url: ALERT_URL,
+      now: t(300),
+      send: sendMock(),
+    });
+    expect(received.length).toBe(receivedBeforeDefinite);
+
+    // 4. Prior uncertain attempt (HTTP 500) followed by ECONNREFUSED MUST KEEP uncertainAlerting=true!
+    await openWatchdogAlert(
+      watchdogDir,
+      {
+        alert_uid: "ops:uncertain:sticky",
+        title: "Sticky uncertain",
+        message: "500 then refused.",
+      },
+      t(400),
+    );
+    await drainWatchdogAlerts({
+      directory: watchdogDir,
+      url: ALERT_URL,
+      now: t(400),
+      send: async () => new Response(null, { status: 500 }),
+    });
+    await drainWatchdogAlerts({
+      directory: watchdogDir,
+      url: ALERT_URL,
+      now: t(460),
+      send: async () => {
+        throw new TypeError("fetch failed", {
+          cause: Object.assign(new Error("refused"), { code: "ECONNREFUSED" }),
+        });
+      },
+    });
+    expect(readWatchdogAlerts(watchdogDir)["ops:uncertain:sticky"]?.uncertainAlerting).toBe(true);
+    await reconcileWatchdogState(
+      watchdogDir,
+      [{ managedPrefixes: ["ops:uncertain:sticky"], active: [] }],
+      t(465),
+    );
+    await drainWatchdogAlerts({
+      directory: watchdogDir,
+      url: ALERT_URL,
+      now: t(500),
+      send: sendMock(),
+    });
+    expect(
+      received.filter((n) => n.alert_uid === "ops:uncertain:sticky").map((n) => n.state),
+    ).toEqual(["ok"]);
+  });
+
+  it("resolves backup stamp path from LCB_BACKUP_DIR with default fallback (Thread 11)", () => {
+    expect(resolveBackupStampPath(undefined)).toBe(BACKUP_STAMP_PATH);
+    expect(resolveBackupStampPath("")).toBe(BACKUP_STAMP_PATH);
+    expect(resolveBackupStampPath("   ")).toBe(BACKUP_STAMP_PATH);
+    expect(resolveBackupStampPath("/mnt/backups/lcb")).toBe("/mnt/backups/lcb/last-success.json");
+  });
+
+  it("monitors required long-running services by default and resolves them only when loaded+active (Thread 12)", async () => {
+    const t0 = new Date(BASE_TIME);
+    let requestedOnDefault: readonly string[] = [];
+
+    // 1. Default expectedServices (no option passed!) alerts when the 3 core daemons are
+    // stopped/inactive, unloaded/not-found, or missing from systemctl output.
+    const downRes = await runWatchdog({
+      watchdogDirectory: watchdogDir,
+      stockDirectory: stockDir,
+      backupStampPath: join(backupDir, "last-success.json"),
+      url: ALERT_URL,
+      now: t0,
+      send: sendMock(),
+      queryPostgres: async () => emptyPostgres(),
+      listUnits: (requested) => {
+        requestedOnDefault = requested;
+        return [
+          ...healthyCoreTimers(t0),
+          // Cleanly stopped daemon: inactive/dead with Result=success & ExecMainStatus=0 MUST alert!
+          makeUnit({
+            id: "lcb-player-api.service",
+            loadState: "loaded",
+            activeState: "inactive",
+            subState: "dead",
+            result: "success",
+            execMainCode: "1",
+            execMainStatus: "0",
+            execMainExitTimestamp: t0,
+          }),
+          // Unloaded / not-found daemon MUST alert!
+          makeUnit({
+            id: "lcb-searchd.service",
+            loadState: "not-found",
+            activeState: "inactive",
+            subState: "dead",
+            result: "",
+          }),
+          // lcb-photon.service completely omitted from systemctl output MUST alert!
+        ];
+      },
+    });
+
+    for (const service of CORE_EXPECTED_SERVICES) {
+      expect(requestedOnDefault).toContain(service);
+    }
+    expect(downRes.activeAlerts.map((a) => a.alert_uid).toSorted()).toEqual([
+      "ops:unit-failed:lcb-photon.service",
+      "ops:unit-failed:lcb-player-api.service",
+      "ops:unit-failed:lcb-searchd.service",
+    ]);
+
+    // 2. Transitional activating/reloading OR inactive-with-newer-clean-exit MUST NOT resolve daemons!
+    const t1 = new Date(BASE_TIME + 60_000);
+    await runWatchdog({
+      watchdogDirectory: watchdogDir,
+      stockDirectory: stockDir,
+      backupStampPath: join(backupDir, "last-success.json"),
+      url: ALERT_URL,
+      now: t1,
+      send: sendMock(),
+      queryPostgres: async () => emptyPostgres(),
+      listUnits: () => [
+        ...healthyCoreTimers(t1),
+        makeUnit({
+          id: "lcb-player-api.service",
+          loadState: "loaded",
+          activeState: "inactive",
+          subState: "dead",
+          result: "success",
+          execMainCode: "1",
+          execMainStatus: "0",
+          execMainExitTimestamp: t1,
+          invocationId: "inv-clean-stop",
+        }),
+        makeUnit({
+          id: "lcb-searchd.service",
+          loadState: "loaded",
+          activeState: "activating",
+          subState: "auto-restart",
+          result: "exit-code",
+        }),
+        makeUnit({
+          id: "lcb-photon.service",
+          loadState: "loaded",
+          activeState: "reloading",
+          subState: "reload",
+          result: "success",
+        }),
+      ],
+    });
+    const duringTransition = readWatchdogAlerts(watchdogDir);
+    for (const service of CORE_EXPECTED_SERVICES) {
+      expect(duringTransition[`ops:unit-failed:${service}`]?.active, service).toBe(true);
+    }
+
+    // 3. Once all 3 core services are loaded + active, all 3 alerts resolve cleanly!
+    const t2 = new Date(BASE_TIME + 120_000);
+    const recovered = await runWatchdog({
+      watchdogDirectory: watchdogDir,
+      stockDirectory: stockDir,
+      backupStampPath: join(backupDir, "last-success.json"),
+      url: ALERT_URL,
+      now: t2,
+      send: sendMock(),
+      queryPostgres: async () => emptyPostgres(),
+      listUnits: () => [...healthyCoreTimers(t2), ...healthyCoreServices()],
+    });
+    expect(recovered.activeAlerts).toEqual([]);
+    for (const service of CORE_EXPECTED_SERVICES) {
+      expect(
+        received.filter((n) => n.alert_uid === `ops:unit-failed:${service}`).map((n) => n.state),
+        service,
+      ).toEqual(["alerting", "ok"]);
+    }
   });
 });
 
@@ -2297,6 +3172,7 @@ describe("deploy/live watchdog systemd units", () => {
       "EnvironmentFile=/etc/lcb/database.env\nEnvironmentFile=-/etc/lcb/database-monitor.env",
     );
     expect(watchdog).toContain("EnvironmentFile=-/etc/lcb/alerts.env");
+    expect(watchdog).toContain("EnvironmentFile=-/etc/lcb/backup.env");
     expect(watchdog).toContain("TimeoutStartSec=45s");
 
     expect(timer).toContain("OnCalendar=*-*-* *:*:15");

@@ -240,7 +240,7 @@ export async function runNightlyImports(
           }
           const publishStart = now();
           try {
-            const result = await runPublish();
+            const result = await runPublish(undefined, { allowFull: true });
             const durationMs = Math.max(0, Math.round(now() - publishStart));
             if (result === undefined) {
               return {

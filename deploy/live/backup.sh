@@ -50,9 +50,12 @@ info() {
   printf 'backup: %s\n' "$*"
 }
 
-validate_positive_int() {
-  local label=$1 value=$2
-  [[ $value =~ ^[1-9][0-9]*$ ]] || fail "${label} must be a positive integer, got '${value}'"
+validate_bounded_int() {
+  local label=$1 value=$2 regex=$3 min=$4 max=$5
+  [[ $value =~ $regex ]] ||
+    fail "${label} must be an integer between ${min} and ${max}, got '${value}'"
+  (( value >= min && value <= max )) ||
+    fail "${label} must be an integer between ${min} and ${max}, got '${value}'"
 }
 
 validate_ident() {
@@ -90,13 +93,20 @@ unregister_cleanup() {
   CLEANUP_PATHS=("${kept[@]}")
 }
 
-# Parse optional leading flags (`--role`, `--skip-ownership-repair`, `--skip-grants`) before subcommand.
+# Parse optional leading flags (`--role`, `--stamp-file`, `--skip-ownership-repair`, `--skip-grants`)
+# before the subcommand.
 CLI_BACKUP_ROLE=""
+CLI_STAMP_FILE=""
 while [[ $# -gt 0 ]]; do
   case $1 in
     --role)
       [[ $# -ge 2 ]] || fail "--role requires a role name"
       CLI_BACKUP_ROLE=$2
+      shift 2
+      ;;
+    --stamp-file)
+      [[ $# -ge 2 && -n $2 ]] || fail "--stamp-file requires a file path"
+      CLI_STAMP_FILE=$2
       shift 2
       ;;
     --skip-ownership-repair)
@@ -112,13 +122,16 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-# Explicit env LCB_BACKUP_ROLE (e.g. from /etc/lcb/database-backup.env) overrides unit default --role.
-if [[ -z $LCB_BACKUP_ROLE && -n $CLI_BACKUP_ROLE ]]; then
+if [[ -n $CLI_BACKUP_ROLE ]]; then
   LCB_BACKUP_ROLE=$CLI_BACKUP_ROLE
 fi
+if [[ -n $CLI_STAMP_FILE ]]; then
+  [[ $CLI_STAMP_FILE != */ && ! $CLI_STAMP_FILE =~ [$'\r\n'] ]] ||
+    fail "invalid --stamp-file path"
+fi
 
-validate_positive_int "LCB_BACKUP_JOBS" "$LCB_BACKUP_JOBS"
-validate_positive_int "LCB_BACKUP_KEEP_DAILY" "$LCB_BACKUP_KEEP_DAILY"
+validate_bounded_int "LCB_BACKUP_JOBS" "$LCB_BACKUP_JOBS" '^[1-9][0-9]{0,1}$' 1 64
+validate_bounded_int "LCB_BACKUP_KEEP_DAILY" "$LCB_BACKUP_KEEP_DAILY" '^[1-9][0-9]{0,3}$' 1 3650
 validate_ident "LCB_PG_DB" "$LCB_PG_DB"
 validate_ident "LCB_MIGRATE_ROLE" "$LCB_MIGRATE_ROLE"
 validate_ident "LCB_API_ROLE" "$LCB_API_ROLE"
@@ -142,14 +155,20 @@ fi
 PG_ENV_INITIALIZED=0
 PG_USE_POSTGRES_USER=0
 PARSED_PGHOST=""
+PARSED_PGHOSTADDR=""
 PARSED_PGPORT=""
 PARSED_PGUSER=""
 PARSED_PGDATABASE=""
 PARSED_PGPASSFILE=""
+PARSED_PGSERVICE=""
 PARSED_PGSSLMODE=""
 PARSED_PGSSLROOTCERT=""
 PARSED_PGSSLCERT=""
 PARSED_PGSSLKEY=""
+PARSED_PGSSLCRL=""
+PARSED_PGAPPNAME=""
+PARSED_PGCONNECT_TIMEOUT=""
+PARSED_PGOPTIONS=""
 PARSED_PGCHANNELBINDING=""
 
 load_pg_connection_env() {
@@ -167,6 +186,24 @@ load_pg_connection_env() {
       # shellcheck disable=SC2016 # JavaScript template literals interpolated by node
       if ! parsed=$(LCB_PGPASS_OUT="$pass_file" LCB_EFFECTIVE_ROLE="$LCB_BACKUP_ROLE" node -e '
         const fs = require("node:fs");
+        const ALLOWED_PARAMS = new Set([
+          "host",
+          "hostaddr",
+          "port",
+          "user",
+          "dbname",
+          "password",
+          "service",
+          "sslmode",
+          "sslrootcert",
+          "sslcert",
+          "sslkey",
+          "sslcrl",
+          "application_name",
+          "connect_timeout",
+          "options",
+          "channel_binding",
+        ]);
         try {
           const raw = process.env.DATABASE_URL ?? "";
           const m = /^postgres(?:ql)?:\/\//i.exec(raw);
@@ -213,25 +250,48 @@ load_pg_connection_env() {
             }
           }
           const q = new URLSearchParams(queryStr);
+          for (const key of q.keys()) {
+            if (!ALLOWED_PARAMS.has(key)) {
+              const err = new Error("unsupported-param");
+              err.code = "UNSUPPORTED_PARAM";
+              throw err;
+            }
+          }
           if (q.has("host")) host = q.get("host") ?? "";
           if (q.has("port")) port = q.get("port") ?? "";
           if (q.has("user")) user = q.get("user") ?? "";
           if (q.has("password")) password = q.get("password") ?? "";
-          const dbname =
-            q.get("dbname") || q.get("database") || (pathPart ? decodeURIComponent(pathPart) : "");
+          const hostaddr = q.get("hostaddr") || "";
+          const service = q.get("service") || "";
+          const dbname = q.get("dbname") || (pathPart ? decodeURIComponent(pathPart) : "");
+          const connectTimeout = q.get("connect_timeout") || "";
           if (port !== "" && !/^[1-9][0-9]{0,4}$/.test(port)) throw new Error("port");
           if (dbname !== "" && !/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(dbname)) throw new Error("dbname");
+          if (connectTimeout !== "" && !/^[0-9]{1,5}$/.test(connectTimeout)) {
+            throw new Error("connect-timeout");
+          }
           const effectiveUser = process.env.LCB_EFFECTIVE_ROLE || user;
           if (effectiveUser !== "" && !/^[a-zA-Z_][a-zA-Z0-9_.-]{0,62}$/.test(effectiveUser)) {
             throw new Error("user");
           }
-          const allValues = [
-            host, port, effectiveUser, password, dbname,
-            q.get("sslmode") || "", q.get("sslrootcert") || "",
-            q.get("sslcert") || "", q.get("sslkey") || "",
-            q.get("channel_binding") || "",
+          const pairs = [
+            ["PGHOST", host],
+            ["PGHOSTADDR", hostaddr],
+            ["PGPORT", port],
+            ["PGUSER", effectiveUser],
+            ["PGDATABASE", dbname],
+            ["PGSERVICE", service],
+            ["PGSSLMODE", q.get("sslmode") || ""],
+            ["PGSSLROOTCERT", q.get("sslrootcert") || ""],
+            ["PGSSLCERT", q.get("sslcert") || ""],
+            ["PGSSLKEY", q.get("sslkey") || ""],
+            ["PGSSLCRL", q.get("sslcrl") || ""],
+            ["PGAPPNAME", q.get("application_name") || ""],
+            ["PGCONNECT_TIMEOUT", connectTimeout],
+            ["PGOPTIONS", q.get("options") || ""],
+            ["PGCHANNELBINDING", q.get("channel_binding") || ""],
           ];
-          for (const v of allValues) {
+          for (const v of [password, ...pairs.map(([, val]) => val)]) {
             if (/[\r\n\0]/.test(v)) throw new Error("control-char");
           }
           if (password !== "") {
@@ -241,23 +301,17 @@ load_pg_connection_env() {
             const line = `*:${pField}:*:${uField}:${esc(password)}\n`;
             fs.writeFileSync(process.env.LCB_PGPASS_OUT, line, { mode: 0o600 });
           }
-          const pairs = [
-            ["PGHOST", host],
-            ["PGPORT", port],
-            ["PGUSER", effectiveUser],
-            ["PGDATABASE", dbname],
-            ["PGSSLMODE", q.get("sslmode") || ""],
-            ["PGSSLROOTCERT", q.get("sslrootcert") || ""],
-            ["PGSSLCERT", q.get("sslcert") || ""],
-            ["PGSSLKEY", q.get("sslkey") || ""],
-            ["PGCHANNELBINDING", q.get("channel_binding") || ""],
-            ["HAS_PASS", password !== "" ? "1" : "0"],
-          ];
-          for (const [k, v] of pairs) {
+          for (const [k, v] of [...pairs, ["HAS_PASS", password !== "" ? "1" : "0"]]) {
             process.stdout.write(`${k}=${v}\n`);
           }
-        } catch {
-          process.stderr.write("backup: invalid DATABASE_URL (credentials redacted)\n");
+        } catch (err) {
+          if (err && err.code === "UNSUPPORTED_PARAM") {
+            process.stderr.write(
+              "backup: invalid DATABASE_URL: unsupported connection parameter (credentials redacted)\n",
+            );
+          } else {
+            process.stderr.write("backup: invalid DATABASE_URL (credentials redacted)\n");
+          }
           process.exit(2);
         }
       '); then
@@ -266,6 +320,13 @@ load_pg_connection_env() {
     elif command -v python3 >/dev/null 2>&1; then
       if ! parsed=$(LCB_PGPASS_OUT="$pass_file" LCB_EFFECTIVE_ROLE="$LCB_BACKUP_ROLE" python3 -c '
 import os, re, sys, urllib.parse as p
+ALLOWED_PARAMS = {
+    "host", "hostaddr", "port", "user", "dbname", "password", "service",
+    "sslmode", "sslrootcert", "sslcert", "sslkey", "sslcrl",
+    "application_name", "connect_timeout", "options", "channel_binding",
+}
+class UnsupportedParamError(Exception):
+    pass
 try:
     raw = os.environ.get("DATABASE_URL", "")
     m = re.match(r"^postgres(?:ql)?://", raw, re.I)
@@ -303,23 +364,35 @@ try:
             host = p.unquote(h_raw)
         else:
             host = p.unquote(hostport)
-    q = dict(p.parse_qsl(query_str, keep_blank_values=True))
+    q_items = p.parse_qsl(query_str, keep_blank_values=True)
+    for k, _ in q_items:
+        if k not in ALLOWED_PARAMS:
+            raise UnsupportedParamError()
+    q = dict(q_items)
     if "host" in q: host = q["host"]
     if "port" in q: port = q["port"]
     if "user" in q: user = q["user"]
     if "password" in q: password = q["password"]
-    dbname = q.get("dbname") or q.get("database") or (p.unquote(path_part) if path_part else "")
+    hostaddr = q.get("hostaddr", "")
+    service = q.get("service", "")
+    dbname = q.get("dbname") or (p.unquote(path_part) if path_part else "")
+    connect_timeout = q.get("connect_timeout", "")
     if port and not re.match(r"^[1-9][0-9]{0,4}$", port):
         raise ValueError("port")
     if dbname and not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]{0,62}$", dbname):
         raise ValueError("dbname")
+    if connect_timeout and not re.match(r"^[0-9]{1,5}$", connect_timeout):
+        raise ValueError("connect-timeout")
     effective_user = os.environ.get("LCB_EFFECTIVE_ROLE") or user
     if effective_user and not re.match(r"^[a-zA-Z_][a-zA-Z0-9_.-]{0,62}$", effective_user):
         raise ValueError("user")
     pairs = [
-        ("PGHOST", host), ("PGPORT", port), ("PGUSER", effective_user), ("PGDATABASE", dbname),
+        ("PGHOST", host), ("PGHOSTADDR", hostaddr), ("PGPORT", port),
+        ("PGUSER", effective_user), ("PGDATABASE", dbname), ("PGSERVICE", service),
         ("PGSSLMODE", q.get("sslmode", "")), ("PGSSLROOTCERT", q.get("sslrootcert", "")),
         ("PGSSLCERT", q.get("sslcert", "")), ("PGSSLKEY", q.get("sslkey", "")),
+        ("PGSSLCRL", q.get("sslcrl", "")), ("PGAPPNAME", q.get("application_name", "")),
+        ("PGCONNECT_TIMEOUT", connect_timeout), ("PGOPTIONS", q.get("options", "")),
         ("PGCHANNELBINDING", q.get("channel_binding", "")),
     ]
     for v in [password] + [v for _, v in pairs]:
@@ -335,6 +408,9 @@ try:
             f.write(line)
     for k, v in pairs + [("HAS_PASS", "1" if password != "" else "0")]:
         sys.stdout.write(f"{k}={v}\n")
+except UnsupportedParamError:
+    sys.stderr.write("backup: invalid DATABASE_URL: unsupported connection parameter (credentials redacted)\n")
+    sys.exit(2)
 except Exception:
     sys.stderr.write("backup: invalid DATABASE_URL (credentials redacted)\n")
     sys.exit(2)
@@ -345,17 +421,26 @@ except Exception:
       fail "node or python3 is required to parse DATABASE_URL safely"
     fi
 
-    local has_pass=0 key val
-    while IFS='=' read -r key val; do
+    local has_pass=0 line key val
+    while IFS= read -r line; do
+      [[ -n $line ]] || continue
+      key=${line%%=*}
+      val=${line#*=}
       case $key in
         PGHOST) PARSED_PGHOST=$val ;;
+        PGHOSTADDR) PARSED_PGHOSTADDR=$val ;;
         PGPORT) PARSED_PGPORT=$val ;;
         PGUSER) PARSED_PGUSER=$val ;;
         PGDATABASE) PARSED_PGDATABASE=$val ;;
+        PGSERVICE) PARSED_PGSERVICE=$val ;;
         PGSSLMODE) PARSED_PGSSLMODE=$val ;;
         PGSSLROOTCERT) PARSED_PGSSLROOTCERT=$val ;;
         PGSSLCERT) PARSED_PGSSLCERT=$val ;;
         PGSSLKEY) PARSED_PGSSLKEY=$val ;;
+        PGSSLCRL) PARSED_PGSSLCRL=$val ;;
+        PGAPPNAME) PARSED_PGAPPNAME=$val ;;
+        PGCONNECT_TIMEOUT) PARSED_PGCONNECT_TIMEOUT=$val ;;
+        PGOPTIONS) PARSED_PGOPTIONS=$val ;;
         PGCHANNELBINDING) PARSED_PGCHANNELBINDING=$val ;;
         HAS_PASS) has_pass=$val ;;
       esac
@@ -368,19 +453,33 @@ except Exception:
       unregister_cleanup "$pass_file"
     fi
 
-    # Scrub URI from environment so no child process inherits it unnecessarily.
-    unset DATABASE_URL
+    # Scrub URI and ambient connection vars so parsed DATABASE_URL fields take full precedence.
+    unset DATABASE_URL PGHOST PGHOSTADDR PGPORT PGUSER PGDATABASE PGSERVICE \
+      PGSSLMODE PGSSLROOTCERT PGSSLCERT PGSSLKEY PGSSLCRL PGAPPNAME \
+      PGCONNECT_TIMEOUT PGCHANNELBINDING
     PG_USE_POSTGRES_USER=0
   else
-    PARSED_PGHOST="${PGHOST:-/run/postgresql}"
-    PARSED_PGPORT="${PGPORT:-5432}"
+    PARSED_PGSERVICE="${PGSERVICE:-}"
+    PARSED_PGHOSTADDR="${PGHOSTADDR:-}"
+    if [[ -n $PARSED_PGSERVICE ]]; then
+      PARSED_PGHOST="${PGHOST:-}"
+      PARSED_PGPORT="${PGPORT:-}"
+      PARSED_PGDATABASE="${PGDATABASE:-}"
+    else
+      PARSED_PGHOST="${PGHOST:-/run/postgresql}"
+      PARSED_PGPORT="${PGPORT:-5432}"
+      PARSED_PGDATABASE="$LCB_PG_DB"
+    fi
     PARSED_PGUSER="${PGUSER:-}"
-    PARSED_PGDATABASE="$LCB_PG_DB"
     PARSED_PGPASSFILE="${PGPASSFILE:-}"
     PARSED_PGSSLMODE="${PGSSLMODE:-}"
     PARSED_PGSSLROOTCERT="${PGSSLROOTCERT:-}"
     PARSED_PGSSLCERT="${PGSSLCERT:-}"
     PARSED_PGSSLKEY="${PGSSLKEY:-}"
+    PARSED_PGSSLCRL="${PGSSLCRL:-}"
+    PARSED_PGAPPNAME="${PGAPPNAME:-}"
+    PARSED_PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-}"
+    PARSED_PGOPTIONS=""
     PARSED_PGCHANNELBINDING="${PGCHANNELBINDING:-}"
     if [[ $EUID -eq 0 && ( -z $PARSED_PGUSER || $PARSED_PGUSER == postgres ) && ( -z $LCB_BACKUP_ROLE || $LCB_BACKUP_ROLE == postgres ) ]]; then
       PG_USE_POSTGRES_USER=1
@@ -390,39 +489,60 @@ except Exception:
     fi
   fi
 
-  if [[ -z $PARSED_PGDATABASE ]]; then
+  if [[ -z $PARSED_PGDATABASE && -z $PARSED_PGSERVICE ]]; then
     PARSED_PGDATABASE="$LCB_PG_DB"
   fi
   # Redact parsed value on failure so a malformed DATABASE_URL can never leak authority text.
-  [[ $PARSED_PGDATABASE =~ ^[a-zA-Z_][a-zA-Z0-9_]{0,62}$ ]] ||
-    fail "DATABASE_URL contains an invalid database name"
+  if [[ -n $PARSED_PGDATABASE ]]; then
+    [[ $PARSED_PGDATABASE =~ ^[a-zA-Z_][a-zA-Z0-9_]{0,62}$ ]] ||
+      fail "DATABASE_URL contains an invalid database name"
+  fi
   if [[ -n $PARSED_PGUSER ]]; then
     [[ $PARSED_PGUSER =~ ^[a-zA-Z_][a-zA-Z0-9_.-]{0,62}$ ]] ||
       fail "DATABASE_URL contains an invalid role name"
   fi
 }
 
-# Run a PostgreSQL client command targeting $1 (plain validated database identifier)
-# using individual libpq environment variables and zero credentials in argv.
+# Run a PostgreSQL client command targeting $1 (plain validated database identifier, or empty
+# when PGSERVICE supplies dbname) using individual libpq env vars and zero credentials in argv.
 pg_run() {
   local target_db=$1
   shift
-  validate_ident "database" "$target_db"
   load_pg_connection_env
 
-  local env_args=(
-    "PGDATABASE=${target_db}"
-  )
+  local env_args=()
+  if [[ -n $target_db ]]; then
+    validate_ident "database" "$target_db"
+    env_args+=("PGDATABASE=${target_db}")
+  elif [[ -z $PARSED_PGSERVICE ]]; then
+    fail "database name is required when PGSERVICE is not set"
+  fi
+
   [[ -n $PARSED_PGHOST ]] && env_args+=("PGHOST=${PARSED_PGHOST}")
+  [[ -n $PARSED_PGHOSTADDR ]] && env_args+=("PGHOSTADDR=${PARSED_PGHOSTADDR}")
   [[ -n $PARSED_PGPORT ]] && env_args+=("PGPORT=${PARSED_PGPORT}")
   [[ -n $PARSED_PGUSER ]] && env_args+=("PGUSER=${PARSED_PGUSER}")
   [[ -n $PARSED_PGPASSFILE ]] && env_args+=("PGPASSFILE=${PARSED_PGPASSFILE}")
+  [[ -n $PARSED_PGSERVICE ]] && env_args+=("PGSERVICE=${PARSED_PGSERVICE}")
   [[ -n $PARSED_PGSSLMODE ]] && env_args+=("PGSSLMODE=${PARSED_PGSSLMODE}")
   [[ -n $PARSED_PGSSLROOTCERT ]] && env_args+=("PGSSLROOTCERT=${PARSED_PGSSLROOTCERT}")
   [[ -n $PARSED_PGSSLCERT ]] && env_args+=("PGSSLCERT=${PARSED_PGSSLCERT}")
   [[ -n $PARSED_PGSSLKEY ]] && env_args+=("PGSSLKEY=${PARSED_PGSSLKEY}")
+  [[ -n $PARSED_PGSSLCRL ]] && env_args+=("PGSSLCRL=${PARSED_PGSSLCRL}")
+  [[ -n $PARSED_PGAPPNAME ]] && env_args+=("PGAPPNAME=${PARSED_PGAPPNAME}")
+  [[ -n $PARSED_PGCONNECT_TIMEOUT ]] && env_args+=("PGCONNECT_TIMEOUT=${PARSED_PGCONNECT_TIMEOUT}")
   [[ -n $PARSED_PGCHANNELBINDING ]] && env_args+=("PGCHANNELBINDING=${PARSED_PGCHANNELBINDING}")
-  [[ -n ${PGOPTIONS:-} ]] && env_args+=("PGOPTIONS=${PGOPTIONS}")
+
+  local effective_pgoptions=""
+  if [[ -n $PARSED_PGOPTIONS && -n ${PGOPTIONS:-} ]]; then
+    effective_pgoptions="${PARSED_PGOPTIONS} ${PGOPTIONS}"
+  elif [[ -n ${PGOPTIONS:-} ]]; then
+    effective_pgoptions="$PGOPTIONS"
+  elif [[ -n $PARSED_PGOPTIONS ]]; then
+    effective_pgoptions="$PARSED_PGOPTIONS"
+  fi
+  [[ -n $effective_pgoptions ]] && env_args+=("PGOPTIONS=${effective_pgoptions}")
+
   [[ -n ${LCB_DUMP_DIR:-} ]] && env_args+=("LCB_DUMP_DIR=${LCB_DUMP_DIR}")
   [[ -n ${LCB_DUMP_JOBS:-} ]] && env_args+=("LCB_DUMP_JOBS=${LCB_DUMP_JOBS}")
   [[ -n ${LCB_DUMP_COMPRESS:-} ]] && env_args+=("LCB_DUMP_COMPRESS=${LCB_DUMP_COMPRESS}")
@@ -707,6 +827,32 @@ check_migrations_compatible() {
   unregister_cleanup "$tmp_checkout"
 }
 
+write_stamp_file() {
+  local target=$1 content=$2
+  [[ ! -L $target && ! -d $target ]] ||
+    fail "refusing to write stamp file to symlink or directory: ${target}"
+  local parent base tmp owner=""
+  parent=$(dirname -- "$target")
+  base=$(basename -- "$target")
+  if [[ ! -d $parent ]]; then
+    mkdir -p "$parent"
+    chmod 0700 "$parent"
+  fi
+  [[ ! -L $parent ]] ||
+    fail "refusing to write stamp file inside symlinked directory: ${parent}"
+  tmp="${parent}/.${base}.$$.tmp"
+  register_cleanup "$tmp"
+  printf '%s' "$content" >"$tmp"
+  chmod 0600 "$tmp"
+  if [[ $EUID -eq 0 ]]; then
+    owner=$(stat -c '%u:%g' "$parent")
+    chown "$owner" "$tmp"
+  fi
+  fsync_path "$tmp"
+  mv -f "$tmp" "$target"
+  unregister_cleanup "$tmp"
+  fsync_path "$parent"
+}
 BACKUP_LOCK_HELD=0
 acquire_backup_lock() {
   (( BACKUP_LOCK_HELD )) && return 0
@@ -829,7 +975,7 @@ SELECT hash || '  drizzle/' || name || '/migration.sql'
 $(manifest_sql)
 \o
 \setenv SNAPSHOT :snapshot
-\! pg_dump -Fd -j "\$LCB_DUMP_JOBS" --compress="\$LCB_DUMP_COMPRESS" --no-owner --no-acl --no-comments --exclude-table-data=public.spatial_ref_sys \${LCB_DUMP_STATS:+\$LCB_DUMP_STATS} --snapshot="\$SNAPSHOT" -f "\$LCB_DUMP_DIR"
+\! pg_dump -Fd -j "\$LCB_DUMP_JOBS" --compress="\$LCB_DUMP_COMPRESS" --no-owner --no-acl --no-comments \${LCB_DUMP_STATS:+\$LCB_DUMP_STATS} --snapshot="\$SNAPSHOT" -f "\$LCB_DUMP_DIR"
 \if :SHELL_ERROR
   DO \$\$ BEGIN RAISE EXCEPTION 'pg_dump failed'; END \$\$;
 \endif
@@ -864,7 +1010,7 @@ SQL
   unregister_cleanup "$stage"
   fsync_path "$LCB_BACKUP_DIR"
 
-  local end_ms duration_ms total_bytes completed_at status_tmp status_file
+  local end_ms duration_ms total_bytes completed_at status_file stamp_json
   if [[ -r /proc/uptime ]]; then
     end_ms=$(awk '{ printf "%.0f", $1 * 1000 }' /proc/uptime)
   else
@@ -876,29 +1022,83 @@ SQL
   fi
   total_bytes=$(du -sb "$final" | awk '{ print $1 }')
   completed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  printf -v stamp_json '{\n  "completedAt": "%s",\n  "backup": "%s",\n  "bytes": %s,\n  "durationMs": %s\n}\n' \
+    "$completed_at" "$name" "$total_bytes" "$duration_ms"
   status_file="${LCB_BACKUP_DIR}/last-success.json"
-  status_tmp="${LCB_BACKUP_DIR}/.last-success.json.$$.tmp"
-  register_cleanup "$status_tmp"
-  printf '{\n  "completedAt": "%s",\n  "backup": "%s",\n  "bytes": %s,\n  "durationMs": %s\n}\n' \
-    "$completed_at" "$name" "$total_bytes" "$duration_ms" >"$status_tmp"
-  chmod 0600 "$status_tmp"
-  if [[ -n $root_owner ]]; then
-    chown "$root_owner" "$status_tmp"
+  write_stamp_file "$status_file" "$stamp_json"
+  if [[ -n $CLI_STAMP_FILE ]]; then
+    [[ ! -L $CLI_STAMP_FILE && ! -d $CLI_STAMP_FILE ]] ||
+      fail "refusing to write stamp file to symlink or directory: ${CLI_STAMP_FILE}"
+    local resolved_status resolved_stamp
+    resolved_status=$(realpath -m "$status_file")
+    resolved_stamp=$(realpath -m "$CLI_STAMP_FILE")
+    if [[ $resolved_stamp != "$resolved_status" ]]; then
+      write_stamp_file "$CLI_STAMP_FILE" "$stamp_json"
+    fi
   fi
-  fsync_path "$status_tmp"
-  mv -f "$status_tmp" "$status_file"
-  unregister_cleanup "$status_tmp"
-  fsync_path "$LCB_BACKUP_DIR"
 
   prune_backups
   info "Exported ${name} (${total_bytes} bytes in ${duration_ms} ms)"
 }
 
 restore_backup() {
-  local backup_dir=$1 target_db=$2
+  local backup_dir=${1%/} target_db=$2
+  [[ -n $backup_dir ]] || fail "invalid backup directory: ${1}"
   validate_ident "target database" "$target_db"
-  verify_backup "$backup_dir"
-  check_migrations_compatible "$backup_dir"
+
+  local backup_root
+  backup_root=$(dirname -- "$backup_dir")
+  [[ -d $backup_root ]] || fail "backup root directory does not exist: ${backup_root}"
+
+  local restore_stage
+  restore_stage=$(mktemp -d "${TMPDIR:-/tmp}/lcb-backup-restore-XXXXXX")
+  chmod 0700 "$restore_stage"
+  register_cleanup "$restore_stage"
+
+  # Hold a shared lock on dirname "$backup_dir" from before validation through copying the
+  # entire backup into our private staging directory and verifying that copy, so a concurrent
+  # export/prune cannot delete or modify files under a running restore.
+  exec 8<"$backup_root"
+  flock -s 8
+
+  if [[ -L $backup_dir || ! -d $backup_dir ]]; then
+    flock -u 8
+    exec 8<&-
+    fail "invalid backup directory (missing or symlink): ${backup_dir}"
+  fi
+  if [[ -L ${backup_dir}/dump || ! -d ${backup_dir}/dump ]]; then
+    flock -u 8
+    exec 8<&-
+    fail "invalid dump directory in ${backup_dir}"
+  fi
+  local req bad_dump_entries
+  for req in checksums.sha256 epoch migrations manifest dump/toc.dat; do
+    if [[ -L ${backup_dir}/${req} || ! -f ${backup_dir}/${req} ]]; then
+      flock -u 8
+      exec 8<&-
+      fail "missing or symlinked ${req} in ${backup_dir}"
+    fi
+  done
+  bad_dump_entries=$(find "${backup_dir}/dump" -maxdepth 1 -mindepth 1 ! -type f)
+  if [[ -n $bad_dump_entries ]]; then
+    flock -u 8
+    exec 8<&-
+    fail "unexpected non-regular file or symlink inside ${backup_dir}/dump"
+  fi
+
+  cp -P -R "${backup_dir}/dump" "${restore_stage}/dump"
+  cp -P "${backup_dir}/migrations" "${backup_dir}/manifest" \
+    "${backup_dir}/epoch" "${backup_dir}/checksums.sha256" "${restore_stage}/"
+  chmod 0700 "${restore_stage}/dump"
+  chmod 0600 "${restore_stage}/epoch" "${restore_stage}/migrations" \
+    "${restore_stage}/manifest" "${restore_stage}/checksums.sha256"
+  find "${restore_stage}/dump" -maxdepth 1 -type f -exec chmod 0600 -- {} +
+
+  verify_backup "$restore_stage"
+  flock -u 8
+  exec 8<&-
+
+  check_migrations_compatible "$restore_stage"
   load_pg_connection_env
 
   local grants_sql="${SCRIPT_DIR}/grants.sql"
@@ -951,15 +1151,16 @@ SQL
   )
   [[ $preflight_err == ok ]] || fail "$preflight_err"
 
-  # When root runs pg_restore as `postgres`, stage a private postgres-owned copy of dump/
-  # so `postgres` never needs traversal access into an `lcb:0700` backup root.
-  local dump_source="${backup_dir}/dump"
+  # When root runs pg_restore as `postgres`, move the staged dump/ into a private
+  # postgres-owned directory so `postgres` never needs traversal into a root-owned staging dir
+  # and cannot modify our reference migrations/manifest copies.
+  local dump_source="${restore_stage}/dump"
   local pg_work=""
   if [[ $PG_USE_POSTGRES_USER == 1 ]]; then
-    pg_work=$(mktemp -d "${TMPDIR:-/tmp}/lcb-backup-restore-XXXXXX")
+    pg_work=$(mktemp -d "${TMPDIR:-/tmp}/lcb-backup-restore-pg-XXXXXX")
     chmod 0700 "$pg_work"
     register_cleanup "$pg_work"
-    cp -R "${backup_dir}/dump" "${pg_work}/dump"
+    mv "${restore_stage}/dump" "${pg_work}/dump"
     chmod 0700 "${pg_work}/dump"
     find "${pg_work}/dump" -maxdepth 1 -type f -exec chmod 0600 -- {} +
     chown -R postgres:postgres "$pg_work"
@@ -989,10 +1190,50 @@ SQL
 
   local stats_flag
   stats_flag=$(pg_restore_stats_flag)
+
+  # PostGIS dumps non-stock custom SRIDs via `COPY public.spatial_ref_sys FROM stdin;`.
+  # Superuser restores (production/CI) always run pg_restore unfiltered so custom SRIDs
+  # are preserved. For non-superuser scratch restores (--skip-ownership-repair) lacking
+  # INSERT on public.spatial_ref_sys, skip that TOC entry ONLY when it contains zero rows
+  # so custom SRIDs are never silently dropped.
+  local restore_list_args=()
+  local can_insert_srs
+  can_insert_srs=$(pg_run "$target_db" psql -XqAt -v ON_ERROR_STOP=1 -c "
+    SELECT CASE
+      WHEN to_regclass('public.spatial_ref_sys') IS NULL THEN true
+      ELSE has_table_privilege(current_user, 'public.spatial_ref_sys', 'INSERT')
+    END
+  ")
+  if [[ $can_insert_srs != t ]]; then
+    local full_toc srs_toc filtered_toc srs_rows
+    full_toc="${restore_stage}/restore.full.list"
+    srs_toc="${restore_stage}/restore.srs.list"
+    filtered_toc="${restore_stage}/restore.filtered.list"
+    pg_restore --list "$dump_source" >"$full_toc"
+    if grep -E '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE DATA public spatial_ref_sys[[:space:]]' "$full_toc" >"$srs_toc"; then
+      srs_rows=$(pg_restore -L "$srs_toc" -f - "$dump_source" | awk '
+        /^COPY public\.spatial_ref_sys / { in_copy = 1; next }
+        /^\\\.$/ { in_copy = 0; next }
+        in_copy { count++ }
+        END { print count + 0 }
+      ')
+      if [[ $srs_rows == 0 ]]; then
+        grep -vE '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+TABLE DATA public spatial_ref_sys[[:space:]]' "$full_toc" >"$filtered_toc"
+        if [[ -n $pg_work ]]; then
+          cp "$filtered_toc" "${pg_work}/restore.filtered.list"
+          chmod 0600 "${pg_work}/restore.filtered.list"
+          chown postgres:postgres "${pg_work}/restore.filtered.list"
+          filtered_toc="${pg_work}/restore.filtered.list"
+        fi
+        restore_list_args=(-L "$filtered_toc")
+      fi
+    fi
+  fi
+
   info "Restoring ${backup_dir}/dump into '${target_db}' (jobs=${LCB_BACKUP_JOBS})"
   PGOPTIONS='-c maintenance_work_mem=512MB -c max_parallel_maintenance_workers=2 -c synchronous_commit=off' \
     pg_run "$target_db" pg_restore -Fd -j "$LCB_BACKUP_JOBS" --exit-on-error --no-owner --no-acl \
-      ${stats_flag:+"$stats_flag"} -d "$target_db" "$dump_source"
+      ${stats_flag:+"$stats_flag"} "${restore_list_args[@]}" -d "$target_db" "$dump_source"
 
   # Step 2: Repair ownership BEFORE validation and BEFORE applying runtime grants.
   # Owned/identity sequences (deptype IN ('a', 'i')) are excluded because PostgreSQL
@@ -1092,13 +1333,11 @@ SQL
   # Step 3: Validate restored migrations, row counts, AND final ownership BEFORE applying runtime grants.
   local tmp_migrations tmp_manifest
   if [[ -n $pg_work ]]; then
-    tmp_migrations="${pg_work}/migrations"
-    tmp_manifest="${pg_work}/manifest"
+    tmp_migrations="${pg_work}/restored_migrations"
+    tmp_manifest="${pg_work}/restored_manifest"
   else
-    tmp_migrations=$(mktemp)
-    tmp_manifest=$(mktemp)
-    register_cleanup "$tmp_migrations"
-    register_cleanup "$tmp_manifest"
+    tmp_migrations="${restore_stage}/restored_migrations"
+    tmp_manifest="${restore_stage}/restored_manifest"
   fi
 
   pg_run "$target_db" psql -XqAt -v ON_ERROR_STOP=1 \
@@ -1113,9 +1352,9 @@ $(manifest_sql)
 COMMIT;
 SQL
 
-  diff -u "${backup_dir}/migrations" "$tmp_migrations" ||
+  diff -u "${restore_stage}/migrations" "$tmp_migrations" ||
     fail "restored drizzle.__drizzle_migrations differs from backup"
-  diff -u "${backup_dir}/manifest" "$tmp_manifest" ||
+  diff -u "${restore_stage}/manifest" "$tmp_manifest" ||
     fail "restored table row-count manifest differs from backup"
 
   if [[ $LCB_RESTORE_SKIP_OWNERSHIP_REPAIR != 1 ]]; then
@@ -1194,7 +1433,7 @@ SQL
 
 usage() {
   cat >&2 <<'EOF'
-Usage: deploy/live/backup.sh [--role <ROLE>] [--skip-ownership-repair] [--skip-grants] <export [NAME]|verify <BACKUP_DIR>|restore <BACKUP_DIR> <TARGET_DB>|prune>
+Usage: deploy/live/backup.sh [--role <ROLE>] [--stamp-file <PATH>] [--skip-ownership-repair] [--skip-grants] <export [NAME]|verify <BACKUP_DIR>|restore <BACKUP_DIR> <TARGET_DB>|prune>
 
 Subcommands:
   export [NAME]                  Create a snapshot-consistent parallel zstd backup,

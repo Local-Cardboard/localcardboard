@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -88,6 +88,25 @@ function extractMarkedSql(filePath: string, marker: string): string {
   return text.slice(startIdx + begin.length, endIdx).trim();
 }
 
+const ALLOWED_PG_URI_PARAMS = new Set([
+  "host",
+  "hostaddr",
+  "port",
+  "user",
+  "dbname",
+  "password",
+  "service",
+  "sslmode",
+  "sslrootcert",
+  "sslcert",
+  "sslkey",
+  "sslcrl",
+  "application_name",
+  "connect_timeout",
+  "options",
+  "channel_binding",
+]);
+
 /**
  * Libpq-compatible PostgreSQL URI parser supporting Unix socket URIs with empty host
  * (e.g. `postgresql://lcb_backup@/localcardboard?host=/run/postgresql`), extracting
@@ -144,12 +163,19 @@ function pgEnvFromUrl(
   }
 
   const q = new URLSearchParams(queryStr);
+  for (const key of q.keys()) {
+    if (!ALLOWED_PG_URI_PARAMS.has(key)) {
+      throw new Error("invalid DATABASE_URL: unsupported connection parameter");
+    }
+  }
   if (q.has("host")) host = q.get("host") ?? "";
   if (q.has("port")) port = q.get("port") ?? "";
   if (q.has("user")) user = q.get("user") ?? "";
   if (q.has("password")) password = q.get("password") ?? "";
-  const dbname =
-    q.get("dbname") || q.get("database") || (pathPart ? decodeURIComponent(pathPart) : "");
+  const hostaddr = q.get("hostaddr") ?? "";
+  const service = q.get("service") ?? "";
+  const dbname = q.get("dbname") || (pathPart ? decodeURIComponent(pathPart) : "");
+  const connectTimeout = q.get("connect_timeout") ?? "";
   if (port !== "" && !/^[1-9][0-9]{0,4}$/.test(port)) {
     throw new Error("DATABASE_URL contains an invalid port");
   }
@@ -159,20 +185,36 @@ function pgEnvFromUrl(
   if (user !== "" && !/^[a-zA-Z_][a-zA-Z0-9_.-]{0,62}$/.test(user)) {
     throw new Error("DATABASE_URL contains an invalid role name");
   }
+  if (connectTimeout !== "" && !/^[0-9]{1,5}$/.test(connectTimeout)) {
+    throw new Error("DATABASE_URL contains an invalid connect_timeout");
+  }
+
+  const extraParams: [string, string][] = [
+    ["PGHOSTADDR", hostaddr],
+    ["PGSERVICE", service],
+    ["PGSSLMODE", q.get("sslmode") ?? ""],
+    ["PGSSLROOTCERT", q.get("sslrootcert") ?? ""],
+    ["PGSSLCERT", q.get("sslcert") ?? ""],
+    ["PGSSLKEY", q.get("sslkey") ?? ""],
+    ["PGSSLCRL", q.get("sslcrl") ?? ""],
+    ["PGAPPNAME", q.get("application_name") ?? ""],
+    ["PGCONNECT_TIMEOUT", connectTimeout],
+    ["PGOPTIONS", q.get("options") ?? ""],
+    ["PGCHANNELBINDING", q.get("channel_binding") ?? ""],
+  ];
+
+  for (const val of [host, port, user, password, dbname, ...extraParams.map(([, v]) => v)]) {
+    if (/[\r\n\0]/.test(val)) {
+      throw new Error("invalid DATABASE_URL (control character rejected)");
+    }
+  }
 
   const env: Record<string, string> = {};
   if (host) env.PGHOST = host;
   if (port) env.PGPORT = port;
   if (user) env.PGUSER = user;
   if (dbname) env.PGDATABASE = dbname;
-  for (const [param, key] of [
-    ["sslmode", "PGSSLMODE"],
-    ["sslrootcert", "PGSSLROOTCERT"],
-    ["sslcert", "PGSSLCERT"],
-    ["sslkey", "PGSSLKEY"],
-    ["channel_binding", "PGCHANNELBINDING"],
-  ] as const) {
-    const val = q.get(param);
+  for (const [key, val] of extraParams) {
     if (val) env[key] = val;
   }
 
@@ -194,6 +236,13 @@ function pgEnvFromUrl(
       if (passFile) rmSync(passFile, { force: true });
     },
   };
+}
+
+function pgClientMajorVersion(binaryPath: string): number | undefined {
+  const res = spawnSync(binaryPath, ["--version"], { encoding: "utf8" });
+  if (res.error || res.status !== 0) return undefined;
+  const match = /\(PostgreSQL\)\s+(\d+)/.exec(res.stdout) ?? /\b(\d+)(?:\.\d+)?\b/.exec(res.stdout);
+  return match ? Number(match[1]) : undefined;
 }
 
 /**
@@ -304,7 +353,7 @@ describe("live Postgres bootstrap & backup scripts", () => {
     );
   });
 
-  it("ships lcb-backup.service and lcb-backup.timer with required hardening, role-specific env file, and schedule", () => {
+  it("ships lcb-backup.service and lcb-backup.timer with required hardening, backup.env, --stamp-file, no mandatory --role, and schedule", () => {
     const service = readFileSync(BACKUP_SERVICE, "utf8");
     expect(service).toContain("Type=oneshot");
     expect(service).toContain("User=lcb");
@@ -312,21 +361,134 @@ describe("live Postgres bootstrap & backup scripts", () => {
     expect(service).toContain("After=postgresql.service lcb-search-publish.service");
     expect(service).toContain("OnFailure=lcb-notify-failure@%n.service");
     expect(service).toContain("EnvironmentFile=/etc/lcb/database.env");
+    expect(service).toContain("EnvironmentFile=-/etc/lcb/backup.env");
     expect(service).toContain("EnvironmentFile=-/etc/lcb/database-backup.env");
+    expect(service.indexOf("EnvironmentFile=-/etc/lcb/backup.env")).toBeLessThan(
+      service.indexOf("EnvironmentFile=-/etc/lcb/database-backup.env"),
+    );
     expect(service).toContain("StateDirectory=lcb-backup");
     expect(service).toContain("StateDirectoryMode=0700");
     expect(service).toContain("PrivateTmp=yes");
     expect(service).toContain("UMask=0077");
     expect(service).toContain("TimeoutStartSec=15min");
+    expect(service).not.toContain("--role");
     expect(service).toContain(
-      "ExecStart=/opt/localcardboard/current/deploy/live/backup.sh --role lcb_backup export",
+      "ExecStart=/opt/localcardboard/current/deploy/live/backup.sh --stamp-file /var/lib/lcb-backup/last-success.json export",
     );
+
+    const backupSh = readFileSync(BACKUP_SH, "utf8");
+    expect(backupSh).not.toMatch(/--exclude-table-data[=\s'"]*public\.spatial_ref_sys/);
 
     const timer = readFileSync(BACKUP_TIMER, "utf8");
     expect(timer).toContain("OnCalendar=*-*-* 05:15:00 America/Chicago");
     expect(timer).toContain("RandomizedDelaySec=0");
     expect(timer).toContain("AccuracySec=1min");
     expect(timer).toContain("WantedBy=timers.target");
+  });
+
+  it("postgres-setup.sh preflights retained TCP database*.env files BEFORE config/restart unless LCB_REWRITE_ENV_FILES=1", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lcb-env-preflight-"));
+    try {
+      const envDir = join(dir, "etc-lcb");
+      mkdirSync(envDir, { mode: 0o700 });
+      const binDir = join(dir, "bin");
+      mkdirSync(binDir);
+      const psqlCalled = join(dir, "psql-called");
+      writeFileSync(
+        join(binDir, "psql"),
+        `#!/usr/bin/env bash
+echo "called" >"${psqlCalled}"
+exit 99
+`,
+        { mode: 0o755 },
+      );
+
+      const runPreflight = (extraEnv: Record<string, string> = {}) =>
+        spawnSync(
+          "bash",
+          [
+            "-euo",
+            "pipefail",
+            "-c",
+            `source "$1"; preflight_existing_env_files`,
+            "--",
+            POSTGRES_SETUP_SH,
+          ],
+          {
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              PATH: `${binDir}:${process.env.PATH ?? ""}`,
+              LCB_ENV_DIR: envDir,
+              ...extraEnv,
+            },
+          },
+        );
+
+      const canary = "super-secret-tcp-pw";
+      for (const badUrl of [
+        `postgresql://lcb:${canary}@127.0.0.1:5432/localcardboard`,
+        "postgresql:///localcardboard",
+        "postgresql://lcb@localhost/localcardboard",
+        "postgresql://lcb@/localcardboard?host=/run/postgresql&hostaddr=127.0.0.1",
+        "postgresql://lcb@/localcardboard?host=/run/postgresql,127.0.0.1",
+      ]) {
+        writeFileSync(join(envDir, "database.env"), `DATABASE_URL=${badUrl}\n`, { mode: 0o600 });
+        const res = runPreflight();
+        expect(res.status, `should reject ${badUrl}`).not.toBe(0);
+        expect(res.stderr).toContain("LCB_REWRITE_ENV_FILES=1");
+        expect(res.stdout).not.toContain(canary);
+        expect(res.stderr).not.toContain(canary);
+      }
+
+      // Running `postgres-setup.sh roles` with a TCP database.env MUST fail in preflight BEFORE calling psql.
+      writeFileSync(
+        join(envDir, "database.env"),
+        `DATABASE_URL=postgresql://lcb:${canary}@127.0.0.1:5432/localcardboard\n`,
+        { mode: 0o600 },
+      );
+      const rolesFail = spawnSync(POSTGRES_SETUP_SH, ["roles"], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${binDir}:${process.env.PATH ?? ""}`,
+          LCB_ENV_DIR: envDir,
+          LCB_PG_DIRECT: "1",
+        },
+      });
+      expect(rolesFail.status).not.toBe(0);
+      expect(rolesFail.stderr).toContain("LCB_REWRITE_ENV_FILES=1");
+      expect(rolesFail.stderr).not.toContain(canary);
+      expect(existsSync(psqlCalled)).toBe(false);
+
+      // Explicit LCB_REWRITE_ENV_FILES=1 allows cutover preflight on existing TCP env files.
+      const rewriteOk = runPreflight({ LCB_REWRITE_ENV_FILES: "1" });
+      expect(rewriteOk.status, rewriteOk.stderr).toBe(0);
+
+      // Unix-socket URLs (URI query ?host=/... and libpq keyword host=/...) are accepted.
+      for (const goodUrl of [
+        "postgresql://lcb@/localcardboard?host=/run/postgresql",
+        "postgresql://lcb_api@/localcardboard?sslmode=disable&host=%2Frun%2Fpostgresql",
+        '"host=/run/postgresql dbname=localcardboard user=lcb"',
+      ]) {
+        writeFileSync(join(envDir, "database.env"), `DATABASE_URL=${goodUrl}\n`, { mode: 0o600 });
+        const ok = runPreflight();
+        expect(ok.status, `should accept ${goodUrl}: ${ok.stderr}`).toBe(0);
+      }
+
+      // A secondary role env file with TCP URL is also caught even when database.env uses Unix socket.
+      writeFileSync(
+        join(envDir, "database-monitor.env"),
+        "DATABASE_URL=postgresql://lcb_monitor@127.0.0.1:5432/localcardboard\n",
+        { mode: 0o600 },
+      );
+      const monitorFail = runPreflight();
+      expect(monitorFail.status).not.toBe(0);
+      expect(monitorFail.stderr).toContain("database-monitor.env");
+      expect(monitorFail.stderr).toContain("LCB_REWRITE_ENV_FILES=1");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("backup.sh parses canonical Unix-socket role URLs, redacts parse errors, rejects password newlines, and syncs --role with PGPASSFILE", () => {
@@ -340,9 +502,10 @@ describe("live Postgres bootstrap & backup scripts", () => {
         join(binDir, "psql"),
         `#!/usr/bin/env bash
 printf 'ARGV=%s\\n' "$*" >"${probeLog}"
-printf 'PGUSER=%s PGDATABASE=%s PGHOST=%s PGPORT=%s PGPASSFILE_SET=%s DATABASE_URL_SET=%s\\n' \
-  "\${PGUSER:-}" "\${PGDATABASE:-}" "\${PGHOST:-}" "\${PGPORT:-}" \
-  "\${PGPASSFILE:+1}" "\${DATABASE_URL:+1}" >>"${probeLog}"
+printf 'PGUSER=%s PGDATABASE=%s PGHOST=%s PGHOSTADDR=%s PGPORT=%s PGSERVICE=%s PGSSLCRL=%s PGAPPNAME=%s PGCONNECT_TIMEOUT=%s PGOPTIONS=%s PGPASSFILE_SET=%s DATABASE_URL_SET=%s\\n' \
+  "\${PGUSER:-}" "\${PGDATABASE:-}" "\${PGHOST:-}" "\${PGHOSTADDR:-}" "\${PGPORT:-}" \
+  "\${PGSERVICE:-}" "\${PGSSLCRL:-}" "\${PGAPPNAME:-}" "\${PGCONNECT_TIMEOUT:-}" \
+  "\${PGOPTIONS:-}" "\${PGPASSFILE:+1}" "\${DATABASE_URL:+1}" >>"${probeLog}"
 if [[ -n \${PGPASSFILE:-} && -f \${PGPASSFILE} ]]; then
   cp "\${PGPASSFILE}" "${pgpassCopy}"
 fi
@@ -441,7 +604,142 @@ exit 42
       expect(String(helperError)).not.toContain("s3cr3t");
       expect(String(helperError)).not.toContain("canary");
 
-      // Also verify our test helper parses canonical Unix-socket role URLs identically.
+      // 6. Preserve hostaddr -> PGHOSTADDR and allowlisted libpq params (sslcrl, application_name, connect_timeout, options).
+      rmSync(probeLog, { force: true });
+      const hostaddrUrl =
+        "postgresql://lcb_backup@db.internal:5433/localcardboard?hostaddr=127.0.0.1&sslcrl=%2Fetc%2Fssl%2Fpg.crl&application_name=lcb-bkp&connect_timeout=15&options=-c%20statement_timeout%3D5000";
+      const r6 = spawnSync(BACKUP_SH, ["export", "probe_hostaddr"], {
+        encoding: "utf8",
+        env: envWithStub(hostaddrUrl),
+      });
+      expect(r6.status).not.toBe(0);
+      expect(r6.stderr).not.toContain("invalid DATABASE_URL");
+      const log6 = readFileSync(probeLog, "utf8");
+      expect(log6).toContain("PGHOST=db.internal");
+      expect(log6).toContain("PGHOSTADDR=127.0.0.1");
+      expect(log6).toContain("PGPORT=5433");
+      expect(log6).toContain("PGSSLCRL=/etc/ssl/pg.crl");
+      expect(log6).toContain("PGAPPNAME=lcb-bkp");
+      expect(log6).toContain("PGCONNECT_TIMEOUT=15");
+      expect(log6).toContain("PGOPTIONS=-c statement_timeout=5000");
+
+      // 7. Preserve service -> PGSERVICE with empty database path (do NOT force PGDATABASE=localcardboard).
+      rmSync(probeLog, { force: true });
+      const serviceUrl = "postgresql:///?service=lcb_prod";
+      const r7 = spawnSync(BACKUP_SH, ["export", "probe_service"], {
+        encoding: "utf8",
+        env: envWithStub(serviceUrl),
+      });
+      expect(r7.status).not.toBe(0);
+      expect(r7.stderr).not.toContain("invalid DATABASE_URL");
+      const log7 = readFileSync(probeLog, "utf8");
+      expect(log7).toContain("PGSERVICE=lcb_prod");
+      expect(log7).toContain("PGDATABASE= ");
+
+      // 8. Reject unknown/unsupported query params BEFORE connecting without leaking credentials.
+      for (const badParamUrl of [
+        `postgresql://u:${canary}@127.0.0.1:5432/localcardboard?target_session_attrs=read-write`,
+        `postgresql://u:${canary}@127.0.0.1:5432/localcardboard?unknown_host_param=1`,
+      ]) {
+        rmSync(probeLog, { force: true });
+        const badRes = spawnSync(BACKUP_SH, ["export", "probe_unknown_param"], {
+          encoding: "utf8",
+          env: envWithStub(badParamUrl),
+        });
+        expect(badRes.status).not.toBe(0);
+        expect(existsSync(probeLog)).toBe(false);
+        expect(badRes.stdout).not.toContain(canary);
+        expect(badRes.stderr).not.toContain(canary);
+        expect(badRes.stderr).toContain("invalid DATABASE_URL: unsupported connection parameter");
+
+        let helperErr: unknown;
+        try {
+          pgEnvFromUrl(badParamUrl, dir);
+        } catch (err) {
+          helperErr = err;
+        }
+        expect(helperErr).toBeInstanceOf(Error);
+        expect(String(helperErr)).toContain(
+          "invalid DATABASE_URL: unsupported connection parameter",
+        );
+        expect(String(helperErr)).not.toContain(canary);
+      }
+
+      // 9. Verify the Python3 fallback URI parser enforces the exact same hostaddr, service, and allowlist rules.
+      const pyBin = join(dir, "py-only-bin");
+      mkdirSync(pyBin);
+      const whichTool = (tool: string) =>
+        spawnSync("which", [tool], { encoding: "utf8" }).stdout.trim();
+      const pyPath = whichTool("python3");
+      if (pyPath) {
+        for (const tool of [
+          "bash",
+          "env",
+          "python3",
+          "mktemp",
+          "chmod",
+          "rm",
+          "mkdir",
+          "dirname",
+          "basename",
+          "flock",
+          "awk",
+          "date",
+          "nproc",
+        ]) {
+          const found = whichTool(tool);
+          if (found) symlinkSync(found, join(pyBin, tool));
+        }
+        symlinkSync(join(binDir, "psql"), join(pyBin, "psql"));
+
+        const pyEnv = (url: string) => ({
+          ...process.env,
+          PATH: pyBin,
+          DATABASE_URL: url,
+          LCB_BACKUP_DIR: join(dir, "backups"),
+          LCB_BACKUP_JOBS: "1",
+        });
+
+        rmSync(probeLog, { force: true });
+        const pyHostaddr = spawnSync(BACKUP_SH, ["export", "probe_py_hostaddr"], {
+          encoding: "utf8",
+          env: pyEnv(hostaddrUrl),
+        });
+        expect(pyHostaddr.status).not.toBe(0);
+        expect(pyHostaddr.stderr).not.toContain("invalid DATABASE_URL");
+        const pyLog1 = readFileSync(probeLog, "utf8");
+        expect(pyLog1).toContain("PGHOST=db.internal");
+        expect(pyLog1).toContain("PGHOSTADDR=127.0.0.1");
+        expect(pyLog1).toContain("PGSSLCRL=/etc/ssl/pg.crl");
+        expect(pyLog1).toContain("PGAPPNAME=lcb-bkp");
+        expect(pyLog1).toContain("PGCONNECT_TIMEOUT=15");
+        expect(pyLog1).toContain("PGOPTIONS=-c statement_timeout=5000");
+
+        rmSync(probeLog, { force: true });
+        const pyService = spawnSync(BACKUP_SH, ["export", "probe_py_service"], {
+          encoding: "utf8",
+          env: pyEnv(serviceUrl),
+        });
+        expect(pyService.status).not.toBe(0);
+        expect(pyService.stderr).not.toContain("invalid DATABASE_URL");
+        const pyLog2 = readFileSync(probeLog, "utf8");
+        expect(pyLog2).toContain("PGSERVICE=lcb_prod");
+        expect(pyLog2).toContain("PGDATABASE= ");
+
+        rmSync(probeLog, { force: true });
+        const pyBad = spawnSync(BACKUP_SH, ["export", "probe_py_bad"], {
+          encoding: "utf8",
+          env: pyEnv(
+            `postgresql://u:${canary}@127.0.0.1:5432/localcardboard?target_session_attrs=read-write`,
+          ),
+        });
+        expect(pyBad.status).not.toBe(0);
+        expect(existsSync(probeLog)).toBe(false);
+        expect(pyBad.stderr).not.toContain(canary);
+        expect(pyBad.stderr).toContain("invalid DATABASE_URL: unsupported connection parameter");
+      }
+
+      // Also verify our test helper parses canonical Unix-socket, hostaddr, and service URLs identically.
       const parsed = pgEnvFromUrl(socketUrl, dir);
       try {
         expect(parsed.env).toEqual({
@@ -451,6 +749,28 @@ exit 42
         });
       } finally {
         parsed.cleanup();
+      }
+      const parsedHostaddr = pgEnvFromUrl(hostaddrUrl, dir);
+      try {
+        expect(parsedHostaddr.env).toEqual({
+          PGHOST: "db.internal",
+          PGHOSTADDR: "127.0.0.1",
+          PGPORT: "5433",
+          PGUSER: "lcb_backup",
+          PGDATABASE: "localcardboard",
+          PGSSLCRL: "/etc/ssl/pg.crl",
+          PGAPPNAME: "lcb-bkp",
+          PGCONNECT_TIMEOUT: "15",
+          PGOPTIONS: "-c statement_timeout=5000",
+        });
+      } finally {
+        parsedHostaddr.cleanup();
+      }
+      const parsedService = pgEnvFromUrl(serviceUrl, dir);
+      try {
+        expect(parsedService.env).toEqual({ PGSERVICE: "lcb_prod" });
+      } finally {
+        parsedService.cleanup();
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -526,6 +846,286 @@ exit 1
       expect(run2.status, `${run2.stdout}\n${run2.stderr}`).toBe(0);
       expect(existsSync(join(backupsDir, "b2_middle"))).toBe(true);
       expect(existsSync(join(backupsDir, "b3_newest"))).toBe(true);
+
+      // Bounded integer validation: 64-bit wrap, zero, leading zeros, and out-of-range values
+      // MUST fail BEFORE any Bash arithmetic and delete ZERO backups.
+      for (const badEnv of [
+        { LCB_BACKUP_KEEP_DAILY: "18446744073709551616" },
+        { LCB_BACKUP_KEEP_DAILY: "0" },
+        { LCB_BACKUP_KEEP_DAILY: "07" },
+        { LCB_BACKUP_KEEP_DAILY: "3651" },
+        { LCB_BACKUP_JOBS: "0" },
+        { LCB_BACKUP_JOBS: "65" },
+        { LCB_BACKUP_JOBS: "18446744073709551616" },
+      ]) {
+        const badRun = spawnSync(BACKUP_SH, ["prune"], {
+          encoding: "utf8",
+          env: { ...env, ...badEnv },
+        });
+        expect(badRun.status, `expected non-zero for ${JSON.stringify(badEnv)}`).not.toBe(0);
+        expect(existsSync(join(backupsDir, "b2_middle"))).toBe(true);
+        expect(existsSync(join(backupsDir, "b3_newest"))).toBe(true);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("backup.sh export --stamp-file writes last-success.json inside overridden LCB_BACKUP_DIR AND atomically to --stamp-file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lcb-stamp-test-"));
+    try {
+      const binDir = join(dir, "bin");
+      mkdirSync(binDir);
+      writeFileSync(
+        join(binDir, "pg_dump"),
+        `#!/usr/bin/env bash
+if [[ \${1:-} == --help ]]; then
+  echo "--statistics"
+  exit 0
+fi
+exit 0
+`,
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        join(binDir, "pg_restore"),
+        `#!/usr/bin/env bash
+[[ \${1:-} == --list && -f "\${2:-}/toc.dat" ]] && exit 0
+exit 1
+`,
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        join(binDir, "psql"),
+        `#!/usr/bin/env bash
+epoch_file="" migrations_file="" manifest_file=""
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -v)
+      case $2 in
+        epoch_file=*) epoch_file=\${2#*=} ;;
+        migrations_file=*) migrations_file=\${2#*=} ;;
+        manifest_file=*) manifest_file=\${2#*=} ;;
+      esac
+      shift 2
+      ;;
+    *) shift ;;
+  esac
+done
+mkdir -p "$LCB_DUMP_DIR"
+printf 'PGDMP_VALID\\n' >"\${LCB_DUMP_DIR}/toc.dat"
+printf '1700000500\\n' >"$epoch_file"
+printf '%s  drizzle/20261028034101_init/migration.sql\\n' "${"a".repeat(64)}" >"$migrations_file"
+printf 'drizzle.__drizzle_migrations|1\\n' >"$manifest_file"
+exit 0
+`,
+        { mode: 0o755 },
+      );
+
+      const altBackupDir = join(dir, "mnt-backups");
+      const stampDir = join(dir, "var-lib-lcb-backup");
+      const stampFile = join(stampDir, "last-success.json");
+      const res = spawnSync(BACKUP_SH, ["--stamp-file", stampFile, "export", "b_stamp"], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${binDir}:${process.env.PATH ?? ""}`,
+          LCB_BACKUP_DIR: altBackupDir,
+          LCB_BACKUP_JOBS: "1",
+        },
+      });
+      expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0);
+
+      const dirStamp = join(altBackupDir, "last-success.json");
+      expect(existsSync(dirStamp)).toBe(true);
+      expect(existsSync(stampFile)).toBe(true);
+      expect(statSync(dirStamp).mode & 0o777).toBe(0o600);
+      expect(statSync(stampFile).mode & 0o777).toBe(0o600);
+
+      const dirJson = JSON.parse(readFileSync(dirStamp, "utf8")) as {
+        completedAt: string;
+        backup: string;
+        bytes: number;
+        durationMs: number;
+      };
+      const watchdogJson = JSON.parse(readFileSync(stampFile, "utf8")) as typeof dirJson;
+      expect(watchdogJson).toEqual(dirJson);
+      expect(watchdogJson.backup).toBe("b_stamp");
+      expect(watchdogJson.bytes).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("backup.sh restore waits for an exclusive lock on dirname(backup_dir), releases shared lock before CREATE DATABASE, and survives post-copy backup deletion", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lcb-restore-lock-"));
+    try {
+      const binDir = join(dir, "bin");
+      mkdirSync(binDir);
+      const backupsDir = join(dir, "backups");
+      mkdirSync(backupsDir, { mode: 0o700 });
+      const backupDir = join(backupsDir, "b_locked");
+      const migrationsDir = join(dir, "drizzle");
+      mkdirSync(join(migrationsDir, "20261028034101_init"), { recursive: true });
+      const migSql = "SELECT 1;\n";
+      writeFileSync(join(migrationsDir, "20261028034101_init", "migration.sql"), migSql);
+      const migLine = `${sha256Hex(migSql)}  drizzle/20261028034101_init/migration.sql\n`;
+      writeValidBackupFixture(backupDir, Buffer.from("PGDMP_VALID\n"), 1700000600, migLine);
+
+      const eventsLog = join(dir, "events.log");
+      const lockReadyFile = join(dir, "lock-ready");
+      const lockReleasedFile = join(dir, "lock-released");
+
+      writeFileSync(
+        join(binDir, "pg_restore"),
+        `#!/usr/bin/env bash
+if [[ \${1:-} == --help ]]; then
+  echo "--statistics"
+  exit 0
+fi
+if [[ \${1:-} == --list ]]; then
+  if [[ -f "${lockReleasedFile}" ]]; then
+    echo "verify_after_unlock" >>"${eventsLog}"
+  else
+    echo "verify_while_locked" >>"${eventsLog}"
+  fi
+  [[ -f "\${2:-}/toc.dat" ]] && exit 0
+  exit 1
+fi
+# Actual restore invocation: the original backupDir has ALREADY been deleted by our psql stub;
+# the dump source passed to pg_restore must still exist in the private staging copy.
+dump_arg="\${@: -1}"
+if [[ "$dump_arg" == "${backupDir}"* ]]; then
+  echo "pg_restore_read_original_dir" >&2
+  exit 1
+fi
+[[ -f "\${dump_arg}/toc.dat" ]] || { echo "missing staged toc.dat" >&2; exit 1; }
+echo "pg_restore_from_stage_ok" >>"${eventsLog}"
+exit 0
+`,
+        { mode: 0o755 },
+      );
+
+      writeFileSync(
+        join(binDir, "psql"),
+        `#!/usr/bin/env bash
+migrations_file="" manifest_file="" cmd=""
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -v)
+      case $2 in
+        migrations_file=*) migrations_file=\${2#*=} ;;
+        manifest_file=*) manifest_file=\${2#*=} ;;
+      esac
+      shift 2
+      ;;
+    -c) cmd=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+stdin_sql=""
+if [[ -z $cmd ]]; then
+  stdin_sql=$(cat)
+fi
+if [[ $stdin_sql == *"WITH checks AS"* ]]; then
+  # Preflight runs AFTER shared lock release and BEFORE CREATE DATABASE: prove flock -n -x
+  # succeeds immediately (shared lock released!) and delete the original backup directory!
+  if ( exec 9<"${backupsDir}"; flock -n -x 9 ); then
+    echo "shared_lock_released_before_createdb" >>"${eventsLog}"
+  else
+    echo "shared_lock_still_held" >>"${eventsLog}"
+    exit 1
+  fi
+  rm -rf -- "${backupDir}"
+  echo "ok"
+  exit 0
+fi
+if [[ -n $migrations_file && -n $manifest_file ]]; then
+  printf '%s' '${migLine}' >"$migrations_file"
+  printf 'drizzle.__drizzle_migrations|1\\n' >"$manifest_file"
+  exit 0
+fi
+if [[ $cmd == *"has_table_privilege"* ]]; then
+  echo "t"
+  exit 0
+fi
+if [[ $cmd == *"pg_checkpoint"* ]]; then
+  echo "f"
+  exit 0
+fi
+exit 0
+`,
+        { mode: 0o755 },
+      );
+
+      // Hold an exclusive lock on dirname(backupDir) for 350ms before releasing.
+      const holder = spawn(
+        "bash",
+        [
+          "-c",
+          `exec 9<"$1"
+flock -x 9
+touch "$2"
+sleep 0.35
+touch "$3"
+flock -u 9
+exec 9<&-`,
+          "--",
+          backupsDir,
+          lockReadyFile,
+          lockReleasedFile,
+        ],
+        { stdio: "ignore" },
+      );
+
+      const waitDeadline = Date.now() + 5_000;
+      while (!existsSync(lockReadyFile) && Date.now() < waitDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      expect(existsSync(lockReadyFile)).toBe(true);
+
+      const restoreExit = await new Promise<{
+        status: number | null;
+        stdout: string;
+        stderr: string;
+      }>((resolve) => {
+        const child = spawn(
+          BACKUP_SH,
+          ["--skip-ownership-repair", "--skip-grants", "restore", backupDir, "lcb_stage_dst"],
+          {
+            env: {
+              ...process.env,
+              PATH: `${binDir}:${process.env.PATH ?? ""}`,
+              LCB_BACKUP_DIR: backupsDir,
+              LCB_MIGRATIONS_DIR: migrationsDir,
+              LCB_BACKUP_JOBS: "1",
+            },
+          },
+        );
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (chunk: Buffer) => {
+          stdout += chunk.toString("utf8");
+        });
+        child.stderr.on("data", (chunk: Buffer) => {
+          stderr += chunk.toString("utf8");
+        });
+        child.on("close", (status) => resolve({ status, stdout, stderr }));
+      });
+
+      await new Promise<void>((resolve) => {
+        if (holder.exitCode !== null) resolve();
+        else holder.on("close", () => resolve());
+      });
+
+      expect(restoreExit.status, `${restoreExit.stdout}\n${restoreExit.stderr}`).toBe(0);
+      expect(existsSync(backupDir)).toBe(false);
+      const events = readFileSync(eventsLog, "utf8").trim().split("\n");
+      expect(events).toEqual([
+        "verify_after_unlock",
+        "shared_lock_released_before_createdb",
+        "pg_restore_from_stage_ok",
+      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1411,6 +2011,8 @@ describe("deploy/live/backup.sh live PostgreSQL 18 lifecycle", { timeout: 60_000
   let database: TestDatabase;
   let canCreateDb = false;
   let isSuperuser = false;
+  let pgBinDir: string | undefined;
+  let pgClientSkipReason: string | undefined;
 
   beforeAll(async () => {
     database = await openTestDatabase();
@@ -1420,6 +2022,40 @@ describe("deploy/live/backup.sh live PostgreSQL 18 lifecycle", { timeout: 60_000
     );
     canCreateDb = row?.rolcreatedb === true;
     isSuperuser = row?.rolsuper === true;
+
+    const [versionRow] = await database.rows<{ server_version_num: string }>(
+      sql`SHOW server_version_num`,
+    );
+    const serverMajor = Math.floor(Number(versionRow?.server_version_num ?? 0) / 10000);
+    if (serverMajor > 0) {
+      const versionedDir = `/usr/lib/postgresql/${serverMajor}/bin`;
+      const versionedDump = join(versionedDir, "pg_dump");
+      const versionedRestore = join(versionedDir, "pg_restore");
+      if (existsSync(versionedDump) && existsSync(versionedRestore)) {
+        const dumpMajor = pgClientMajorVersion(versionedDump);
+        const restoreMajor = pgClientMajorVersion(versionedRestore);
+        if (
+          dumpMajor !== undefined &&
+          restoreMajor !== undefined &&
+          dumpMajor >= serverMajor &&
+          restoreMajor >= serverMajor
+        ) {
+          pgBinDir = versionedDir;
+        }
+      }
+      if (!pgBinDir) {
+        const dumpMajor = pgClientMajorVersion("pg_dump");
+        const restoreMajor = pgClientMajorVersion("pg_restore");
+        if (
+          dumpMajor === undefined ||
+          restoreMajor === undefined ||
+          dumpMajor < serverMajor ||
+          restoreMajor < serverMajor
+        ) {
+          pgClientSkipReason = `Requires pg_dump/pg_restore >= PostgreSQL ${serverMajor}`;
+        }
+      }
+    }
   });
 
   afterAll(async () => {
@@ -1428,6 +2064,7 @@ describe("deploy/live/backup.sh live PostgreSQL 18 lifecycle", { timeout: 60_000
 
   it("exports real migrated schema, enforces restore preflight before createdb, restores cleanly, and rejects incompatible migrations without creating target DB", async (context) => {
     context.skip(!canCreateDb, "Requires real Postgres with CREATEDB");
+    context.skip(Boolean(pgClientSkipReason), pgClientSkipReason);
     const scratch = mkdtempSync(join(tmpdir(), "lcb-bkp-live-"));
     const tag = randomBytes(4).toString("hex");
     const dstDb = `lcb_bkp_dst_${tag}`;
@@ -1440,8 +2077,10 @@ describe("deploy/live/backup.sh live PostgreSQL 18 lifecycle", { timeout: 60_000
 
     const { env: pgEnv, cleanup } = pgEnvFromUrl(process.env.DATABASE_URL!, scratch);
     const srcDb = pgEnv.PGDATABASE!;
+    const pathEnv = pgBinDir ? `${pgBinDir}:${process.env.PATH ?? ""}` : process.env.PATH;
     const baseEnv: NodeJS.ProcessEnv = {
       ...process.env,
+      ...(pathEnv !== undefined ? { PATH: pathEnv } : {}),
       ...pgEnv,
       LCB_BACKUP_DIR: backupsDir,
       LCB_MIGRATIONS_DIR: CHECKOUT_DRIZZLE_DIR,

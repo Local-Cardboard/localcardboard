@@ -200,14 +200,14 @@ async function replaceSnapshot(
   }
 }
 
-export async function publishImports(binary = BINARY) {
+export async function publishImports(binary = BINARY, options: { allowFull?: boolean } = {}) {
   const { LCB_SEARCH_SOCKET: socket, LCB_SEARCH_SNAPSHOT: out } = process.env;
   if (!socket && !out) return undefined;
   if (!socket || !out) throw new Error("set both LCB_SEARCH_SOCKET and LCB_SEARCH_SNAPSHOT");
-  return publish({ out, socket, binary }, true);
+  return publish({ out, socket, binary }, true, options.allowFull ?? false);
 }
 
-async function publish({ out, socket, binary }: Target, automatic = false) {
+async function publish({ out, socket, binary }: Target, automatic = false, forceFull = false) {
   if (socket !== process.env.LCB_SEARCH_SOCKET) {
     throw new Error("--socket must match LCB_SEARCH_SOCKET");
   }
@@ -219,7 +219,7 @@ async function publish({ out, socket, binary }: Target, automatic = false) {
     throw new Error(`not a snapshot file: ${out}`);
   }
   const configured = { out: join(realpathSync.native(dirname(out)), name), socket, binary };
-  const allowFull = !automatic || process.env.LCB_SEARCH_FULL_BUILD === "allow";
+  const allowFull = !automatic || forceFull || process.env.LCB_SEARCH_FULL_BUILD === "allow";
   return connectForImport().withSession(async (db) => {
     const key = sql`'search_publication'::regclass::int, 1`;
     if (automatic) {

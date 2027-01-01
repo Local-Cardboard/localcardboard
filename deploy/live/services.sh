@@ -2,11 +2,14 @@
 set -euo pipefail
 case ${1:-} in
   install)
+    app=/opt/localcardboard/current/apps/api
+    search_bin=$app/searchd/target/release/lcb-search
+    site=/var/lib/lcb/search.lcb-snap.bin
     test -e /var/lib/lcb/photon/current
     [[ -f /etc/lcb/database.env && ! -L /etc/lcb/database.env && -s /etc/lcb/database.env ]]
-    test -x /opt/localcardboard/current/apps/api/searchd/target/release/lcb-search
-    test -f /opt/localcardboard/current/apps/api/dist/db/publish-search.mjs
-    test -f /opt/localcardboard/current/apps/api/dist/tools/searchd-snapshot.mjs
+    test -x "$search_bin"
+    test -f "$app/dist/db/publish-search.mjs"
+    test -f "$app/dist/tools/searchd-snapshot.mjs"
     test "$(stat -c %u /etc/lcb/database.env)" = 0
     (( (8#$(stat -c %a /etc/lcb/database.env) & 077) == 0 )) || exit 1
     install -m 644 -o postgres -g postgres \
@@ -14,17 +17,31 @@ case ${1:-} in
       /etc/postgresql/18/main/conf.d/localcardboard.conf
     systemctl restart postgresql@18-main.service
     install -d -m 700 -o lcb /var/lib/lcb
-    # Bootstrap an initial snapshot only on first install when none exists yet. Reinstalls
-    # reuse the existing snapshot and let lcb-search-publish.service formally confirm or
-    # update it under its advisory lock after lcb-searchd starts.
-    if [[ ! -f /var/lib/lcb/search.lcb-snap.bin ]]; then
+    # Bootstrap or repair the snapshot when none exists yet or the existing file fails
+    # validation with the candidate lcb-search binary. Healthy reinstalls reuse the
+    # existing snapshot and let lcb-search-publish.service formally confirm or update it
+    # under its advisory lock after lcb-searchd starts.
+    rebuilt_snapshot=0
+    if [[ ! -f "$site" || -L "$site" ]] \
+      || ! runuser -u lcb -- "$search_bin" check --snapshot "$site" >/dev/null 2>&1; then
+      candidate=/var/lib/lcb/.install.lcb-snap.bin.$$
+      trap 'rm -f "$candidate" "$candidate.lock" "$candidate".tmp.*' EXIT
+      rm -f "$candidate" "$candidate.lock" "$candidate".tmp.*
       systemd-run --wait --pipe --collect -p User=lcb -p PrivateTmp=yes -p UMask=0077 \
         -p EnvironmentFile=/etc/lcb/database.env -p EnvironmentFile=-/etc/lcb/database-publish.env \
-        -p WorkingDirectory=/opt/localcardboard/current/apps/api \
-        /usr/local/bin/node dist/tools/searchd-snapshot.mjs --out /var/lib/lcb/search.lcb-snap.bin
+        -p WorkingDirectory="$app" \
+        /usr/local/bin/node dist/tools/searchd-snapshot.mjs --out "$candidate"
+      runuser -u lcb -- "$search_bin" check --snapshot "$candidate" >/dev/null
+      runuser -u lcb -- flock "$site.lock" mv -fT "$candidate" "$site"
+      rm -f "$candidate.lock" "$candidate".tmp.*
+      trap - EXIT
+      rebuilt_snapshot=1
     fi
     install -m 644 /opt/localcardboard/current/deploy/live/lcb-* /etc/systemd/system/
     systemctl daemon-reload
+    if (( rebuilt_snapshot )) && systemctl is-active --quiet lcb-searchd.service; then
+      systemctl restart lcb-searchd.service
+    fi
     systemctl enable --now \
       lcb-searchd.service \
       lcb-photon.service \

@@ -622,6 +622,7 @@ describe("runNightlyImports DAG and isolation", () => {
     gates.tags.resolve(okTags());
     await flush();
     expect(publishMock).toHaveBeenCalledTimes(1);
+    expect(publishMock).toHaveBeenCalledWith(undefined, { allowFull: true });
     expect(events).toEqual(["scryfall", "prices", "tags", "publish"]);
 
     gates.rulings.resolve(okRulings());
@@ -1326,5 +1327,225 @@ describe("shared Scryfall 429 lockout concurrency and cleanup edge cases", () =>
       );
       expect(fetchedUrls).toEqual([apiUrl]);
     }
+  });
+});
+
+describe("concurrent MTGJSON 429 burst handling", () => {
+  const pricesUrl = "https://mtgjson.com/api/v5/csv/cardPrices.csv.gz.sha256";
+  const cardsUrl = "https://mtgjson.com/api/v5/csv/cardIdentifiers.csv.gz.sha256";
+  const tokensUrl = "https://mtgjson.com/api/v5/csv/tokenIdentifiers.csv.gz.sha256";
+
+  it("joins one 30s cooldown for two concurrent plain 429s from the same burst and succeeds on retry", async () => {
+    const bothInFlight = deferred<void>();
+    const releaseBurst = deferred<void>();
+    const waited: number[] = [];
+    const attempts = new Map<string, number>();
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      const count = (attempts.get(url) ?? 0) + 1;
+      attempts.set(url, count);
+      if (count === 1) {
+        if ((attempts.get(pricesUrl) ?? 0) === 1 && (attempts.get(cardsUrl) ?? 0) === 1) {
+          bothInFlight.resolve();
+        }
+        await releaseBurst.promise;
+        return new Response("burst 429", { status: 429 });
+      }
+      return new Response(`ok:${url}`);
+    };
+
+    const client = createHttpClient({
+      fetch: fakeFetch,
+      sleep: async (ms) => {
+        waited.push(ms);
+        await flush();
+      },
+    });
+
+    const first = client.getText(pricesUrl);
+    const second = client.getText(cardsUrl);
+    await bothInFlight.promise;
+    releaseBurst.resolve();
+
+    expect(await Promise.all([first, second])).toEqual([`ok:${pricesUrl}`, `ok:${cardsUrl}`]);
+    expect(attempts.get(pricesUrl)).toBe(2);
+    expect(attempts.get(cardsUrl)).toBe(2);
+    expect(waited).toEqual([30_000]);
+  });
+
+  it("shares one cooldown across concurrent in-flight 429s from the same burst and succeeds on retry", async () => {
+    const bothInFlight = deferred<void>();
+    const releaseFirst = deferred<void>();
+    const releaseSecond = deferred<void>();
+    const sleepStarted = deferred<void>();
+    const releaseSleep = deferred<void>();
+    const waited: number[] = [];
+    const attempts = new Map<string, number>();
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      const count = (attempts.get(url) ?? 0) + 1;
+      attempts.set(url, count);
+      if (count === 1) {
+        if ((attempts.get(pricesUrl) ?? 0) === 1 && (attempts.get(cardsUrl) ?? 0) === 1) {
+          bothInFlight.resolve();
+        }
+        if (url === pricesUrl) {
+          await releaseFirst.promise;
+          return new Response("burst 429", { status: 429 });
+        }
+        if (url === cardsUrl) {
+          await releaseSecond.promise;
+          return new Response("burst 429", { status: 429, headers: { "Retry-After": "45" } });
+        }
+      }
+      return new Response(`ok:${url}`);
+    };
+
+    const client = createHttpClient({
+      fetch: fakeFetch,
+      sleep: async (ms) => {
+        waited.push(ms);
+        if (waited.length === 1) {
+          sleepStarted.resolve();
+          await releaseSleep.promise;
+        }
+      },
+    });
+
+    const first = client.getText(pricesUrl);
+    const second = client.getText(cardsUrl);
+    await bothInFlight.promise;
+
+    // First in-flight request returns 429 and starts the shared cooldown sleep.
+    releaseFirst.resolve();
+    await sleepStarted.promise;
+
+    // Second in-flight request from the same burst also returns 429 (with a longer Retry-After)
+    // while the cooldown is active; it joins the cooldown instead of tripping terminal lockout.
+    releaseSecond.resolve();
+    await flush();
+
+    // A third request started during the active cooldown must wait before dispatching.
+    const third = client.getText(tokensUrl);
+    await flush();
+    expect(attempts.get(tokensUrl)).toBeUndefined();
+
+    releaseSleep.resolve();
+    const [firstText, secondText, thirdText] = await Promise.all([first, second, third]);
+
+    expect(firstText).toBe(`ok:${pricesUrl}`);
+    expect(secondText).toBe(`ok:${cardsUrl}`);
+    expect(thirdText).toBe(`ok:${tokensUrl}`);
+    expect(attempts.get(pricesUrl)).toBe(2);
+    expect(attempts.get(cardsUrl)).toBe(2);
+    expect(attempts.get(tokensUrl)).toBe(1);
+    // Initial 30s lockout extended by the second burst 429's 45s Retry-After (30s + 15s = 45s total).
+    expect(waited).toEqual([30_000, 15_000]);
+  });
+
+  it("lets a slow in-flight 429 from the same burst retry after cooldown completes, but trips terminal lockout on any post-cooldown 429", async () => {
+    const bothInFlight = deferred<void>();
+    const releaseSlowBurst = deferred<void>();
+    const waited: number[] = [];
+    const attempts = new Map<string, number>();
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      const count = (attempts.get(url) ?? 0) + 1;
+      attempts.set(url, count);
+      if (url === pricesUrl) {
+        if (count === 1) {
+          if (attempts.get(cardsUrl) === 1) bothInFlight.resolve();
+          return new Response("burst 429", { status: 429 });
+        }
+        return new Response("ok:prices");
+      }
+      if (url === cardsUrl) {
+        if (count === 1) {
+          if (attempts.get(pricesUrl) === 1) bothInFlight.resolve();
+          await releaseSlowBurst.promise;
+          return new Response("late burst 429", { status: 429 });
+        }
+        // Post-cooldown retry returns a second 429 -> must trip terminal lockout!
+        return new Response("still throttled", { status: 429 });
+      }
+      return new Response("ok:tokens");
+    };
+
+    const client = createHttpClient({
+      fetch: fakeFetch,
+      sleep: async (ms) => {
+        waited.push(ms);
+      },
+    });
+
+    const first = client.getText(pricesUrl);
+    const second = client.getText(cardsUrl);
+    await bothInFlight.promise;
+
+    // First completes its 30s cooldown and succeeds on retry while second is still in flight.
+    expect(await first).toBe("ok:prices");
+    expect(waited).toEqual([30_000]);
+
+    // Second returns its late 429 from epoch 0, retries in epoch 1 without a second lockout sleep,
+    // and then trips terminal lockout when its post-cooldown retry returns 429.
+    releaseSlowBurst.resolve();
+    await expect(second).rejects.toThrow("HTTP 429 again after waiting out the lockout");
+    expect(attempts.get(cardsUrl)).toBe(2);
+    expect(waited).toEqual([30_000]);
+
+    // Subsequent requests on the same client are blocked without transmitting.
+    await expect(client.getText(tokensUrl)).rejects.toThrow(
+      "not sent, an HTTP 429 stopped the job",
+    );
+    expect(attempts.get(tokensUrl)).toBeUndefined();
+  });
+
+  it("wakes sibling waiters with terminal lockout if cooldown sleep rejects", async () => {
+    const bothInFlight = deferred<void>();
+    const releaseFirst = deferred<void>();
+    const releaseSecond = deferred<void>();
+    const sleepStarted = deferred<void>();
+    const failSleep = deferred<void>();
+    let started = 0;
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      started += 1;
+      if (started === 2) bothInFlight.resolve();
+      if (url === pricesUrl) {
+        await releaseFirst.promise;
+        return new Response("burst 429", { status: 429 });
+      }
+      await releaseSecond.promise;
+      return new Response("burst 429", { status: 429 });
+    };
+
+    const client = createHttpClient({
+      fetch: fakeFetch,
+      sleep: async () => {
+        sleepStarted.resolve();
+        await failSleep.promise;
+        throw new Error("sleep aborted");
+      },
+    });
+
+    const first = client.getText(pricesUrl);
+    const second = client.getText(cardsUrl);
+    await bothInFlight.promise;
+
+    releaseFirst.resolve();
+    await sleepStarted.promise;
+    releaseSecond.resolve();
+    await flush();
+
+    failSleep.resolve();
+    await expect(first).rejects.toThrow("sleep aborted");
+    await expect(second).rejects.toThrow("not sent, an HTTP 429 stopped the job");
+    await expect(client.getText(tokensUrl)).rejects.toThrow(
+      "not sent, an HTTP 429 stopped the job",
+    );
   });
 });

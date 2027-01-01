@@ -16,11 +16,14 @@ const NOTIFY_DRAIN_BUDGET_MS = 15_000;
 
 /** @internal Exported for tests. */
 export interface FailedUnitStatus {
+  loadState?: string;
   activeState: string;
   subState: string;
   result: string;
+  execMainCode?: string;
   execMainStatus: string;
   execMainExitTimestamp: string;
+  invocationId?: string;
 }
 
 /** @internal Exported for tests. */
@@ -37,12 +40,37 @@ export interface NotifyUnitFailureOptions {
 
 function formatEpochOrRaw(value: string): string {
   const trimmed = value.trim();
-  if (!trimmed || trimmed === "@0" || trimmed === "0") return "";
+  if (!trimmed || trimmed === "@0" || trimmed === "0" || trimmed === "n/a") return "";
   if (/^@\d+$/.test(trimmed)) {
     const ms = Number(trimmed.slice(1)) * 1000;
     if (Number.isFinite(ms) && ms > 0) return new Date(ms).toISOString();
   }
   return trimmed;
+}
+
+function parseTimestampIso(value: string | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const ms = Date.parse(trimmed);
+  return Number.isNaN(ms) || ms <= 0 ? null : new Date(ms).toISOString();
+}
+
+function isCleanExecMainExit(execMainCode: string | undefined, execMainStatus: string): boolean {
+  if (execMainStatus !== "0") return false;
+  const code = (execMainCode ?? "").trim().toLowerCase();
+  return code === "" || code === "1" || code === "exited";
+}
+
+function isSupersededHealthy(status: FailedUnitStatus | undefined): boolean {
+  if (!status || status.loadState !== "loaded") return false;
+  if (status.activeState === "active") return true;
+  return (
+    status.activeState === "inactive" &&
+    status.result === "success" &&
+    isCleanExecMainExit(status.execMainCode, status.execMainStatus) &&
+    parseTimestampIso(status.execMainExitTimestamp) !== null
+  );
 }
 
 /** @internal Exported for tests. */
@@ -57,11 +85,14 @@ export function parseFailedUnitShow(stdout: string): FailedUnitStatus | undefine
   }
   if (map.size > 0) {
     return {
+      loadState: map.get("LoadState") ?? "",
       activeState: map.get("ActiveState") ?? "",
       subState: map.get("SubState") ?? "",
       result: map.get("Result") ?? "",
+      execMainCode: map.get("ExecMainCode") ?? "",
       execMainStatus: map.get("ExecMainStatus") ?? "",
       execMainExitTimestamp: formatEpochOrRaw(map.get("ExecMainExitTimestamp") ?? ""),
+      invocationId: map.get("InvocationID") ?? "",
     };
   }
 
@@ -76,11 +107,14 @@ export function parseFailedUnitShow(stdout: string): FailedUnitStatus | undefine
   );
   const fourthIsExitCode = /^\d+$/.test(fourth) && !/^\d+$/.test(fifth);
   return {
+    loadState: "",
     activeState,
     subState,
     result,
+    execMainCode: "",
     execMainStatus: fourthIsExitCode ? fourth : fifth,
     execMainExitTimestamp: formatEpochOrRaw(fourthIsExitCode ? fifth : fourth),
+    invocationId: "",
   };
 }
 
@@ -90,7 +124,7 @@ function defaultInspectUnit(unit: string): FailedUnitStatus | undefined {
     [
       "show",
       "--timestamp=unix",
-      "--property=ActiveState,SubState,Result,ExecMainStatus,ExecMainExitTimestamp",
+      "--property=LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,ExecMainExitTimestamp,InvocationID",
       unit,
     ],
     { encoding: "utf8", timeout: SYSTEMCTL_TIMEOUT_MS },
@@ -120,6 +154,7 @@ export async function notifyUnitFailure(options: NotifyUnitFailureOptions): Prom
   }
 
   const clock = options.clock ?? (options.now ? () => options.now! : () => new Date());
+  const observedAt = clock();
   const inspect = options.inspectUnit ?? defaultInspectUnit;
   let status: FailedUnitStatus | undefined;
   try {
@@ -128,13 +163,22 @@ export async function notifyUnitFailure(options: NotifyUnitFailureOptions): Prom
     status = undefined;
   }
 
+  if (isSupersededHealthy(status)) {
+    console.log(`Skipping stale failure alert for ${unit}: unit is already healthy.`);
+    return true;
+  }
+
   const alertUid = `ops:unit-failed:${unit}`;
+  const failedAt = parseTimestampIso(status?.execMainExitTimestamp) ?? observedAt.toISOString();
+  const failedInvocationId = status?.invocationId?.trim() || null;
   await openWatchdogAlert(
     directory,
     {
       alert_uid: alertUid,
       title: `Systemd unit failed: ${unit}`,
       message: describeFailure(status),
+      failedAt,
+      failedInvocationId,
     },
     clock(),
     lock,
