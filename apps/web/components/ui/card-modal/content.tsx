@@ -41,10 +41,9 @@ const Card = memo(function Card() {
   };
   return (
     <>
-      <Header>
+      <Header actions={<CopyMenu />}>
         <Dialog.Title>{name}</Dialog.Title>
         <Cost />
-        <CopyMenu />
       </Header>
       <div data-card-body="" tabIndex={-1} ref={focusBody}>
         <Printings />

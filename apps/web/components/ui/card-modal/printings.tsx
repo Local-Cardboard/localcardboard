@@ -62,24 +62,26 @@ const Tile = memo(function Tile(props: TileProps) {
       onPointerDown={onReach}
       onClick={() => onPress(printing.scryfallId)}
     >
+      <div data-printing-label="">
+        {setName(printing)} #{printing.collectorNumber}
+        {selected && <span aria-hidden="true"> ✓</span>}
+      </div>
       <span data-printing-image="">
         {printing.thumbnail && (
           <img src={printing.thumbnail} alt="" draggable={false} loading="lazy" />
         )}
       </span>
-      {setName(printing)} #{printing.collectorNumber}
-      {selected && <span aria-hidden="true"> ✓</span>}
     </div>
   );
 });
 
 /** Details of the highlighted printing and a way to confirm a touch selection. */
 const Caption = ({ of, onChoose }: { of: ModalPrinting; onChoose: () => void }) => (
-  <div>
+  <div data-caption="">
     {/* Screen readers hear it from the list. */}
     <span aria-hidden="true">
       <SetSymbol of={of} /> {setName(of)} · {when(of)} · {shopCount(of.shopCount)}
-    </span>{" "}
+    </span>
     <button type="button" onClick={onChoose}>
       Choose
     </button>
@@ -148,7 +150,9 @@ function Choices({
   }, [highlightedId]);
 
   useEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "center" });
+    list.current
+      ?.querySelector('[aria-selected="true"] [data-printing-label]')
+      ?.scrollIntoView({ block: "center" });
   }, []);
 
   // Printings in shops that load late push the rest down. Scroll by as much if the player is there.
@@ -216,7 +220,7 @@ function Choices({
       key,
     );
     setMarked(shown[next]?.scryfallId);
-    options[next]?.scrollIntoView({ block: "nearest" });
+    options[next]?.querySelector("[data-printing-label]")?.scrollIntoView({ block: "nearest" });
   };
 
   return (

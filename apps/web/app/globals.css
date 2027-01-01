@@ -116,7 +116,7 @@ article li a {
   outline-offset: -2px;
 }
 /* Keep Close outside the scrollport, even on a short screen. */
-[data-viewport] > [role="dialog"]:has([data-card-body]) {
+[data-viewport] > [role="dialog"][data-card-ready] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   height: 95dvh;
@@ -128,6 +128,8 @@ article li a {
   justify-content: space-between;
 }
 [data-viewport] header > div {
+  flex: 1;
+  min-width: 0;
   max-height: 30dvh;
   overflow: auto;
 }
@@ -195,6 +197,18 @@ details[open] + [data-stock-note] {
   display: grid;
   touch-action: manipulation;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 6rem), 1fr));
+}
+/* Changing the highlight must not resize the list under the pointer. */
+[data-caption] {
+  display: flex;
+  align-items: start;
+  flex: none;
+}
+[data-caption] > span {
+  flex: 1;
+  min-width: 0;
+  height: 4rem;
+  overflow: auto;
 }
 [data-printing-image] {
   display: block;

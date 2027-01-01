@@ -82,6 +82,7 @@ export function CardModal(given: CardModalProps) {
         <Dialog.Viewport data-viewport="">
           <Dialog.Popup
             ref={popup}
+            data-card-ready={!lost && details && Content ? "" : undefined}
             initialFocus={() => (lost ? true : popup.current)}
             // The body can mount before the dialog receives its initial focus.
             onFocus={({ currentTarget, target }) => {
