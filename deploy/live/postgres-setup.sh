@@ -19,6 +19,9 @@ LCB_PG_PORT="${LCB_PG_PORT:-5432}"
 LCB_ENV_DIR="${LCB_ENV_DIR:-/etc/lcb}"
 LCB_MIGRATE_OWNERSHIP="${LCB_MIGRATE_OWNERSHIP:-0}"
 LCB_REWRITE_ENV_FILES="${LCB_REWRITE_ENV_FILES:-0}"
+LCB_API_SERVICE="${LCB_API_SERVICE:-lcb-player-api.service}"
+LCB_API_HEALTH_URL="${LCB_API_HEALTH_URL:-http://127.0.0.1:3000/api/health}"
+LCB_API_HEALTH_TIMEOUT_SEC="${LCB_API_HEALTH_TIMEOUT_SEC:-15}"
 
 MANAGED_BEGIN="# BEGIN localcardboard managed"
 MANAGED_END="# END localcardboard managed"
@@ -45,6 +48,8 @@ validate_ident "database" "$LCB_PG_DB"
   fail "LCB_MIGRATE_OWNERSHIP must be 0 or 1"
 [[ $LCB_REWRITE_ENV_FILES == 0 || $LCB_REWRITE_ENV_FILES == 1 ]] ||
   fail "LCB_REWRITE_ENV_FILES must be 0 or 1"
+[[ $LCB_API_HEALTH_TIMEOUT_SEC =~ ^[1-9][0-9]{0,2}$ ]] ||
+  fail "invalid LCB_API_HEALTH_TIMEOUT_SEC: ${LCB_API_HEALTH_TIMEOUT_SEC}"
 
 require_root() {
   [[ $EUID -eq 0 ]] || fail "subcommand '${1}' must run as root"
@@ -566,7 +571,9 @@ preflight_existing_database() {
   fi
 }
 
+PG_TCP_DISABLED=0
 install_postgres_config() {
+  PG_TCP_DISABLED=0
   local tuning_src="${SCRIPT_DIR}/postgresql-localcardboard.conf"
   [[ -f $tuning_src ]] || fail "missing tuning config: ${tuning_src}"
   install -d -m 755 -o postgres -g postgres "$PG_CONF_DIR"
@@ -588,7 +595,10 @@ install_postgres_config() {
 listen_addresses = ''
 EOF
   install_file_if_changed "$tmp" "${PG_CONF_DIR}/localcardboard-socket.conf" 644 postgres postgres
-  (( FILE_CHANGED )) && needs_restart=1
+  if (( FILE_CHANGED )); then
+    needs_restart=1
+    PG_TCP_DISABLED=1
+  fi
 
   # Peer identity map so Linux user `lcb` can authenticate as each dedicated least-privilege
   # runtime role over Unix socket without passwords and without giving `lcb` backup/admin rights.
@@ -617,6 +627,9 @@ EOF
       AND pending_restart
   ")
   listen=$(psql_at postgres -c "SELECT current_setting('listen_addresses')")
+  if [[ -n $listen ]]; then
+    PG_TCP_DISABLED=1
+  fi
   if [[ $needs_restart == 1 || $pending != 0 || -n $listen ]]; then
     info "Restarting ${PG_SERVICE} to apply configuration"
     systemctl restart "$PG_SERVICE"
@@ -627,8 +640,10 @@ EOF
   fi
 }
 
+ENV_DATABASE_CHANGED=0
 install_role_env_files() {
   require_root env-files
+  ENV_DATABASE_CHANGED=0
   if [[ ! -d $LCB_ENV_DIR ]]; then
     install -d -m 755 -o root -g root "$LCB_ENV_DIR"
   fi
@@ -666,7 +681,94 @@ install_role_env_files() {
 
     printf '%s\nDATABASE_URL=%s\n' "$MANAGED_ENV_HEADER" "$url" >"$tmp"
     install_file_if_changed "$tmp" "$dst" 600 root root
+    if [[ $file == database.env && $FILE_CHANGED == 1 ]]; then
+      ENV_DATABASE_CHANGED=1
+    fi
   done
+}
+
+health_response_postgres_ok() {
+  local body=$1
+  if command -v jq >/dev/null 2>&1; then
+    jq -es 'length == 1 and any(.[0].checks[]?; .name == "postgres" and .status == "ok")' <<<"$body" >/dev/null 2>&1
+  elif command -v node >/dev/null 2>&1; then
+    node -e '
+      try {
+        const r = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        process.exit(
+          Array.isArray(r.checks) &&
+            r.checks.some((c) => c && c.name === "postgres" && c.status === "ok")
+            ? 0
+            : 1,
+        );
+      } catch {
+        process.exit(1);
+      }
+    ' <<<"$body"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c '
+import json, sys
+try:
+    r = json.load(sys.stdin)
+    checks = r.get("checks")
+    sys.exit(0 if isinstance(checks, list) and any(isinstance(c, dict) and c.get("name") == "postgres" and c.get("status") == "ok" for c in checks) else 1)
+except Exception:
+    sys.exit(1)
+' <<<"$body"
+  else
+    grep -qE '"name"[[:space:]]*:[[:space:]]*"postgres"[^{}]*"status"[[:space:]]*:[[:space:]]*"ok"' <<<"$body"
+  fi
+}
+
+API_WAS_ACTIVE=0
+record_running_api_state() {
+  API_WAS_ACTIVE=0
+  command -v systemctl >/dev/null 2>&1 || return 0
+  local state
+  state=$(systemctl is-active "$LCB_API_SERVICE" 2>/dev/null || true)
+  case $state in
+    active|activating|reloading) API_WAS_ACTIVE=1 ;;
+  esac
+}
+
+# Restarts the long-running player API if active whenever database.env was updated or
+# PostgreSQL switched from TCP to socket-only, then verifies its /api/health reports
+# Postgres connectivity ok. Oneshot units reload EnvironmentFile= on next run.
+restart_running_api_if_needed() {
+  (( ENV_DATABASE_CHANGED == 1 || PG_TCP_DISABLED == 1 )) || return 0
+  command -v systemctl >/dev/null 2>&1 || return 0
+
+  local should_restart=$API_WAS_ACTIVE
+  if (( ! should_restart )); then
+    local state
+    state=$(systemctl is-active "$LCB_API_SERVICE" 2>/dev/null || true)
+    case $state in
+      active|activating|reloading) should_restart=1 ;;
+    esac
+  fi
+  (( should_restart == 1 )) || return 0
+
+  info "Restarting running ${LCB_API_SERVICE} after PostgreSQL/database.env cutover"
+  systemctl restart "$LCB_API_SERVICE"
+  systemctl is-active --quiet "$LCB_API_SERVICE" ||
+    fail "${LCB_API_SERVICE} is not active after cutover restart"
+
+  if ! command -v curl >/dev/null 2>&1; then
+    fail "curl is required to verify ${LCB_API_SERVICE} health at ${LCB_API_HEALTH_URL} after cutover restart"
+  fi
+
+  local deadline=$((SECONDS + LCB_API_HEALTH_TIMEOUT_SEC))
+  local body=""
+  while (( SECONDS <= deadline )); do
+    if body=$(curl -qfsS --noproxy '*' --max-time 4 "$LCB_API_HEALTH_URL" 2>/dev/null) \
+      && health_response_postgres_ok "$body" \
+      && systemctl is-active --quiet "$LCB_API_SERVICE"; then
+      info "${LCB_API_SERVICE} passed PostgreSQL health check (${LCB_API_HEALTH_URL})"
+      return 0
+    fi
+    sleep 0.25
+  done
+  fail "${LCB_API_SERVICE} failed PostgreSQL health check at ${LCB_API_HEALTH_URL} within ${LCB_API_HEALTH_TIMEOUT_SEC}s after cutover restart"
 }
 
 transfer_object_ownership() {
@@ -1168,6 +1270,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
       install_packages
       ensure_cluster_running
       preflight_existing_database
+      record_running_api_state
       install_postgres_config
       setup_roles_and_db
       install_role_env_files
@@ -1176,6 +1279,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
       else
         info "Schema not migrated yet; run db:migrate as lcb_migrate, then run '$0 grants'"
       fi
+      restart_running_api_if_needed
       verify_setup
       ;;
     roles)
@@ -1186,6 +1290,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
       ;;
     env-files)
       install_role_env_files
+      restart_running_api_if_needed
       ;;
     verify)
       verify_setup

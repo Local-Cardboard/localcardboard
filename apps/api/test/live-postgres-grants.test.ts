@@ -95,7 +95,6 @@ const ALLOWED_PG_URI_PARAMS = new Set([
   "user",
   "dbname",
   "password",
-  "service",
   "sslmode",
   "sslrootcert",
   "sslcert",
@@ -173,7 +172,6 @@ function pgEnvFromUrl(
   if (q.has("user")) user = q.get("user") ?? "";
   if (q.has("password")) password = q.get("password") ?? "";
   const hostaddr = q.get("hostaddr") ?? "";
-  const service = q.get("service") ?? "";
   const dbname = q.get("dbname") || (pathPart ? decodeURIComponent(pathPart) : "");
   const connectTimeout = q.get("connect_timeout") ?? "";
   if (port !== "" && !/^[1-9][0-9]{0,4}$/.test(port)) {
@@ -191,7 +189,6 @@ function pgEnvFromUrl(
 
   const extraParams: [string, string][] = [
     ["PGHOSTADDR", hostaddr],
-    ["PGSERVICE", service],
     ["PGSSLMODE", q.get("sslmode") ?? ""],
     ["PGSSLROOTCERT", q.get("sslrootcert") ?? ""],
     ["PGSSLCERT", q.get("sslcert") ?? ""],
@@ -623,23 +620,77 @@ exit 42
       expect(log6).toContain("PGCONNECT_TIMEOUT=15");
       expect(log6).toContain("PGOPTIONS=-c statement_timeout=5000");
 
-      // 7. Preserve service -> PGSERVICE with empty database path (do NOT force PGDATABASE=localcardboard).
+      // 7. Reject service param in DATABASE_URL AND ambient PGSERVICE BEFORE connecting
+      //    (libpq gives pg_service.conf precedence over PGDATABASE, which can redirect restore SQL).
       rmSync(probeLog, { force: true });
-      const serviceUrl = "postgresql:///?service=lcb_prod";
+      const serviceUrl = `postgresql://u:${canary}@/?service=lcb_prod`;
       const r7 = spawnSync(BACKUP_SH, ["export", "probe_service"], {
         encoding: "utf8",
         env: envWithStub(serviceUrl),
       });
       expect(r7.status).not.toBe(0);
-      expect(r7.stderr).not.toContain("invalid DATABASE_URL");
-      const log7 = readFileSync(probeLog, "utf8");
-      expect(log7).toContain("PGSERVICE=lcb_prod");
-      expect(log7).toContain("PGDATABASE= ");
+      expect(existsSync(probeLog)).toBe(false);
+      expect(r7.stdout).not.toContain(canary);
+      expect(r7.stderr).not.toContain(canary);
+      expect(r7.stderr).toContain("invalid DATABASE_URL: unsupported connection parameter");
+
+      const r7Ambient = spawnSync(BACKUP_SH, ["export", "probe_ambient_service"], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${binDir}:${process.env.PATH ?? ""}`,
+          PGSERVICE: "lcb_prod",
+          LCB_BACKUP_DIR: join(dir, "backups"),
+          LCB_BACKUP_JOBS: "1",
+        },
+      });
+      expect(r7Ambient.status).not.toBe(0);
+      expect(existsSync(probeLog)).toBe(false);
+      expect(r7Ambient.stderr).toContain("PGSERVICE is not supported");
+
+      // Ambient PGSERVICE on restore must ALSO be rejected before running any psql/pg_restore SQL.
+      const restoreFixture = join(dir, "restore_service_fixture");
+      const restoreMigDir = join(dir, "restore_mig");
+      mkdirSync(join(restoreMigDir, "20261028034101_init"), { recursive: true });
+      const migSql = "SELECT 1;\n";
+      writeFileSync(join(restoreMigDir, "20261028034101_init", "migration.sql"), migSql);
+      writeValidBackupFixture(
+        restoreFixture,
+        Buffer.from("PGDMP_VALID\n"),
+        1700000100,
+        `${sha256Hex(migSql)}  drizzle/20261028034101_init/migration.sql\n`,
+      );
+      writeFileSync(
+        join(binDir, "pg_restore"),
+        `#!/usr/bin/env bash
+[[ \${1:-} == --list && -f "\${2:-}/toc.dat" ]] && exit 0
+exit 99
+`,
+        { mode: 0o755 },
+      );
+      const r7RestoreService = spawnSync(
+        BACKUP_SH,
+        ["restore", restoreFixture, "lcb_restore_dst"],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${binDir}:${process.env.PATH ?? ""}`,
+            PGSERVICE: "lcb_prod",
+            LCB_MIGRATIONS_DIR: restoreMigDir,
+            LCB_BACKUP_JOBS: "1",
+          },
+        },
+      );
+      expect(r7RestoreService.status).not.toBe(0);
+      expect(existsSync(probeLog)).toBe(false);
+      expect(r7RestoreService.stderr).toContain("PGSERVICE is not supported");
 
       // 8. Reject unknown/unsupported query params BEFORE connecting without leaking credentials.
       for (const badParamUrl of [
         `postgresql://u:${canary}@127.0.0.1:5432/localcardboard?target_session_attrs=read-write`,
         `postgresql://u:${canary}@127.0.0.1:5432/localcardboard?unknown_host_param=1`,
+        serviceUrl,
       ]) {
         rmSync(probeLog, { force: true });
         const badRes = spawnSync(BACKUP_SH, ["export", "probe_unknown_param"], {
@@ -665,7 +716,7 @@ exit 42
         expect(String(helperErr)).not.toContain(canary);
       }
 
-      // 9. Verify the Python3 fallback URI parser enforces the exact same hostaddr, service, and allowlist rules.
+      // 9. Verify the Python3 fallback URI parser enforces the exact same hostaddr and allowlist rules (including rejecting service).
       const pyBin = join(dir, "py-only-bin");
       mkdirSync(pyBin);
       const whichTool = (tool: string) =>
@@ -682,6 +733,7 @@ exit 42
           "mkdir",
           "dirname",
           "basename",
+          "realpath",
           "flock",
           "awk",
           "date",
@@ -721,10 +773,11 @@ exit 42
           env: pyEnv(serviceUrl),
         });
         expect(pyService.status).not.toBe(0);
-        expect(pyService.stderr).not.toContain("invalid DATABASE_URL");
-        const pyLog2 = readFileSync(probeLog, "utf8");
-        expect(pyLog2).toContain("PGSERVICE=lcb_prod");
-        expect(pyLog2).toContain("PGDATABASE= ");
+        expect(existsSync(probeLog)).toBe(false);
+        expect(pyService.stderr).not.toContain(canary);
+        expect(pyService.stderr).toContain(
+          "invalid DATABASE_URL: unsupported connection parameter",
+        );
 
         rmSync(probeLog, { force: true });
         const pyBad = spawnSync(BACKUP_SH, ["export", "probe_py_bad"], {
@@ -739,7 +792,7 @@ exit 42
         expect(pyBad.stderr).toContain("invalid DATABASE_URL: unsupported connection parameter");
       }
 
-      // Also verify our test helper parses canonical Unix-socket, hostaddr, and service URLs identically.
+      // Also verify our test helper parses canonical Unix-socket and hostaddr URLs identically.
       const parsed = pgEnvFromUrl(socketUrl, dir);
       try {
         expect(parsed.env).toEqual({
@@ -766,12 +819,269 @@ exit 42
       } finally {
         parsedHostaddr.cleanup();
       }
-      const parsedService = pgEnvFromUrl(serviceUrl, dir);
-      try {
-        expect(parsedService.env).toEqual({ PGSERVICE: "lcb_prod" });
-      } finally {
-        parsedService.cleanup();
-      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("backup.sh canonicalizes symlinked LCB_BACKUP_DIR for export+stamp+prune and rejects invalid stamp targets BEFORE archiving", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lcb-symlink-root-"));
+    try {
+      const binDir = join(dir, "bin");
+      mkdirSync(binDir);
+      const psqlCalled = join(dir, "psql-called");
+      writeFileSync(
+        join(binDir, "pg_dump"),
+        `#!/usr/bin/env bash
+out=""
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -f) out=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+mkdir -p "$out"
+printf 'PGDMP_VALID\\n' >"$out/toc.dat"
+exit 0
+`,
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        join(binDir, "pg_restore"),
+        `#!/usr/bin/env bash
+[[ \${1:-} == --list && -f "\${2:-}/toc.dat" ]] && grep -q '^PGDMP_VALID$' "\${2}/toc.dat"
+`,
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        join(binDir, "psql"),
+        `#!/usr/bin/env bash
+echo "called" >>"${psqlCalled}"
+epoch_file=""
+migrations_file=""
+manifest_file=""
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -v)
+      case $2 in
+        epoch_file=*) epoch_file=\${2#epoch_file=} ;;
+        migrations_file=*) migrations_file=\${2#migrations_file=} ;;
+        manifest_file=*) manifest_file=\${2#manifest_file=} ;;
+      esac
+      shift 2
+      ;;
+    *) shift ;;
+  esac
+done
+printf '1700000500\\n' >"$epoch_file"
+printf '%064d  drizzle/20261028034101_init/migration.sql\\n' 1 >"$migrations_file"
+printf 'drizzle.__drizzle_migrations|1\\n' >"$manifest_file"
+pg_dump -f "$LCB_DUMP_DIR"
+`,
+        { mode: 0o755 },
+      );
+
+      // 1. Symlinked backup volume mount (`LCB_BACKUP_DIR -> realVolume`): export, stamp, and prune all succeed.
+      const realVolume = join(dir, "mounted-volume");
+      mkdirSync(realVolume, { mode: 0o700 });
+      const symlinkRoot = join(dir, "lcb-backup-link");
+      symlinkSync(realVolume, symlinkRoot);
+
+      // Seed 2 older backups on the volume with KEEP_DAILY=2 so the new export prunes the oldest.
+      const mig = `${"1".repeat(64)}  drizzle/20261028034101_init/migration.sql\n`;
+      writeValidBackupFixture(
+        join(realVolume, "b_old_1"),
+        Buffer.from("PGDMP_VALID\n"),
+        1700000100,
+        mig,
+      );
+      writeValidBackupFixture(
+        join(realVolume, "b_old_2"),
+        Buffer.from("PGDMP_VALID\n"),
+        1700000200,
+        mig,
+      );
+
+      const okRes = spawnSync(
+        BACKUP_SH,
+        ["--stamp-file", join(symlinkRoot, "last-success.json"), "export", "b_new_3"],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${binDir}:${process.env.PATH ?? ""}`,
+            LCB_BACKUP_DIR: symlinkRoot,
+            LCB_BACKUP_JOBS: "1",
+            LCB_BACKUP_KEEP_DAILY: "2",
+          },
+        },
+      );
+      expect(okRes.status, `${okRes.stdout}\n${okRes.stderr}`).toBe(0);
+      expect(existsSync(join(realVolume, "b_new_3"))).toBe(true);
+      expect(existsSync(join(realVolume, "b_old_2"))).toBe(true);
+      expect(existsSync(join(realVolume, "b_old_1"))).toBe(false);
+      const stamp = JSON.parse(readFileSync(join(realVolume, "last-success.json"), "utf8")) as {
+        backup: string;
+        bytes: number;
+      };
+      expect(stamp.backup).toBe("b_new_3");
+      expect(stamp.bytes).toBeGreaterThan(0);
+
+      // 2. Symlinked stamp file MUST be rejected BEFORE calling psql / committing any archive.
+      rmSync(psqlCalled, { force: true });
+      const evilTarget = join(dir, "evil.txt");
+      writeFileSync(evilTarget, "do-not-touch");
+      const evilStamp = join(dir, "evil-stamp.json");
+      symlinkSync(evilTarget, evilStamp);
+      const badStampRes = spawnSync(
+        BACKUP_SH,
+        ["--stamp-file", evilStamp, "export", "b_must_not_exist"],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${binDir}:${process.env.PATH ?? ""}`,
+            LCB_BACKUP_DIR: symlinkRoot,
+            LCB_BACKUP_JOBS: "1",
+          },
+        },
+      );
+      expect(badStampRes.status).not.toBe(0);
+      expect(badStampRes.stderr).toContain("symlink");
+      expect(existsSync(psqlCalled)).toBe(false);
+      expect(existsSync(join(realVolume, "b_must_not_exist"))).toBe(false);
+      expect(readFileSync(evilTarget, "utf8")).toBe("do-not-touch");
+
+      // 3. Broken symlink LCB_BACKUP_DIR MUST fail BEFORE calling psql.
+      const brokenRoot = join(dir, "broken-root");
+      symlinkSync(join(dir, "does-not-exist"), brokenRoot);
+      const brokenRes = spawnSync(BACKUP_SH, ["export", "b_broken"], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${binDir}:${process.env.PATH ?? ""}`,
+          LCB_BACKUP_DIR: brokenRoot,
+          LCB_BACKUP_JOBS: "1",
+        },
+      });
+      expect(brokenRes.status).not.toBe(0);
+      expect(brokenRes.stderr).toContain("broken symlink");
+      expect(existsSync(psqlCalled)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("postgres-setup.sh restarts running lcb-player-api.service and checks /api/health on cutover, and fails if health check fails", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lcb-api-cutover-"));
+    try {
+      const binDir = join(dir, "bin");
+      mkdirSync(binDir);
+      const systemctlLog = join(dir, "systemctl.log");
+      writeFileSync(
+        join(binDir, "systemctl"),
+        `#!/usr/bin/env bash
+printf '%s\\n' "$*" >>"${systemctlLog}"
+case $1 in
+  is-active)
+    if [[ \${2:-} == --quiet ]]; then
+      [[ \${STUB_API_AFTER_RESTART:-active} == active ]]
+      exit $?
+    fi
+    echo "\${STUB_API_STATE:-inactive}"
+    [[ \${STUB_API_STATE:-inactive} == active ]]
+    ;;
+  restart)
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        join(binDir, "curl"),
+        `#!/usr/bin/env bash
+if [[ \${STUB_HEALTH_FAIL:-0} == 1 ]]; then
+  exit 22
+fi
+default_body='{"ok":true,"searches":"daemon","checks":[{"name":"postgres","status":"ok"}]}'
+printf '%s\\n' "\${STUB_HEALTH_BODY:-\$default_body}"
+`,
+        { mode: 0o755 },
+      );
+
+      const runRestartHelper = (setupCode: string, extraEnv: Record<string, string> = {}) => {
+        rmSync(systemctlLog, { force: true });
+        return spawnSync(
+          "bash",
+          [
+            "-euo",
+            "pipefail",
+            "-c",
+            `source "$1"; ${setupCode}; restart_running_api_if_needed`,
+            "--",
+            POSTGRES_SETUP_SH,
+          ],
+          {
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              PATH: `${binDir}:${process.env.PATH ?? ""}`,
+              LCB_API_HEALTH_TIMEOUT_SEC: "1",
+              ...extraEnv,
+            },
+          },
+        );
+      };
+
+      // 1. Active API + rewritten database.env -> restarts API and verifies postgres: ok health check.
+      const ok = runRestartHelper("ENV_DATABASE_CHANGED=1", { STUB_API_STATE: "active" });
+      expect(ok.status, `${ok.stdout}\n${ok.stderr}`).toBe(0);
+      expect(readFileSync(systemctlLog, "utf8")).toContain("restart lcb-player-api.service");
+
+      // 2. Active API + Postgres TCP disabled -> restarts API even if database.env was unchanged.
+      const tcpCut = runRestartHelper("PG_TCP_DISABLED=1", { STUB_API_STATE: "active" });
+      expect(tcpCut.status, `${tcpCut.stdout}\n${tcpCut.stderr}`).toBe(0);
+      expect(readFileSync(systemctlLog, "utf8")).toContain("restart lcb-player-api.service");
+
+      // 3. API was active before Postgres restart and crashed to failed -> still restarted and verified.
+      const crashedDuringPg = runRestartHelper("PG_TCP_DISABLED=1; API_WAS_ACTIVE=1", {
+        STUB_API_STATE: "failed",
+      });
+      expect(crashedDuringPg.status, `${crashedDuringPg.stdout}\n${crashedDuringPg.stderr}`).toBe(
+        0,
+      );
+      expect(readFileSync(systemctlLog, "utf8")).toContain("restart lcb-player-api.service");
+
+      // 4. Active API + /api/health returns HTTP 503 or postgres: failed -> FAILS loudly.
+      const badHttp = runRestartHelper("ENV_DATABASE_CHANGED=1", {
+        STUB_API_STATE: "active",
+        STUB_HEALTH_FAIL: "1",
+      });
+      expect(badHttp.status).not.toBe(0);
+      expect(badHttp.stderr).toContain("failed PostgreSQL health check");
+
+      const badJson = runRestartHelper("ENV_DATABASE_CHANGED=1", {
+        STUB_API_STATE: "active",
+        STUB_HEALTH_BODY:
+          '{"ok":false,"searches":"unavailable","checks":[{"name":"postgres","status":"failed"}]}',
+      });
+      expect(badJson.status).not.toBe(0);
+      expect(badJson.stderr).toContain("failed PostgreSQL health check");
+
+      // 5. Inactive API or unchanged config -> does NOT restart.
+      const inactive = runRestartHelper("ENV_DATABASE_CHANGED=1", { STUB_API_STATE: "inactive" });
+      expect(inactive.status, inactive.stderr).toBe(0);
+      expect(readFileSync(systemctlLog, "utf8")).not.toContain("restart");
+
+      const unchanged = runRestartHelper("ENV_DATABASE_CHANGED=0; PG_TCP_DISABLED=0", {
+        STUB_API_STATE: "active",
+      });
+      expect(unchanged.status, unchanged.stderr).toBe(0);
+      expect(existsSync(systemctlLog)).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

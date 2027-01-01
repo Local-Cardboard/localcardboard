@@ -160,7 +160,6 @@ PARSED_PGPORT=""
 PARSED_PGUSER=""
 PARSED_PGDATABASE=""
 PARSED_PGPASSFILE=""
-PARSED_PGSERVICE=""
 PARSED_PGSSLMODE=""
 PARSED_PGSSLROOTCERT=""
 PARSED_PGSSLCERT=""
@@ -174,6 +173,14 @@ PARSED_PGCHANNELBINDING=""
 load_pg_connection_env() {
   (( PG_ENV_INITIALIZED )) && return 0
   PG_ENV_INITIALIZED=1
+
+  # libpq gives pg_service.conf entries precedence over PGDATABASE/PGHOST/PGUSER, which can
+  # redirect restore SQL (ownership repair, grants, validation) to the live source database.
+  # Reject ambient PGSERVICE and URI ?service= upfront instead of connecting ambiguously.
+  if [[ -n ${PGSERVICE:-} ]]; then
+    fail "PGSERVICE is not supported by backup.sh; pass explicit host/port/database via DATABASE_URL or PGHOST/PGPORT/LCB_PG_DB"
+  fi
+  unset PGSERVICE PGSERVICEFILE
 
   if [[ -n ${DATABASE_URL:-} ]]; then
     local pass_file
@@ -193,7 +200,6 @@ load_pg_connection_env() {
           "user",
           "dbname",
           "password",
-          "service",
           "sslmode",
           "sslrootcert",
           "sslcert",
@@ -262,7 +268,6 @@ load_pg_connection_env() {
           if (q.has("user")) user = q.get("user") ?? "";
           if (q.has("password")) password = q.get("password") ?? "";
           const hostaddr = q.get("hostaddr") || "";
-          const service = q.get("service") || "";
           const dbname = q.get("dbname") || (pathPart ? decodeURIComponent(pathPart) : "");
           const connectTimeout = q.get("connect_timeout") || "";
           if (port !== "" && !/^[1-9][0-9]{0,4}$/.test(port)) throw new Error("port");
@@ -280,7 +285,6 @@ load_pg_connection_env() {
             ["PGPORT", port],
             ["PGUSER", effectiveUser],
             ["PGDATABASE", dbname],
-            ["PGSERVICE", service],
             ["PGSSLMODE", q.get("sslmode") || ""],
             ["PGSSLROOTCERT", q.get("sslrootcert") || ""],
             ["PGSSLCERT", q.get("sslcert") || ""],
@@ -321,7 +325,7 @@ load_pg_connection_env() {
       if ! parsed=$(LCB_PGPASS_OUT="$pass_file" LCB_EFFECTIVE_ROLE="$LCB_BACKUP_ROLE" python3 -c '
 import os, re, sys, urllib.parse as p
 ALLOWED_PARAMS = {
-    "host", "hostaddr", "port", "user", "dbname", "password", "service",
+    "host", "hostaddr", "port", "user", "dbname", "password",
     "sslmode", "sslrootcert", "sslcert", "sslkey", "sslcrl",
     "application_name", "connect_timeout", "options", "channel_binding",
 }
@@ -374,7 +378,6 @@ try:
     if "user" in q: user = q["user"]
     if "password" in q: password = q["password"]
     hostaddr = q.get("hostaddr", "")
-    service = q.get("service", "")
     dbname = q.get("dbname") or (p.unquote(path_part) if path_part else "")
     connect_timeout = q.get("connect_timeout", "")
     if port and not re.match(r"^[1-9][0-9]{0,4}$", port):
@@ -388,7 +391,7 @@ try:
         raise ValueError("user")
     pairs = [
         ("PGHOST", host), ("PGHOSTADDR", hostaddr), ("PGPORT", port),
-        ("PGUSER", effective_user), ("PGDATABASE", dbname), ("PGSERVICE", service),
+        ("PGUSER", effective_user), ("PGDATABASE", dbname),
         ("PGSSLMODE", q.get("sslmode", "")), ("PGSSLROOTCERT", q.get("sslrootcert", "")),
         ("PGSSLCERT", q.get("sslcert", "")), ("PGSSLKEY", q.get("sslkey", "")),
         ("PGSSLCRL", q.get("sslcrl", "")), ("PGAPPNAME", q.get("application_name", "")),
@@ -432,7 +435,6 @@ except Exception:
         PGPORT) PARSED_PGPORT=$val ;;
         PGUSER) PARSED_PGUSER=$val ;;
         PGDATABASE) PARSED_PGDATABASE=$val ;;
-        PGSERVICE) PARSED_PGSERVICE=$val ;;
         PGSSLMODE) PARSED_PGSSLMODE=$val ;;
         PGSSLROOTCERT) PARSED_PGSSLROOTCERT=$val ;;
         PGSSLCERT) PARSED_PGSSLCERT=$val ;;
@@ -454,22 +456,19 @@ except Exception:
     fi
 
     # Scrub URI and ambient connection vars so parsed DATABASE_URL fields take full precedence.
-    unset DATABASE_URL PGHOST PGHOSTADDR PGPORT PGUSER PGDATABASE PGSERVICE \
+    unset DATABASE_URL PGHOST PGHOSTADDR PGPORT PGUSER PGDATABASE PGSERVICE PGSERVICEFILE \
       PGSSLMODE PGSSLROOTCERT PGSSLCERT PGSSLKEY PGSSLCRL PGAPPNAME \
       PGCONNECT_TIMEOUT PGCHANNELBINDING
     PG_USE_POSTGRES_USER=0
   else
-    PARSED_PGSERVICE="${PGSERVICE:-}"
     PARSED_PGHOSTADDR="${PGHOSTADDR:-}"
-    if [[ -n $PARSED_PGSERVICE ]]; then
+    if [[ -n $PARSED_PGHOSTADDR ]]; then
       PARSED_PGHOST="${PGHOST:-}"
-      PARSED_PGPORT="${PGPORT:-}"
-      PARSED_PGDATABASE="${PGDATABASE:-}"
     else
       PARSED_PGHOST="${PGHOST:-/run/postgresql}"
-      PARSED_PGPORT="${PGPORT:-5432}"
-      PARSED_PGDATABASE="$LCB_PG_DB"
     fi
+    PARSED_PGPORT="${PGPORT:-5432}"
+    PARSED_PGDATABASE="$LCB_PG_DB"
     PARSED_PGUSER="${PGUSER:-}"
     PARSED_PGPASSFILE="${PGPASSFILE:-}"
     PARSED_PGSSLMODE="${PGSSLMODE:-}"
@@ -489,41 +488,33 @@ except Exception:
     fi
   fi
 
-  if [[ -z $PARSED_PGDATABASE && -z $PARSED_PGSERVICE ]]; then
+  if [[ -z $PARSED_PGDATABASE ]]; then
     PARSED_PGDATABASE="$LCB_PG_DB"
   fi
   # Redact parsed value on failure so a malformed DATABASE_URL can never leak authority text.
-  if [[ -n $PARSED_PGDATABASE ]]; then
-    [[ $PARSED_PGDATABASE =~ ^[a-zA-Z_][a-zA-Z0-9_]{0,62}$ ]] ||
-      fail "DATABASE_URL contains an invalid database name"
-  fi
+  [[ $PARSED_PGDATABASE =~ ^[a-zA-Z_][a-zA-Z0-9_]{0,62}$ ]] ||
+    fail "DATABASE_URL contains an invalid database name"
   if [[ -n $PARSED_PGUSER ]]; then
     [[ $PARSED_PGUSER =~ ^[a-zA-Z_][a-zA-Z0-9_.-]{0,62}$ ]] ||
       fail "DATABASE_URL contains an invalid role name"
   fi
 }
 
-# Run a PostgreSQL client command targeting $1 (plain validated database identifier, or empty
-# when PGSERVICE supplies dbname) using individual libpq env vars and zero credentials in argv.
+# Run a PostgreSQL client command targeting $1 (plain validated database identifier)
+# using individual libpq env vars and zero credentials in argv.
 pg_run() {
   local target_db=$1
   shift
   load_pg_connection_env
+  validate_ident "database" "$target_db"
 
-  local env_args=()
-  if [[ -n $target_db ]]; then
-    validate_ident "database" "$target_db"
-    env_args+=("PGDATABASE=${target_db}")
-  elif [[ -z $PARSED_PGSERVICE ]]; then
-    fail "database name is required when PGSERVICE is not set"
-  fi
+  local env_args=("PGDATABASE=${target_db}")
 
   [[ -n $PARSED_PGHOST ]] && env_args+=("PGHOST=${PARSED_PGHOST}")
   [[ -n $PARSED_PGHOSTADDR ]] && env_args+=("PGHOSTADDR=${PARSED_PGHOSTADDR}")
   [[ -n $PARSED_PGPORT ]] && env_args+=("PGPORT=${PARSED_PGPORT}")
   [[ -n $PARSED_PGUSER ]] && env_args+=("PGUSER=${PARSED_PGUSER}")
   [[ -n $PARSED_PGPASSFILE ]] && env_args+=("PGPASSFILE=${PARSED_PGPASSFILE}")
-  [[ -n $PARSED_PGSERVICE ]] && env_args+=("PGSERVICE=${PARSED_PGSERVICE}")
   [[ -n $PARSED_PGSSLMODE ]] && env_args+=("PGSSLMODE=${PARSED_PGSSLMODE}")
   [[ -n $PARSED_PGSSLROOTCERT ]] && env_args+=("PGSSLROOTCERT=${PARSED_PGSSLROOTCERT}")
   [[ -n $PARSED_PGSSLCERT ]] && env_args+=("PGSSLCERT=${PARSED_PGSSLCERT}")
@@ -827,19 +818,73 @@ check_migrations_compatible() {
   unregister_cleanup "$tmp_checkout"
 }
 
+# Canonicalizes and validates LCB_BACKUP_DIR (supporting symlinked volume mounts while
+# rejecting broken symlinks or non-directories) BEFORE locking, archiving, or pruning.
+BACKUP_ROOT_PREPARED=0
+prepare_backup_root() {
+  local create=${1:-1}
+  (( BACKUP_ROOT_PREPARED )) && return 0
+  if [[ -L $LCB_BACKUP_DIR && ! -d $LCB_BACKUP_DIR ]]; then
+    fail "LCB_BACKUP_DIR is a broken symlink: ${LCB_BACKUP_DIR}"
+  fi
+  if [[ -e $LCB_BACKUP_DIR && ! -d $LCB_BACKUP_DIR ]]; then
+    fail "LCB_BACKUP_DIR is not a directory: ${LCB_BACKUP_DIR}"
+  fi
+  if [[ ! -d $LCB_BACKUP_DIR ]]; then
+    if [[ $create != 1 ]]; then
+      return 0
+    fi
+    mkdir -p "$LCB_BACKUP_DIR"
+    chmod 0700 "$LCB_BACKUP_DIR"
+  fi
+  LCB_BACKUP_DIR=$(realpath -e -- "$LCB_BACKUP_DIR") ||
+    fail "cannot resolve LCB_BACKUP_DIR: ${LCB_BACKUP_DIR}"
+  [[ -d $LCB_BACKUP_DIR && ! -L $LCB_BACKUP_DIR ]] ||
+    fail "LCB_BACKUP_DIR is not a directory: ${LCB_BACKUP_DIR}"
+  BACKUP_ROOT_PREPARED=1
+}
+
+# Validates and canonicalizes a stamp file path BEFORE committing any archive (or right
+# before writing). Allows symlinked parent directories (e.g. a symlinked backup volume
+# mount) after resolving their canonical directory path, while rejecting symlinks or
+# directories at the stamp file itself and broken/non-directory parents.
+resolve_stamp_target() {
+  local raw_target=$1
+  [[ -n $raw_target && $raw_target != */ && ! $raw_target =~ [$'\r\n'] ]] ||
+    fail "invalid stamp file path: ${raw_target}"
+  [[ ! -L $raw_target && ! -d $raw_target ]] ||
+    fail "refusing to write stamp file to symlink or directory: ${raw_target}"
+  local raw_parent base canonical_parent resolved
+  raw_parent=$(dirname -- "$raw_target")
+  base=$(basename -- "$raw_target")
+  [[ -n $base && $base != "." && $base != ".." ]] ||
+    fail "invalid stamp file path: ${raw_target}"
+  if [[ -L $raw_parent && ! -d $raw_parent ]]; then
+    fail "stamp file parent is a broken symlink: ${raw_parent}"
+  fi
+  if [[ -e $raw_parent && ! -d $raw_parent ]]; then
+    fail "stamp file parent is not a directory: ${raw_parent}"
+  fi
+  if [[ ! -d $raw_parent ]]; then
+    mkdir -p "$raw_parent"
+    chmod 0700 "$raw_parent"
+  fi
+  canonical_parent=$(realpath -e -- "$raw_parent") ||
+    fail "cannot resolve stamp file parent directory: ${raw_parent}"
+  [[ -d $canonical_parent && ! -L $canonical_parent ]] ||
+    fail "stamp file parent is not a directory: ${raw_parent}"
+  resolved="${canonical_parent}/${base}"
+  [[ ! -L $resolved && ! -d $resolved ]] ||
+    fail "refusing to write stamp file to symlink or directory: ${raw_target}"
+  printf '%s' "$resolved"
+}
+
 write_stamp_file() {
   local target=$1 content=$2
-  [[ ! -L $target && ! -d $target ]] ||
-    fail "refusing to write stamp file to symlink or directory: ${target}"
-  local parent base tmp owner=""
-  parent=$(dirname -- "$target")
-  base=$(basename -- "$target")
-  if [[ ! -d $parent ]]; then
-    mkdir -p "$parent"
-    chmod 0700 "$parent"
-  fi
-  [[ ! -L $parent ]] ||
-    fail "refusing to write stamp file inside symlinked directory: ${parent}"
+  local resolved parent base tmp owner=""
+  resolved=$(resolve_stamp_target "$target")
+  parent=$(dirname -- "$resolved")
+  base=$(basename -- "$resolved")
   tmp="${parent}/.${base}.$$.tmp"
   register_cleanup "$tmp"
   printf '%s' "$content" >"$tmp"
@@ -849,16 +894,16 @@ write_stamp_file() {
     chown "$owner" "$tmp"
   fi
   fsync_path "$tmp"
-  mv -f "$tmp" "$target"
+  mv -f "$tmp" "$resolved"
   unregister_cleanup "$tmp"
   fsync_path "$parent"
 }
 BACKUP_LOCK_HELD=0
 acquire_backup_lock() {
   (( BACKUP_LOCK_HELD )) && return 0
-  mkdir -p "$LCB_BACKUP_DIR"
+  prepare_backup_root 1
   chmod 0700 "$LCB_BACKUP_DIR"
-  # Lock the backup root directory itself via O_RDONLY FD so root-first export/prune
+  # Lock the canonical backup root directory itself via O_RDONLY FD so root-first export/prune
   # never leaves a root-owned lock file inside an lcb-owned backup root.
   exec 9<"$LCB_BACKUP_DIR"
   flock -x 9
@@ -866,6 +911,7 @@ acquire_backup_lock() {
 }
 
 prune_backups() {
+  prepare_backup_root 0
   [[ -d $LCB_BACKUP_DIR ]] || return 0
   acquire_backup_lock
 
@@ -926,6 +972,18 @@ export_backup() {
   validate_backup_name "$name"
   load_pg_connection_env
   acquire_backup_lock
+
+  local status_file extra_stamp=""
+  status_file=$(resolve_stamp_target "${LCB_BACKUP_DIR}/last-success.json")
+  if [[ $EUID -ne 0 && ! -w $(dirname -- "$status_file") ]]; then
+    fail "stamp directory is not writable: $(dirname -- "$status_file")"
+  fi
+  if [[ -n $CLI_STAMP_FILE ]]; then
+    extra_stamp=$(resolve_stamp_target "$CLI_STAMP_FILE")
+    if [[ $EUID -ne 0 && ! -w $(dirname -- "$extra_stamp") ]]; then
+      fail "stamp directory is not writable: $(dirname -- "$extra_stamp")"
+    fi
+  fi
 
   local final="${LCB_BACKUP_DIR}/${name}"
   [[ ! -e $final && ! -L $final ]] || fail "backup already exists: ${final}"
@@ -1010,7 +1068,7 @@ SQL
   unregister_cleanup "$stage"
   fsync_path "$LCB_BACKUP_DIR"
 
-  local end_ms duration_ms total_bytes completed_at status_file stamp_json
+  local end_ms duration_ms total_bytes completed_at stamp_json
   if [[ -r /proc/uptime ]]; then
     end_ms=$(awk '{ printf "%.0f", $1 * 1000 }' /proc/uptime)
   else
@@ -1024,17 +1082,9 @@ SQL
   completed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   printf -v stamp_json '{\n  "completedAt": "%s",\n  "backup": "%s",\n  "bytes": %s,\n  "durationMs": %s\n}\n' \
     "$completed_at" "$name" "$total_bytes" "$duration_ms"
-  status_file="${LCB_BACKUP_DIR}/last-success.json"
   write_stamp_file "$status_file" "$stamp_json"
-  if [[ -n $CLI_STAMP_FILE ]]; then
-    [[ ! -L $CLI_STAMP_FILE && ! -d $CLI_STAMP_FILE ]] ||
-      fail "refusing to write stamp file to symlink or directory: ${CLI_STAMP_FILE}"
-    local resolved_status resolved_stamp
-    resolved_status=$(realpath -m "$status_file")
-    resolved_stamp=$(realpath -m "$CLI_STAMP_FILE")
-    if [[ $resolved_stamp != "$resolved_status" ]]; then
-      write_stamp_file "$CLI_STAMP_FILE" "$stamp_json"
-    fi
+  if [[ -n $extra_stamp && $extra_stamp != "$status_file" ]]; then
+    write_stamp_file "$extra_stamp" "$stamp_json"
   fi
 
   prune_backups
@@ -1045,10 +1095,17 @@ restore_backup() {
   local backup_dir=${1%/} target_db=$2
   [[ -n $backup_dir ]] || fail "invalid backup directory: ${1}"
   validate_ident "target database" "$target_db"
+  [[ ! -L $backup_dir ]] || fail "invalid backup directory (missing or symlink): ${backup_dir}"
 
   local backup_root
   backup_root=$(dirname -- "$backup_dir")
+  if [[ -L $backup_root && ! -d $backup_root ]]; then
+    fail "backup root directory is a broken symlink: ${backup_root}"
+  fi
   [[ -d $backup_root ]] || fail "backup root directory does not exist: ${backup_root}"
+  backup_root=$(realpath -e -- "$backup_root") ||
+    fail "cannot resolve backup root directory: ${backup_root}"
+  backup_dir="${backup_root}/$(basename -- "$backup_dir")"
 
   local restore_stage
   restore_stage=$(mktemp -d "${TMPDIR:-/tmp}/lcb-backup-restore-XXXXXX")
