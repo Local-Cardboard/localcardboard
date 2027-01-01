@@ -28,8 +28,9 @@ tlc_init_tools() {
 # tlc_command <folder> <config> <model file>: sets tlc_cmd, for tlc_run and tlc_key alike.
 # shellcheck disable=SC2154 # The caller sets java, jar, tlc_heap and tlc_workers.
 tlc_command() {
-  tlc_cmd=("$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers"
-    -cleanup -lncheck final -metadir "$1/states" -config "$2" "$3")
+  # TLC extracts standard modules by name. Keep parallel JVMs from sharing those files.
+  tlc_cmd=("$java" "-Xmx$tlc_heap" -XX:+UseParallelGC "-Djava.io.tmpdir=$1" -cp "$jar"
+    tlc2.TLC -workers "$tlc_workers" -cleanup -lncheck final -metadir "$1/states" -config "$2" "$3")
 }
 
 # tlc_key <folder> <config> <model file>: call before the run, on the files it will read.

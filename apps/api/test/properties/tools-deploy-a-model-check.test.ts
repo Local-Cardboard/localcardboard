@@ -302,7 +302,7 @@ describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_00
   }
 
   for (const script of scripts) {
-    it.concurrent(`${script.name}: honors explicit TMPDIR and passes -cleanup`, async () => {
+    it.concurrent(`${script.name}: isolates Java temp files in the model directory under TMPDIR`, async () => {
       const explicit = mkdtempSync(join(tmpdir(), "lcb-tlc-explicit-"));
       try {
         const args = (
@@ -314,6 +314,9 @@ describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_00
         expect(args).toContain("-cleanup");
         const metadir = args[args.indexOf("-metadir") + 1] ?? "";
         expect(metadir.startsWith(`${explicit}/${script.prefix}`)).toBe(true);
+        expect(args.slice(0, args.indexOf("tlc2.TLC"))).toContain(
+          `-Djava.io.tmpdir=${dirname(metadir)}`,
+        );
       } finally {
         rmSync(explicit, { recursive: true, force: true });
       }
