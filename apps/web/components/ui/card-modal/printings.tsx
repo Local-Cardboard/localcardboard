@@ -79,7 +79,7 @@ const Tile = memo(function Tile(props: TileProps) {
 const Caption = ({ of, onChoose }: { of: ModalPrinting; onChoose: () => void }) => (
   <div data-caption="">
     {/* Screen readers hear it from the list. */}
-    <span aria-hidden="true">
+    <span aria-hidden="true" tabIndex={-1}>
       <SetSymbol of={of} /> {setName(of)} · {when(of)} · {shopCount(of.shopCount)}
     </span>
     <button type="button" onClick={onChoose}>
@@ -108,6 +108,24 @@ function Notes({ empty }: { empty: boolean }) {
       )}
     </div>
   );
+}
+
+// Keep the artwork visible unless the tile is taller than the available space.
+function reveal(
+  list: HTMLElement | null,
+  option: Element | null | undefined,
+  block: "center" | "nearest",
+) {
+  if (!list || !option) return;
+  const height = Math.min(
+    list.clientHeight,
+    list.closest("[data-printings]")?.clientHeight ?? Infinity,
+  );
+  const target =
+    option.getBoundingClientRect().height <= height
+      ? option
+      : option.querySelector("[data-printing-label]");
+  target?.scrollIntoView({ block });
 }
 
 /** Every printing's picture, those in shops first. */
@@ -150,9 +168,7 @@ function Choices({
   }, [highlightedId]);
 
   useEffect(() => {
-    list.current
-      ?.querySelector('[aria-selected="true"] [data-printing-label]')
-      ?.scrollIntoView({ block: "center" });
+    reveal(list.current, list.current?.querySelector('[aria-selected="true"]'), "center");
   }, []);
 
   // Printings in shops that load late push the rest down. Scroll by as much if the player is there.
@@ -201,7 +217,7 @@ function Choices({
   );
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const { key, nativeEvent, target } = event;
-    if (!highlighted || nativeEvent.isComposing || (target as Element).tagName === "BUTTON") return;
+    if (!highlighted || nativeEvent.isComposing || target !== event.currentTarget) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (key === "Enter") {
       event.preventDefault();
@@ -220,15 +236,16 @@ function Choices({
       key,
     );
     setMarked(shown[next]?.scryfallId);
-    options[next]?.querySelector("[data-printing-label]")?.scrollIntoView({ block: "nearest" });
+    reveal(list.current, options[next], "nearest");
   };
 
   return (
-    <div data-choices="" onKeyDown={onKeyDown}>
+    <div data-choices="">
       {searchable && (
         <div>
           <input
             role="combobox"
+            onKeyDown={onKeyDown}
             aria-label="Find a printing"
             aria-expanded="true"
             aria-controls={listId}
@@ -246,6 +263,7 @@ function Choices({
         ref={list}
         id={listId}
         role="listbox"
+        onKeyDown={onKeyDown}
         hidden={!highlighted}
         aria-label="Printings"
         // Without a search, the list takes the focus and the arrow keys.

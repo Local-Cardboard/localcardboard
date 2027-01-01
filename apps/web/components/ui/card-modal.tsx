@@ -1,7 +1,7 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
-import { useRef, useState } from "react";
+import { type KeyboardEvent, useRef, useState } from "react";
 import type { CardModalProps } from "./card-modal/context";
 import { Header } from "./card-modal/frame";
 import { useContent } from "./card-modal/load-content";
@@ -59,6 +59,28 @@ function Problem(props: CardModalProps) {
   );
 }
 
+// Leave initial focus before Copy and Close, but scroll the ready card on keyboard input.
+function scrollCard(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey)
+    return;
+  const body = event.currentTarget.querySelector<HTMLElement>("[data-card-body]");
+  if (!body) return;
+  const page = body.clientHeight * 0.9;
+  const steps: Record<string, number> = {
+    ArrowDown: 40,
+    ArrowUp: -40,
+    PageDown: page,
+    PageUp: -page,
+    " ": event.shiftKey ? -page : page,
+    Home: -body.scrollHeight,
+    End: body.scrollHeight,
+  };
+  const step = steps[event.key];
+  if (step === undefined) return;
+  event.preventDefault();
+  body.scrollTop += step;
+}
+
 /**
  * Open for as long as it is rendered, so the page's address decides which card shows.
  */
@@ -84,14 +106,7 @@ export function CardModal(given: CardModalProps) {
             ref={popup}
             data-card-ready={!lost && details && Content ? "" : undefined}
             initialFocus={() => (lost ? true : popup.current)}
-            // The body can mount before the dialog receives its initial focus.
-            onFocus={({ currentTarget, target }) => {
-              if (currentTarget === target) {
-                currentTarget
-                  .querySelector<HTMLElement>("[data-card-body]")
-                  ?.focus({ preventScroll: true });
-              }
-            }}
+            onKeyDown={scrollCard}
           >
             {lost ? (
               <Problem {...props} />
