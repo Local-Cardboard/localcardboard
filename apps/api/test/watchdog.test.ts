@@ -707,38 +707,39 @@ describe("watchdog-state", () => {
       );
     }
 
-    let persistedBeforeSlowFinished = false;
-    let inFlight = 0;
-    let maxInFlight = 0;
-    const result = await drainWatchdogAlerts({
+    const budgetMs = 40;
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    const ninthStarted = Promise.withResolvers<void>();
+    const slow = Promise.withResolvers<void>();
+    // Only the first send can finish. Its slot must be reused while the other seven wait.
+    answer = async () => {
+      if (requests.length === 9) ninthStarted.resolve();
+      if (requests.length > 1) await slow.promise;
+      return new Response("Ok.");
+    };
+    const drain = drainWatchdogAlerts({
       directory: watchdogDir,
       url: ALERT_URL,
       now,
-      budgetMs: 40,
-      send: async (_input, init) => {
-        inFlight++;
-        if (inFlight > maxInFlight) maxInFlight = inFlight;
-        const body = JSON.parse(init!.body as string) as WebhookNotice;
-        const isFast = body.alert_uid.endsWith("00.service");
-        await new Promise((resolve) => setTimeout(resolve, isFast ? 5 : 80));
-        if (!isFast && !persistedBeforeSlowFinished) {
-          const stored = readWatchdogAlerts(watchdogDir);
-          if (stored["ops:unit-failed:lcb-worker-00.service"]?.deliveredState === "alerting") {
-            persistedBeforeSlowFinished = true;
-          }
-        }
-        inFlight--;
-        received.push(body);
-        return new Response("Ok.");
-      },
+      budgetMs,
+      send: sendMock(),
     });
 
-    expect(persistedBeforeSlowFinished).toBe(true);
-    expect(maxInFlight).toBeGreaterThan(1);
-    expect(maxInFlight).toBeLessThanOrEqual(8);
-    expect(result.budgetExhausted).toBe(true);
-    expect(result.delivered).toBeGreaterThanOrEqual(8);
-    expect(result.delivered).toBeLessThan(total);
+    let result;
+    try {
+      await Promise.race([ninthStarted.promise, drain]);
+      expect(requests).toHaveLength(9);
+      expect(received).toHaveLength(1);
+      const first = readWatchdogAlerts(watchdogDir)[received[0]!.alert_uid];
+      expect(first).toMatchObject({ deliveredState: "alerting", inFlight: null });
+    } finally {
+      // Expire the budget before the eight outstanding sends finish.
+      clock.mockReturnValue(budgetMs);
+      slow.resolve();
+      result = await drain;
+    }
+    expect(requests).toHaveLength(9);
+    expect(result).toMatchObject({ budgetExhausted: true, attempted: 9, delivered: 9 });
     const stored = readWatchdogAlerts(watchdogDir);
     expect(Object.values(stored).every((entry) => entry.inFlight === null)).toBe(true);
   });
