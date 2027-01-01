@@ -17,13 +17,19 @@ const host = localFont({
 
 export const metadata: Metadata = { title: "Local Cardboard" };
 
-export default function Layout({ children }: { children: ReactNode }) {
+export default async function Layout({ children }: { children: ReactNode }) {
+  const Lapse =
+    process.env.NODE_ENV === "development" ? (await import("@aiforui/lapse")).Lapse : null;
+
   return (
     <html lang="en" className={`${barlow.variable} ${host.variable}`}>
       <head>
         <ReloadOldResults />
       </head>
-      <body>{children}</body>
+      <body>
+        {children}
+        {Lapse && <Lapse />}
+      </body>
     </html>
   );
 }

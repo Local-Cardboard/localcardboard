@@ -57,6 +57,7 @@
         "react-dom": "19.3.1",
       },
       "devDependencies": {
+        "@aiforui/lapse": "0.19.0",
         "@localcardboard/contracts": "workspace:*",
         "@oxlint/plugins": "1.94.0",
         "@tailwindcss/postcss": "4.3.5",
@@ -76,6 +77,8 @@
   },
   "trustedDependencies": [],
   "packages": {
+    "@aiforui/lapse": ["@aiforui/lapse@0.19.0", "https://aiforui.dev/npm/@aiforui/lapse/-/lapse-0.19.0.tgz", { "peerDependencies": { "react": ">=18.0.0", "react-dom": ">=18.0.0" }, "optionalPeers": ["react", "react-dom"] }, "sha512-+QRQVPe/l5XQGcO3R52z3SLklmHoouFzG8uUwmvOLJwTzcV13dU62qoBZwdizOPSF5KgWIL3V5pJftZiT05ZNg=="],
+
     "@alloc/quick-lru": ["@alloc/quick-lru@5.3.0", "", {}, "sha512-U4+70Pc5ZS9osnCBCE5Jha/ciHM+Yp+CNMNC/7HvYbNRk1Ldd+f7qO65W5qfhu/TCv+/ozljlXXe9Nj8419DMA=="],
 
     "@babel/runtime": ["@babel/runtime@8.1.8", "", {}, "sha512-Ic76uDp4SBqEaSlti7RZxkC7ncrBzYlSVU3ZuSvvDqk2VKMjYBvFPuAYVLC8gXcky9Y4EBK6bLye4chPwLIyWQ=="],

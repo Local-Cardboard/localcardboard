@@ -14,6 +14,8 @@ const config: NextConfig = {
   // Stop `next dev` writing an AGENTS.md here. Ours is at the root.
   agentRules: false,
   experimental: { agentUpgrade: false },
+  instrumentationClientInject:
+    process.env.NODE_ENV === "development" ? ["@aiforui/lapse/install"] : [],
   poweredByHeader: false,
   async headers() {
     // Next sends no-store by default, so browsers load the results again when a player comes back.
