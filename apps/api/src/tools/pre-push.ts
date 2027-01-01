@@ -9,10 +9,7 @@ const NO_COMMIT = /^0+$/;
 const TYPESCRIPT = /\.(ts|tsx|mts|cts)$/;
 const JAVASCRIPT = /\.(js|jsx|mjs|cjs)$/;
 const FORMAT_SETTINGS = new Set([".gitignore", ".oxfmtrc.jsonc", "package.json", "bun.lock"]);
-// Lint reads the design tokens in it (apps/web/scripts/ds-tokens.ts).
-const DESIGN = "DESIGN.md";
 const LINT_SETTINGS = new Set([
-  DESIGN,
   ".gitignore",
   "oxlint.config.ts",
   "tools/lint/oxlint-local-rules.mjs",
@@ -34,7 +31,7 @@ function tryGit(...args: string[]): string | undefined {
 }
 
 function isCode(path: string): boolean {
-  return !path.endsWith(".md") || path === `apps/web/${DESIGN}`;
+  return !path.endsWith(".md");
 }
 
 function stop(message: string): never {

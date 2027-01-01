@@ -27,17 +27,17 @@ function grouped(rulings: Ruling[]) {
 export function Notes() {
   const { rulings } = useCardSelection().details;
   return (
-    <div className="grid gap-6 pt-2">
+    <div>
       {grouped(rulings).map((group) => {
         const [{ source, publishedAt }] = group;
         return (
-          <section key={`${publishedAt} ${source}`} className="grid max-w-prose gap-3">
-            <h3 className="text-label text-content-tertiary">
+          <section key={`${publishedAt} ${source}`}>
+            <h3>
               {SOURCE[source]}, <time dateTime={publishedAt}>{date(publishedAt)}</time>
             </h3>
-            <ul className="grid gap-3">
+            <ul>
               {group.map(({ text }) => (
-                <li key={text} className="text-pretty wrap-anywhere whitespace-pre-line">
+                <li key={text}>
                   <Symbols text={text} />
                 </li>
               ))}
@@ -45,10 +45,8 @@ export function Notes() {
           </section>
         );
       })}
-      <section
-        className={`grid max-w-prose gap-4 ${rulings.length > 0 ? "border-t border-border pt-6" : ""}`}
-      >
-        <h3 className="text-label text-content-tertiary">Card text</h3>
+      <section>
+        <h3>Card text</h3>
         <RulesText />
       </section>
     </div>

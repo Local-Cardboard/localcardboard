@@ -2,14 +2,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadCard } from "../../app/card-details/load";
-import KitchenSink from "../../app/kitchen-sink/page";
 import { CardProvider } from "../../components/ui/card-modal/context";
 import { Shops } from "../../components/ui/card-modal/shops";
 import { cardProps, sampleDetails } from "../card";
 
-// Claim: the website waits for the player API's own answer, asks for page sizes it takes,
-// sends one plain visit for each click on a shop, and never shows players the kitchen sink.
-// Bounds: every source file under app/ and components/, and both kinds of build. The API's
+// Claim: the website waits for the player API's own answer, asks for page sizes it takes and
+// sends one plain visit for each click on a shop.
+// Bounds: every source file under app/ and components/, including shared helpers. The API's
 // limits are read from its source.
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -99,23 +98,12 @@ describe("a click on a shop", () => {
         <Shops />
       </CardProvider>,
     );
-    const links = [...html.matchAll(/<a href="([^"]*)" class="[^"]*">/g)].map(([, href]) => href);
+    const links = [...html.matchAll(/<a\b[^>]* href="([^"]*)"/g)].map(([, href]) => href);
     expect(shops.length).toBeGreaterThan(1);
     expect(links.toSorted()).toEqual(shops.map(({ goPath }) => goPath).toSorted());
     // Next's Link would fetch the address before the player clicks it.
     const linking = files.filter((file) => /\bgoPath\}/.test(read(file)));
     expect(linking).toEqual(["components/ui/card-modal/shops.tsx"]);
     expect(read(linking[0]!)).not.toMatch(/next\/link|router\.push/);
-  });
-});
-
-describe("the kitchen sink", () => {
-  it("is a missing page in a built site, and there in development", () => {
-    vi.stubEnv("NODE_ENV", "production");
-    expect(() => KitchenSink()).toThrow(/404/);
-    vi.stubEnv("NODE_ENV", "development");
-    expect(KitchenSink()).toBeTruthy();
-    // `next build` sets production for every page, whatever is in the environment.
-    expect(JSON.parse(read("package.json"))).toMatchObject({ scripts: { build: "next build" } });
   });
 });

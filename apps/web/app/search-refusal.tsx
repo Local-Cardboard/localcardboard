@@ -32,7 +32,7 @@ export function RefusalAlert({ message }: { message: string }) {
     return () => setInvalid?.(false);
   }, [setInvalid]);
   return (
-    <p id={refusal?.errorId} role="alert" className="text-danger">
+    <p id={refusal?.errorId} role="alert">
       {message}
     </p>
   );

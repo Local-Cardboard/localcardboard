@@ -2,51 +2,20 @@
 
 import { Dialog } from "@base-ui/react/dialog";
 import { useRef, useState } from "react";
-import { Button } from "./button";
 import type { CardModalProps } from "./card-modal/context";
-import { cardWidth, Header, Layout, Title } from "./card-modal/frame";
+import { Header } from "./card-modal/frame";
 import { useContent } from "./card-modal/load-content";
 import { Loading } from "./card-modal/loading";
 
-function WaitingCard({ picture }: { picture?: string }) {
-  return (
-    <>
-      <div className="col-start-1 row-start-1 rounded-card-image bg-surface-sunken motion-safe:animate-pulse" />
-      {picture && (
-        // The title already names the card. Without z-1, the pulsing box covers this.
-        <img
-          src={picture}
-          alt=""
-          className="z-1 col-start-1 row-start-1 size-full rounded-card-image object-contain"
-        />
-      )}
-    </>
-  );
-}
-
-/** The first load, in the same places as the card that follows. */
 function Waiting({ picture, name }: { picture?: string; name: string }) {
   return (
-    <Layout
-      title={<Title>{name}</Title>}
-      printings={
-        <div className="h-11 rounded-control bg-surface-sunken motion-safe:animate-pulse" />
-      }
-      card={
-        <>
-          <div className={`grid aspect-63/88 ${cardWidth}`}>
-            <WaitingCard picture={picture} />
-          </div>
-          {/* The credit and links. */}
-          <div className="h-18.5" />
-        </>
-      }
-    >
-      {/* The tabs, then the market price. */}
-      <div className="h-11 shrink-0 border-b border-border" />
-      <div className="mx-4 h-16.75 shrink-0 border-b border-border md:mx-6" />
+    <>
+      <Header>
+        <Dialog.Title>{name}</Dialog.Title>
+      </Header>
+      {picture && <img src={picture} alt="" width={240} />}
       <Loading />
-    </Layout>
+    </>
   );
 }
 
@@ -62,29 +31,27 @@ function Problem(props: CardModalProps) {
   return (
     <>
       <Header>
-        <Dialog.Title className="text-heading wrap-anywhere">{title}</Dialog.Title>
+        <Dialog.Title>{title}</Dialog.Title>
       </Header>
-      <div className="grid min-h-0 justify-items-start gap-4 overflow-y-auto p-4 md:p-6">
+      <div>
         {status === "failed" ? (
           <>
-            <p className="text-content-secondary">
-              {message ?? "The connection may have dropped. Your search is still here."}
-            </p>
-            <Button variant="secondary" onClick={onRetry}>
+            <p>{message ?? "The connection may have dropped. Your search is still here."}</p>
+            <button type="button" onClick={onRetry}>
               Try again
-            </Button>
+            </button>
           </>
         ) : (
           <>
-            <p className="text-content-secondary">
+            <p>
               The link may be incomplete, or the {status === "gone" ? "printing" : "card"} may have
               been removed.
             </p>
-            {search && <div className="w-full">{search}</div>}
+            {search && <div>{search}</div>}
             {other && (
-              <Button variant="secondary" onClick={() => onPrintingChange(other.scryfallId)}>
+              <button type="button" onClick={() => onPrintingChange(other.scryfallId)}>
                 Open {other.setCode.toUpperCase()} #{other.collectorNumber}
-              </Button>
+              </button>
             )}
           </>
         )}
@@ -112,13 +79,12 @@ export function CardModal(given: CardModalProps) {
       }}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 bg-backdrop transition-opacity duration-modal ease-modal data-ending-style:opacity-0 starting:opacity-0" />
-        <Dialog.Viewport className="fixed inset-0 flex items-center justify-center p-2 md:p-4">
+        <Dialog.Backdrop data-backdrop="" />
+        <Dialog.Viewport data-viewport="">
           <Dialog.Popup
             ref={popup}
             // Otherwise it opens with a focus ring on a printing.
             initialFocus={() => (lost ? true : popup.current)}
-            className={`flex max-h-full w-full flex-col overflow-hidden rounded-panel border border-border bg-surface-raised text-content-primary shadow-modal outline-none transition-[opacity,scale] duration-modal ease-modal data-ending-style:opacity-0 motion-safe:data-ending-style:scale-97 starting:opacity-0 motion-safe:starting:scale-97 ${lost ? "max-w-xl" : "h-full max-w-160 lg:h-171 lg:max-w-260"}`}
           >
             {lost ? (
               <Problem {...props} />

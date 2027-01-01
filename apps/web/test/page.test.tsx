@@ -262,8 +262,7 @@ it("explains a search that can't run beside the search bar", async () => {
   const reply = { ok: false, refusal: "unpaired-bracket", message: "Close the bracket" };
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...reply, warnings: [] })));
   const html = await render({ q: "(t:elf" });
-  expect(html).toContain("has-[~[role=alert]]:border-danger");
-  expect(html).toMatch(/<p id="[^"]+" role="alert" class="text-danger">Close the bracket<\/p>/);
+  expect(html).toMatch(/<p id="[^"]+" role="alert">Close the bracket<\/p>/);
 
   // Once hydrated, the streamed alert marks the search input invalid and links its description.
   const mounted = await draw(
@@ -284,22 +283,15 @@ it("explains a search that can't run beside the search bar", async () => {
     const alert = mounted.page
       .all()
       .find((node) => node.tagName === "P" && attrs(node).role === "alert")!;
-    const frame = mounted.page
-      .all()
-      .find(
-        (node) =>
-          node.tagName === "DIV" && String(attrs(node).className).includes("rounded-control"),
-      )!;
     expect(alert.textContent).toBe("Close the bracket");
     expect(attrs(alert).id).toBeTruthy();
     expect(attrs(searchInput)["aria-invalid"]).toBe(true);
     expect(attrs(searchInput)["aria-describedby"]).toBe(attrs(alert).id);
-    expect(String(attrs(frame).className)).toContain("border-danger");
   } finally {
     await mounted.close();
   }
 
-  // Without a refusal alert, the search bar keeps its normal border and ARIA attributes.
+  // Without a refusal alert, the search bar keeps its normal ARIA attributes.
   const valid = await draw(
     <SearchShell>
       <ShellSearchBar action="/" query="Bolt" keep={{ mode: "live" }} alert={null} />
@@ -309,15 +301,8 @@ it("explains a search that can't run beside the search bar", async () => {
     const searchInput = valid.page
       .all()
       .find((node) => node.tagName === "INPUT" && attrs(node).type === "search")!;
-    const frame = valid.page
-      .all()
-      .find(
-        (node) =>
-          node.tagName === "DIV" && String(attrs(node).className).includes("rounded-control"),
-      )!;
     expect(attrs(searchInput)["aria-invalid"]).toBeUndefined();
     expect(attrs(searchInput)["aria-describedby"]).toBeUndefined();
-    expect(String(attrs(frame).className)).toContain("border-border-strong");
   } finally {
     await valid.close();
   }

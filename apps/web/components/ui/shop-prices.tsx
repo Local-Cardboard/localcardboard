@@ -19,34 +19,21 @@ export function NoPrice() {
 
 export function ShopPrices({ prices }: { prices: ShopPrice[] }) {
   if (prices.length === 0) {
-    return (
-      <p className="rounded-control bg-surface-shops px-3 py-2 text-content-on-shops">
-        No matching shop offers.
-      </p>
-    );
+    return <p>No matching shop offers.</p>;
   }
   return (
-    <ul className="grid gap-2 rounded-control bg-surface-shops px-3 py-2 text-content-on-shops">
+    <ul>
       {prices.map(({ id, shop, price, href }) => (
-        <li key={id} className="flex flex-wrap gap-x-3">
-          {/* Long names wrap beside the price. In very narrow tiles, the price drops below. */}
-          <div className="min-w-0 grow basis-20">
+        <li key={id}>
+          <div>
             {href ? (
               // A plain link, so nothing prefetches it. The API counts every visit as a click.
-              <a href={href} className="underline underline-offset-4 hover:decoration-2">
-                {shop}
-              </a>
+              <a href={href}>{shop}</a>
             ) : (
               shop
             )}
           </div>
-          {price === null ? (
-            <span className="ms-auto text-content-on-shops-secondary">
-              <NoPrice />
-            </span>
-          ) : (
-            <span className="ms-auto font-semibold tabular-nums">${price}</span>
-          )}
+          {price === null ? <NoPrice /> : <span>${price}</span>}
         </li>
       ))}
     </ul>

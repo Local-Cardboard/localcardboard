@@ -18,18 +18,14 @@ export const symbolFile = (code: string) => `${NAMES[code] ?? code.replaceAll("/
 
 function Symbol({ code, large }: { code: string; large?: boolean }) {
   if (!DRAWN.has(code)) {
-    return (
-      <span className="mx-px inline-block min-w-5 rounded-full border border-border bg-surface-sunken px-1 text-center text-label leading-4.5 font-semibold">
-        {code}
-      </span>
-    );
+    return <span>{code}</span>;
   }
   return (
     <img
       src={`/card-symbols/${symbolFile(code)}`}
       alt={code}
       draggable={false}
-      className={large ? "h-5.5 min-w-5.5" : "mx-px -mt-0.5 inline h-4.5 min-w-4.5 align-middle"}
+      height={large ? 22 : 18}
     />
   );
 }
@@ -49,18 +45,12 @@ export function Symbols({ text }: { text: string }) {
 /** A mana cost beside the card's name. A split card's two costs keep the slashes between them. */
 export function ManaCost({ cost }: { cost: string }) {
   return (
-    <p className="-mt-1.5 inline-flex flex-wrap items-center gap-1 ps-1 align-middle">
+    <p>
       <span className="sr-only">Mana cost </span>
       {parts(cost).map(({ part, code }, index) => {
         if (code) return <Symbol key={index} code={code} large />;
         const between = part.trim();
-        return (
-          between && (
-            <span key={index} className="px-1 text-content-tertiary">
-              {between}
-            </span>
-          )
-        );
+        return between && <span key={index}>{between}</span>;
       })}
     </p>
   );

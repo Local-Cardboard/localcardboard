@@ -33,7 +33,12 @@ const pictures = (page: Page) =>
     .filter(({ tagName }) => tagName === "IMG")
     .map(
       ({ props }) =>
-        props as unknown as { src: string; className: string; fetchPriority?: string } & Handlers,
+        props as unknown as {
+          src: string;
+          hidden?: boolean;
+          "data-fallback"?: boolean;
+          fetchPriority?: string;
+        } & Handlers,
     )
     .map((props) => ({ ...props, name: props.src.replace("https://img.test/", "") }));
 const names = (page: Page) => pictures(page).map(({ name }) => name);
@@ -155,14 +160,19 @@ it("covers a broken large picture with the good ones, until it loads after all",
   await page.wait();
   const raised = () =>
     pictures(page)
-      .filter(({ className }) => className.split(" ").includes("z-1"))
+      .filter((picture) => picture["data-fallback"])
       .map(({ name }) => name);
   expect(raised()).toEqual([]);
   large(page).onError();
   await page.wait();
   expect(raised()).toEqual(["thumb/a", "grid/a"]);
-  // On top while the card is turned over, Firefox and Safari would draw them mirrored, over the back.
+  // A failed front and its fallback pictures must all disappear on the back.
   await turn(page);
+  expect(
+    pictures(page)
+      .filter((p) => !p.hidden)
+      .map((p) => p.name),
+  ).toEqual(["display/back"]);
   expect(raised()).toEqual([]);
   await turn(page);
   expect(raised()).toEqual(["thumb/a", "grid/a"]);

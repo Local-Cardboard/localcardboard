@@ -206,5 +206,5 @@ it("doesn't keep asking for a page that failed", async () => {
 it("shows a card's only printing without a control", async () => {
   const view = await mount([printing("a", { shopCount: 1 })]);
   expect(view.control()).toBeUndefined();
-  expect(view.page.textContent).toBe("AlphaLEA a");
+  expect(view.page.textContent).toBe("Alpha LEA a");
 });

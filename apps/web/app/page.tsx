@@ -1,7 +1,6 @@
 import { headers } from "next/headers";
 import { preload } from "react-dom";
 import { ContentAhead } from "../components/ui/card-modal/load-content";
-import { Logo } from "../components/ui/logo";
 import { loadCard } from "./card-details/load";
 import { type InitialCard, OpenCard } from "./open-card";
 import { type GridCard, ResultsGrid } from "./results-grid";
@@ -20,8 +19,6 @@ type Params = {
 type SearchResult = Awaited<ReturnType<typeof search>> | undefined;
 type CardReply = Awaited<ReturnType<typeof loadCard>>;
 type Contacts = Awaited<ReturnType<typeof loadContacts>>;
-
-const link = "text-content-primary underline underline-offset-4";
 
 /** The player API refuses a longer search. It counts an emoji as one character. */
 const MAX_SEARCH_CHARACTERS = 1000;
@@ -55,13 +52,9 @@ function ModeLine({
   switchParams: URLSearchParams;
 }) {
   return (
-    <p className="text-label text-content-tertiary">
+    <p>
       {live ? "Live API" : "Mock data · Sample shops and prices only."}{" "}
-      {origin && (
-        <a href={`/?${switchParams}`} className={link}>
-          Switch to {live ? "mock data" : "live API"}
-        </a>
-      )}
+      {origin && <a href={`/?${switchParams}`}>Switch to {live ? "mock data" : "live API"}</a>}
     </p>
   );
 }
@@ -145,25 +138,21 @@ async function SearchResults({
   return (
     <>
       {initialPicture && <link rel="preconnect" href={new URL(initialPicture).origin} />}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div>
         {cards && cards.length > 0 && (
-          <p className="bg-accent px-2 font-semibold text-content-on-accent">
+          <p>
             {result.total} {result.total === 1 ? "match" : "matches"}
           </p>
         )}
         <ModeLine live={live} origin={origin} switchParams={switchParams} />
       </div>
-      <div className="grid gap-1 text-content-secondary empty:hidden">
+      <div>
         {result?.warnings?.map((warning) => (
           <p key={warning.span.start}>
             {warning.text} — {warning.reason}
           </p>
         ))}
-        {result?.message && (
-          <p role="alert" className="text-danger">
-            {result.message}
-          </p>
-        )}
+        {result?.message && <p role="alert">{result.message}</p>}
         {coverage?.status === "no-shops" && <p>No listed shops in this area.</p>}
         {coverage?.status === "unknown" && <p>No shops here have reported stock yet.</p>}
         {coverage?.status === "partial" && (
@@ -177,9 +166,7 @@ async function SearchResults({
             {[...wider].length > MAX_SEARCH_CHARACTERS ? (
               hidden
             ) : (
-              <a href={`/?${new URLSearchParams({ mode: "live", q: wider })}`} className={link}>
-                Show {hidden}
-              </a>
+              <a href={`/?${new URLSearchParams({ mode: "live", q: wider })}`}>Show {hidden}</a>
             )}
           </p>
         ) : (
@@ -235,34 +222,24 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
 
   return (
     <SearchShell>
-      <main className="grid grid-cols-1 gap-4 px-4 py-6 md:px-6">
-        <div className="flex flex-col gap-4 md:flex-row md:items-center md:gap-8">
-          <h1>
-            <Logo className="w-48 md:w-64" />
-          </h1>
-          <div className="min-w-0 grow">
-            <ShellSearchBar
-              action="/"
-              query={query}
-              keep={{ mode: live ? "live" : "mock" }}
-              alert={
-                <Wait ready={ready} fallback={null}>
-                  <SearchRefusal pending={pending} />
-                </Wait>
-              }
-            />
-          </div>
-        </div>
+      <main>
+        <h1>Local Cardboard</h1>
+        <ShellSearchBar
+          action="/"
+          query={query}
+          keep={{ mode: live ? "live" : "mock" }}
+          alert={
+            <Wait ready={ready} fallback={null}>
+              <SearchRefusal pending={pending} />
+            </Wait>
+          }
+        />
         <Wait
           ready={ready}
           fallback={
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div>
               {/* A shared card link without a search has no search to wait for. */}
-              {!sharedCardOnly && (
-                <p role="status" className="text-label text-content-tertiary">
-                  Searching…
-                </p>
-              )}
+              {!sharedCardOnly && <p role="status">Searching…</p>}
               <ModeLine live={live} origin={origin} switchParams={switchParams} />
             </div>
           }
