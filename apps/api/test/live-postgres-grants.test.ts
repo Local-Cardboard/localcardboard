@@ -981,7 +981,7 @@ pg_dump -f "$LCB_DUMP_DIR"
     beforeEach(() => {
       dir = mkdtempSync(join(tmpdir(), "lcb-api-cutover-"));
       envDir = join(dir, "live env");
-      marker = join(dir, "state", "restart-pending");
+      marker = join(dir, "state", "lcb-player-api.service.restart-pending");
       log = join(dir, "systemctl.log");
     });
 
@@ -993,7 +993,7 @@ pg_dump -f "$LCB_DUMP_DIR"
       writeFileSync(log, "");
       const script = `
 source "$1"
-API_RESTART_MARKER="$STUB_DIR/state/restart-pending"
+API_RESTART_DIR="$STUB_DIR/state"
 PG_CONF_DIR="$STUB_DIR/conf.d"
 PG_MAIN_CONF="$STUB_DIR/postgresql.conf"
 PG_HBA_CONF="$STUB_DIR/pg_hba.conf"
@@ -1010,7 +1010,7 @@ if [[ $2 != verify ]]; then verify_setup() { :; }; fi
 psql_at() {
   case $* in
     *current_setting*listen_addresses*) echo "\${STUB_LISTEN:-}" ;;
-    *to_regclass*) echo t ;;
+    *to_regclass*) echo "\${STUB_MIGRATED:-t}" ;;
     *) echo 0 ;;
   esac
 }
@@ -1038,6 +1038,13 @@ systemctl() {
       fi
       ;;
     show)
+      if [[ $2 == --property=Id ]]; then
+        case \${!#} in
+          lcb-player-api|player-alias.service) echo lcb-player-api.service ;;
+          *) echo "\${!#}" ;;
+        esac
+        return
+      fi
       echo '/etc/lcb/other.env (ignore_errors=yes)'
       echo "$STUB_DIR/live env/database.env (ignore_errors=no)"
       ;;
@@ -1078,7 +1085,7 @@ main "$2"
       expect(existsSync(marker)).toBe(false);
       const unchanged = run("env-files", options);
       expect(unchanged.status, unchanged.stderr).toBe(0);
-      expect(unchanged.calls).toBe("");
+      expect(unchanged.calls).not.toContain("restart");
     });
 
     it("leaves an inactive API stopped", () => {
@@ -1117,7 +1124,25 @@ main "$2"
       expect(existsSync(marker)).toBe(false);
     });
 
-    it("recovers after grants fail between a live env rewrite and the API restart", () => {
+    it.each(["lcb-player-api", "player-alias.service"])(
+      "finds the canonical unit's pending restart after a cutover using %s",
+      (service) => {
+        const interrupted = run("install", {
+          LCB_API_SERVICE: service,
+          STUB_FAIL_GRANTS: "1",
+        });
+        expect(interrupted.status, interrupted.stderr).toBe(42);
+        const verify = run("verify");
+        expect(verify.stderr).toContain("health check still pending");
+        expect(existsSync(marker)).toBe(true);
+        const retry = run("install");
+        expect(retry.status, retry.stderr).toBe(0);
+        expect(retry.calls).toContain("restart lcb-player-api.service");
+        expect(existsSync(marker)).toBe(false);
+      },
+    );
+
+    it("requires a successful install after grants fail between a live env rewrite and restart", () => {
       // Start socket-only, with the API still using the old database.env.
       const initial = run("install", { STUB_API_STATE: "inactive", LCB_PG_PORT: "5433" });
       expect(initial.status, initial.stderr).toBe(0);
@@ -1131,10 +1156,53 @@ main "$2"
       expect(verify.status).not.toBe(0);
       expect(verify.stderr).toContain("health check still pending");
 
+      const envOnly = run("env-files");
+      expect(envOnly.calls).not.toContain("restart");
+      expect(envOnly.status).not.toBe(0);
+      expect(envOnly.stderr).toContain("rerun install");
+      expect(existsSync(marker)).toBe(true);
+
       const retry = run("install");
       expect(retry.status, retry.stderr).toBe(0);
       expect(retry.calls).toContain("restart lcb-player-api.service");
       expect(existsSync(marker)).toBe(false);
+    });
+
+    it("allows a fresh database but does not restart an active API before migrations", () => {
+      const fresh = run("install", { STUB_MIGRATED: "f", STUB_API_STATE: "inactive" });
+      expect(fresh.status, fresh.stderr).toBe(0);
+      expect(existsSync(marker)).toBe(false);
+
+      const live = run("install", { STUB_MIGRATED: "f", LCB_PG_PORT: "5433" });
+      expect(live.status).not.toBe(0);
+      expect(live.stderr).toContain("run db:migrate");
+      expect(live.calls).not.toContain("restart lcb-player-api.service");
+      expect(readFileSync(marker, "utf8").trim()).toBe("needs-grants");
+      const envOnly = run("env-files");
+      expect(envOnly.status).not.toBe(0);
+      expect(readFileSync(join(envDir, "database.env"), "utf8")).toContain("port=5433");
+    });
+
+    it("allows a health retry through an alias only after install applied grants", () => {
+      const failed = run("install", { STUB_API_AFTER_RESTART: "failed" });
+      expect(failed.status).not.toBe(0);
+      expect(readFileSync(marker, "utf8").trim()).toBe("ready");
+      const retry = run("env-files", { LCB_API_SERVICE: "player-alias.service" });
+      expect(retry.status, retry.stderr).toBe(0);
+      expect(retry.calls).toContain("restart lcb-player-api.service");
+      expect(existsSync(marker)).toBe(false);
+    });
+
+    it("blocks an older pending health retry when a subsequent install fails grants", () => {
+      const failed = run("env-files", { STUB_API_AFTER_RESTART: "failed" });
+      expect(failed.status).not.toBe(0);
+      expect(readFileSync(marker, "utf8").trim()).toBe("ready");
+      const install = run("install", { STUB_FAIL_GRANTS: "1" });
+      expect(install.status, install.stderr).toBe(42);
+      const blocked = run("env-files", { LCB_API_SERVICE: "lcb-player-api" });
+      expect(blocked.calls).not.toContain("restart");
+      expect(blocked.stderr).toContain("rerun install");
+      expect(readFileSync(marker, "utf8").trim()).toBe("needs-grants");
     });
 
     it.each([

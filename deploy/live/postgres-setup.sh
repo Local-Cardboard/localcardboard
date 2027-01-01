@@ -22,7 +22,8 @@ LCB_REWRITE_ENV_FILES="${LCB_REWRITE_ENV_FILES:-0}"
 LCB_API_SERVICE="${LCB_API_SERVICE:-lcb-player-api.service}"
 LCB_API_HEALTH_URL="${LCB_API_HEALTH_URL:-http://127.0.0.1:3000/api/health}"
 LCB_API_HEALTH_TIMEOUT_SEC="${LCB_API_HEALTH_TIMEOUT_SEC:-15}"
-API_RESTART_MARKER="/var/lib/lcb-postgres-setup/${LCB_API_SERVICE}.restart-pending"
+API_RESTART_DIR=/var/lib/lcb-postgres-setup
+API_RESTART_MARKER=
 
 MANAGED_BEGIN="# BEGIN localcardboard managed"
 MANAGED_END="# END localcardboard managed"
@@ -587,7 +588,7 @@ listen_addresses = ''
 EOF
   listen=$(psql_at postgres -c "SELECT current_setting('listen_addresses')")
   if [[ -n $listen ]] || ! cmp -s "$tmp" "${PG_CONF_DIR}/localcardboard-socket.conf"; then
-    mark_api_restart_pending
+    mark_api_restart_pending needs-grants
   fi
 
   install -d -m 755 -o postgres -g postgres "$PG_CONF_DIR"
@@ -638,7 +639,7 @@ EOF
 }
 
 install_role_env_files() {
-  require_root env-files
+  local restart_phase=$1
   if [[ ! -d $LCB_ENV_DIR ]]; then
     install -d -m 755 -o root -g root "$LCB_ENV_DIR"
   fi
@@ -676,7 +677,7 @@ install_role_env_files() {
 
     printf '%s\nDATABASE_URL=%s\n' "$MANAGED_ENV_HEADER" "$url" >"$tmp"
     if [[ $file == database.env ]] && ! cmp -s "$tmp" "$dst"; then
-      mark_api_restart_pending env-files
+      mark_api_restart_pending "$restart_phase" env-files
     fi
     install_file_if_changed "$tmp" "$dst" 600 root root
   done
@@ -741,20 +742,63 @@ api_uses_database_env() {
   return 1
 }
 
-# Persist the obligation BEFORE changing either file. A failed grant, interrupted
-# install or failed health probe must survive a retry with byte-identical files,
-# even if the previously running service has since crashed.
+# A short name, an alias and the primary service name must all find the same
+# pending restart, including on a retry where no files need to change.
+prepare_api_cutover() {
+  local command=$1 id
+  if [[ $command == verify && ! -d $API_RESTART_DIR ]]; then
+    return 0
+  fi
+  if ! id=$(systemctl show --property=Id --value "$LCB_API_SERVICE" 2>/dev/null); then
+    # Offline env generation has no service to restart. Never ignore saved state
+    # or a manager failure on a running systemd host.
+    if [[ $command == env-files && ! -d /run/systemd/system && ! -e $API_RESTART_DIR ]]; then
+      return 0
+    fi
+    fail "cannot resolve systemd Id for ${LCB_API_SERVICE}"
+  fi
+  [[ $id == ?*.service && $id != -* && $id != */* && $id != *[[:space:]]* ]] ||
+    fail "invalid systemd Id for ${LCB_API_SERVICE}"
+  LCB_API_SERVICE=$id
+  API_RESTART_MARKER="${API_RESTART_DIR}/${id}.restart-pending"
+
+  # Serialize marker checks, config writes and restarts across invocations.
+  if [[ $command != verify ]]; then
+    install -d -m 700 -- "$API_RESTART_DIR"
+  fi
+  exec 9<"$API_RESTART_DIR"
+  flock -n -x 9 || fail "another PostgreSQL cutover is in progress"
+  if [[ $command == env-files && -f $API_RESTART_MARKER ]] && api_uses_database_env; then
+    require_restart_ready
+  fi
+}
+
+write_restart_phase() {
+  local tmp
+  tmp=$(mktemp "${API_RESTART_DIR}/.restart-XXXXXXXX")
+  register_cleanup "$tmp"
+  printf '%s\n' "$1" >"$tmp"
+  sync -- "$tmp"
+  mv -T -- "$tmp" "$API_RESTART_MARKER"
+  sync -- "$API_RESTART_DIR" "${API_RESTART_DIR%/*}"
+}
+
+require_restart_ready() {
+  # Empty (legacy) or unrecognized markers also require a full install.
+  [[ $(<"$API_RESTART_MARKER") == ready ]] ||
+    fail "${LCB_API_SERVICE} is waiting for database grants; rerun install before restarting"
+}
+
+# Persist the restart phase before changing either file. Only install can
+# advance needs-grants to ready, after the grants transaction has committed.
 mark_api_restart_pending() {
-  [[ ! -f $API_RESTART_MARKER ]] || return 0
+  [[ -n $API_RESTART_MARKER && ! -f $API_RESTART_MARKER ]] || return 0
   (( API_WAS_ACTIVE )) || record_running_api_state
   (( API_WAS_ACTIVE )) || return 0
-  if [[ ${1:-} == env-files ]]; then
+  if [[ ${2:-} == env-files ]]; then
     api_uses_database_env || return 0
   fi
-  local dir=${API_RESTART_MARKER%/*}
-  install -d -m 700 -- "$dir"
-  touch -- "$API_RESTART_MARKER"
-  sync -- "$API_RESTART_MARKER" "$dir" "${dir%/*}"
+  write_restart_phase "$1"
 }
 
 restart_running_api_if_needed() {
@@ -763,6 +807,7 @@ restart_running_api_if_needed() {
   if [[ ${1:-} == env-files ]]; then
     api_uses_database_env || return 0
   fi
+  require_restart_ready
 
   info "Restarting running ${LCB_API_SERVICE} after PostgreSQL/database.env cutover"
   systemctl restart "$LCB_API_SERVICE"
@@ -780,7 +825,7 @@ restart_running_api_if_needed() {
       && health_response_postgres_ok "$body" \
       && systemctl is-active --quiet "$LCB_API_SERVICE"; then
       rm -- "$API_RESTART_MARKER"
-      sync -- "${API_RESTART_MARKER%/*}"
+      sync -- "$API_RESTART_DIR"
       info "${LCB_API_SERVICE} passed PostgreSQL health check (${LCB_API_HEALTH_URL})"
       return 0
     fi
@@ -1267,7 +1312,8 @@ Subcommands:
              and /etc/lcb/database*.env role env files
   roles      Idempotent preflight, roles, database, schemas, and extensions only
   grants     Apply deploy/live/grants.sql idempotently
-  env-files  Write/refresh root-owned 0600 /etc/lcb/database*.env role env files
+  env-files  Write/refresh root-owned 0600 /etc/lcb/database*.env role env files.
+             If install stopped before applying grants, rerun install first.
   verify     Verify PG 18, UTF8/C.UTF-8 locale, extensions, socket-only, tuning,
              object ownership, peer map, env files, effective privileges, and roles
 
@@ -1276,6 +1322,7 @@ Environment overrides:
   LCB_PG_HOST            Unix socket directory (default: /run/postgresql)
   LCB_PG_PORT            PostgreSQL port (default: 5432)
   LCB_ENV_DIR            Role env file directory (default: /etc/lcb)
+  LCB_API_SERVICE        API unit to restart after a live cutover (default: lcb-player-api.service)
   LCB_MIGRATE_OWNERSHIP  Set to 1 to transfer existing foreign-owned application objects
   LCB_REWRITE_ENV_FILES  Set to 1 to rewrite existing database*.env files to Unix-socket URLs
 EOF
@@ -1289,13 +1336,25 @@ main() {
       install_pins
       install_packages
       ensure_cluster_running
+      prepare_api_cutover install
       preflight_existing_database
+      # Even a pending health retry must wait for this install's grants.
+      if [[ -f $API_RESTART_MARKER ]]; then
+        write_restart_phase needs-grants
+      fi
       record_running_api_state
       install_postgres_config
       setup_roles_and_db
-      install_role_env_files
-      if [[ $(psql_at "$LCB_PG_DB" -c "SELECT to_regclass('public.shop') IS NOT NULL") == t ]]; then
+      install_role_env_files needs-grants
+      local migrated
+      migrated=$(psql_at "$LCB_PG_DB" -c "SELECT to_regclass('public.shop') IS NOT NULL")
+      if [[ $migrated == t ]]; then
         apply_grants
+        if [[ -f $API_RESTART_MARKER ]]; then
+          write_restart_phase ready
+        fi
+      elif [[ -f $API_RESTART_MARKER ]]; then
+        fail "schema not migrated yet; run db:migrate as lcb_migrate, then rerun install"
       else
         info "Schema not migrated yet; run db:migrate as lcb_migrate, then run '$0 grants'"
       fi
@@ -1309,10 +1368,13 @@ main() {
       apply_grants
       ;;
     env-files)
-      install_role_env_files
+      require_root env-files
+      prepare_api_cutover env-files
+      install_role_env_files ready
       restart_running_api_if_needed env-files
       ;;
     verify)
+      prepare_api_cutover verify
       verify_setup
       ;;
     *)
