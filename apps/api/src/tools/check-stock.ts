@@ -23,7 +23,7 @@ interface StockCheck {
   firstDay: string;
   now?: Date;
   directory: string;
-  service: (unit: string) => ImportService | Promise<ImportService>;
+  service: (unit: string, ...fallbacks: string[]) => ImportService | Promise<ImportService>;
 }
 
 // How often lcb-stock-check@.timer checks a shop. A check that takes longer is stopped.
@@ -108,7 +108,10 @@ async function readDeliveryWithService(db: Db, source: string, window: StockChec
   let service: ImportService = "unavailable";
   for (let attempt = 0; found.pending && !found.missed && !found.rejected; attempt++) {
     if (attempt === 2) throw new Error("Stock changed during both service checks");
-    service = await window.service(`lcb-import-${window.slug}.service`);
+    service = await window.service(
+      `lcb-import@${window.slug}.service`,
+      `lcb-import-${window.slug}.service`,
+    );
     if (service === "running") break;
 
     const revision = found.revision;
@@ -200,17 +203,22 @@ export async function checkStock(db: Db, window: StockCheck) {
 }
 
 // A oneshot unit shows activating while it runs. A missing unit shows inactive.
-export function systemdImportService(unit: string): ImportService {
+export function systemdImportService(unit: string, ...fallbacks: string[]): ImportService {
   const shown = spawnSync(
     "/usr/bin/systemctl",
-    ["show", "--property=ActiveState", "--value", unit],
+    ["show", "--property=ActiveState", "--value", unit, ...fallbacks],
     {
       encoding: "utf8",
       timeout: 2_000,
     },
   );
-  const active = shown.status === 0 ? shown.stdout.trim() : "";
-  return active === "activating" ? "running" : active === "failed" ? "failed" : "unavailable";
+  if (shown.status !== 0) return "unavailable";
+  for (const line of shown.stdout.split(/\r?\n/)) {
+    const active = line.trim();
+    if (active === "activating") return "running";
+    if (active === "failed") return "failed";
+  }
+  return "unavailable";
 }
 
 if (import.meta.main) {

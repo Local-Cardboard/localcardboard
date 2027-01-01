@@ -237,6 +237,14 @@ describe("the rights a rehearsal copy gives", () => {
       "lcb-search-publish.service": ["publish search"],
       // It reads the shop's arrivals and imports, and writes nothing.
       "lcb-stock-check@.service": ["check its health"],
+      // Loads one shop's stock delivery and triggers automatic stock publication.
+      "lcb-import@.service": ["load stock", "publish search"],
+      // Runs the nightly catalog imports in one process.
+      "lcb-nightly-imports.service": ["load stock"],
+      // Checks publication and import freshness read-only.
+      "lcb-watchdog.service": ["check its health"],
+      // Exports a read-only database backup (uses lcb_backup on live servers).
+      "lcb-backup.service": ["answer a search"],
     };
     const units = readdirSync(join(REPO, "deploy/live")).filter((name) =>
       /^EnvironmentFile=.*\/database\.env$/m.test(repoFile(`deploy/live/${name}`)),

@@ -38,7 +38,9 @@ interface PriceFile {
   meta: MtgjsonMeta;
 }
 
-function priceReader(client: HttpClient) {
+const DOWNLOAD_KEYS = ["cardIdentifiers", "tokenIdentifiers", "prices"] as const;
+
+function priceReader(client: HttpClient, { parallelDownloads }: { parallelDownloads: boolean }) {
   const tally = new MtgjsonTally();
   return {
     tally,
@@ -50,8 +52,20 @@ function priceReader(client: HttpClient) {
       withDownloadFolder("mtgjson", async (folder) => {
         const path = (key: keyof typeof FILES) =>
           join(folder, basename(new URL(FILES[key]).pathname));
-        for (const key of ["cardIdentifiers", "tokenIdentifiers", "prices"] as const) {
-          await downloadChecked(client, FILES[key], path(key));
+        if (parallelDownloads) {
+          // Wait for every sibling download to settle before propagating a rejection so
+          // withDownloadFolder never deletes the temp directory while another download writes.
+          const settled = await Promise.allSettled(
+            DOWNLOAD_KEYS.map((key) => downloadChecked(client, FILES[key], path(key))),
+          );
+          const failed = settled.find(
+            (result): result is PromiseRejectedResult => result.status === "rejected",
+          );
+          if (failed) throw failed.reason;
+        } else {
+          for (const key of DOWNLOAD_KEYS) {
+            await downloadChecked(client, FILES[key], path(key));
+          }
         }
         for (const key of ["cardIdentifiers", "tokenIdentifiers"] as const) {
           const ids = readIdentifiers(path(key), tally);
@@ -70,7 +84,7 @@ function priceReader(client: HttpClient) {
 }
 
 function priceSource(client: HttpClient) {
-  const reader = priceReader(client);
+  const reader = priceReader(client, { parallelDownloads: true });
   const { tally } = reader;
   let meta: MtgjsonMeta | undefined;
   let again: Pick<PriceCounts, "readAgain"> = {};
@@ -165,7 +179,7 @@ export interface PriceCheckReport extends ReturnType<MtgjsonTally["summary"]> {
 }
 
 export async function checkPrices(client: HttpClient): Promise<PriceCheckReport> {
-  const { tally, find, read } = priceReader(client);
+  const { tally, find, read } = priceReader(client, { parallelDownloads: false });
   const file = await find();
   await read(file, drainRows);
   return {

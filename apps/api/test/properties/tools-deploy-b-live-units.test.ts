@@ -131,10 +131,14 @@ describe("the live services", () => {
     expect(given).toBeGreaterThanOrEqual(4);
   });
 
-  // tsx runs whatever compiled code it finds in /tmp, which every account on the server can write.
-  it("run tsx only with a /tmp of their own", () => {
-    const runners = [...units].filter(([, { command }]) => command.includes("tsx"));
-    expect(runners.length).toBeGreaterThanOrEqual(3);
+  // Every oneshot CLI unit (pre-bundled Node or tsx) and systemd-run job keeps its own /tmp so
+  // shared /tmp cannot tamper with caches or temporary files.
+  it("run oneshot CLI units and live script jobs with a /tmp of their own", () => {
+    const runners = [...units].filter(
+      ([, { command }]) =>
+        command.includes("tsx") || command.some((word) => /^dist\/\S+\.mjs$/.test(word)),
+    );
+    expect(runners.length).toBeGreaterThanOrEqual(7);
     for (const [name, { last }] of runners) expect(last("PrivateTmp"), name).toBe("yes");
 
     const scripts = readdirSync(folder)
@@ -144,7 +148,11 @@ describe("the live services", () => {
       .replaceAll(/\\\n\s*/g, " ");
     const commands = scripts
       .split("\n")
-      .filter((line) => /^\s*systemd-run .*User=lcb\b.* tsx /.test(line));
+      .filter((line) =>
+        /^\s*(?:\w+=\$\()?systemd-run .*User=lcb\b.*(?: tsx | dist\/\S+\.mjs|\$\{places_cmd)/.test(
+          line,
+        ),
+      );
     expect(commands.length).toBeGreaterThanOrEqual(3);
     for (const command of commands) expect(command).toContain(" -p PrivateTmp=yes ");
   });
@@ -259,7 +267,7 @@ describe("the nightly search publisher", () => {
     );
     expect(Math.min(seen.published, seen.booted)).toBeGreaterThan(20);
     // The publisher holds no full build back when it is started by name with both paths.
-    expect(publisher.command).toEqual(expect.arrayContaining(["src/db/publish-search.ts"]));
+    expect(publisher.command).toEqual(expect.arrayContaining(["dist/db/publish-search.mjs"]));
     expect(publisher.option("--out")).toBe(unit("lcb-searchd.service").option("--snapshot"));
     expect(publisher.option("--socket")).toBe(site.env.LCB_SEARCH_SOCKET);
   }, 300_000);

@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import fc from "fast-check";
 import { Client } from "pg";
@@ -99,11 +99,13 @@ describe("npm run searchd:snapshot, when lcb-search stops", () => {
 
 describe("the readers a snapshot build may use", () => {
   // Bug: a build for a daemon that is serving took every CPU from players' searches (#985).
-  // Every combination of what a build is given.
-  it("is one exactly for a full build with a socket, however it is started", () => {
+  // Online builds now leave one core free (capped at 3 readers) unless --jobs/env overrides it.
+  it("scales online full builds by CPU count while omitting --jobs offline and for stock refreshes", () => {
+    vi.stubEnv("LCB_SEARCH_BUILD_JOBS", "");
     const binary = standIn("exit 0");
     const out = join(folder, "out.bin");
     const lock = openSync(join(folder, "lock"), "w");
+    const onlineJobs = String(Math.max(1, Math.min(3, availableParallelism() - 1)));
     try {
       for (const stockOnly of [false, true])
         for (const socket of [undefined, "@search", join(folder, "s.sock")])
@@ -120,7 +122,7 @@ describe("the readers a snapshot build may use", () => {
             }).toEqual({
               command: stockOnly ? "update-stock" : "build",
               socket,
-              readers: !stockOnly && socket !== undefined ? "1" : undefined,
+              readers: !stockOnly && socket !== undefined ? onlineJobs : undefined,
             });
             expect(args.filter((arg) => arg === "--jobs").length).toBeLessThan(2);
             expect(planFolders(folder).concat(planFolders(join(folder, "tmp")))).toEqual([]);

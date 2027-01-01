@@ -36,7 +36,9 @@ import { connectForImport } from "@/db/import-client";
 import { loadShops } from "@/db/shops";
 import { deckRequest, deckSubmissionHeaders, placesRequest, RESPONSES } from "@/lib/contract";
 import { STOCK_ALERT_DIRECTORY } from "@/lib/stock-alert-file";
+import { WATCHDOG_STATE_DIRECTORY } from "@/lib/watchdog-state";
 import { apiBin } from "@/tools/api-paths";
+import { CLI_ENTRYPOINTS } from "@/tools/build-cli";
 import { checkStock } from "@/tools/check-stock";
 import { migrationStatus } from "@/tools/migration-status";
 import {
@@ -307,7 +309,7 @@ describe("the live units", () => {
 
   // Every unit in deploy/live.
   it("agree with each other and the code on each path, port, folder and account", () => {
-    expect(services).toHaveLength(6);
+    expect(services).toHaveLength(11);
     const [site, searchd, publisher] = ["player-api", "searchd", "search-publish"].map((name) =>
       unit(`lcb-${name}`),
     ) as [ReturnType<typeof unit>, ReturnType<typeof unit>, ReturnType<typeof unit>];
@@ -332,6 +334,9 @@ describe("the live units", () => {
     for (const name of ["lcb-stock-check@", "lcb-stock-alerts"]) {
       expect(`/var/lib/${unit(name).one("StateDirectory")}`).toBe(STOCK_ALERT_DIRECTORY);
     }
+    for (const name of ["lcb-watchdog", "lcb-notify-failure@"]) {
+      expect(`/var/lib/${unit(name).one("StateDirectory")}`).toBe(WATCHDOG_STATE_DIRECTORY);
+    }
     const owned = services.flatMap((file) => {
       const found = resolve(live(file));
       return [
@@ -340,6 +345,7 @@ describe("the live units", () => {
       ];
     });
     const folders = new Set<string | undefined>();
+    const entrypoints = new Set<string>(CLI_ENTRYPOINTS);
     for (const file of services) {
       const found = resolve(live(file));
       // Only the daemon's own user may reload it (searchd/src/serve/peer.rs). Whoever publishes by
@@ -354,11 +360,21 @@ describe("the live units", () => {
         ).toBe(true);
       }
       if (file !== "lcb-photon.service") folders.add(found.one("WorkingDirectory"));
-      // Each tool a unit runs is in the checkout, and reads the settings the unit gives it.
+      // Each tool a unit runs is in the checkout (or pre-bundled from CLI_ENTRYPOINTS), and reads
+      // the settings the unit gives it.
       const [tool] = command.match(/src\/\S+\.ts/) ?? [];
       if (tool) expect(existsSync(tool), tool).toBe(true);
+      const [, bundled] = command.match(/dist\/(\S+)\.mjs/) ?? [];
+      if (bundled) {
+        const source = `src/${bundled}.ts`;
+        expect(existsSync(source), source).toBe(true);
+        expect(entrypoints.has(source), `${file}: ${source} missing from CLI_ENTRYPOINTS`).toBe(
+          true,
+        );
+      }
       for (const [, name] of command.matchAll(/\$\{(\w+)\}/g)) {
-        const fromFile = name === "FIRST_DAY" && found.all("EnvironmentFile").length === 2;
+        const fromFile =
+          name === "FIRST_DAY" && found.all("EnvironmentFile").includes("/etc/lcb/stock/%i.env");
         expect(found.env.has(name!) || fromFile, `${file}: ${name}`).toBe(true);
       }
     }

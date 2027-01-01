@@ -115,11 +115,17 @@ const COMMAND_IMPORTS = {
   patterns: [{ group: ["@/db/client", "**/db/client"], message: COMMAND_MESSAGE }],
 };
 
-// The rehearsal checker reads import history and arrivals together to detect missed deliveries.
+// The delivery checker and operational watchdog read import history and arrivals together.
 const deliveryCheck = "apps/api/src/tools/check-stock.ts";
+const watchdogCheck = "apps/api/src/tools/watchdog.ts";
 const dbBoundaries = [
   {
-    allowed: ["apps/api/src/db/schema.ts", "apps/api/src/db/import-run.ts", deliveryCheck],
+    allowed: [
+      "apps/api/src/db/schema.ts",
+      "apps/api/src/db/import-run.ts",
+      deliveryCheck,
+      watchdogCheck,
+    ],
     symbols: ["importRun", "importStatus"],
     sqlPattern: String.raw`\bimport_run\b`,
     message:
@@ -133,7 +139,12 @@ const dbBoundaries = [
       "Read and write market prices through apps/api/src/db/prices.ts (marketPrice, printingMarketPrice, marketPriceMeets, printingMarketPriceMeets, applyPrices).",
   },
   {
-    allowed: ["apps/api/src/db/schema.ts", "apps/api/src/db/stock.ts", deliveryCheck],
+    allowed: [
+      "apps/api/src/db/schema.ts",
+      "apps/api/src/db/stock.ts",
+      deliveryCheck,
+      watchdogCheck,
+    ],
     symbols: ["stockLine", "stockArrival", "droppedStockLine"],
     sqlPattern: String.raw`\b(?:dropped_)?stock_line\b|\bstock_arrival\b`,
     message:
@@ -424,6 +435,7 @@ export default defineConfig({
         "apps/api/src/lib/photon.ts",
         // Posts to the alert receiver. The client only reads, follows redirects, and names the
         // address in its errors, and the receiver's address is a secret.
+        "apps/api/src/lib/alert-webhook.ts",
         "apps/api/src/tools/send-stock-alerts.ts",
       ],
       rules: {

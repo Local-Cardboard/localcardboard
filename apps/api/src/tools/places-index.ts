@@ -16,12 +16,14 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { mapConcurrent } from "@/lib/concurrency";
 import { createHttpClient } from "@/lib/http-client";
 import { findPlaces, photonReady } from "@/lib/photon";
 import { placeLines } from "./place-file";
@@ -66,15 +68,18 @@ const downloads = join(out, "downloads");
 mkdirSync(downloads, { recursive: true, mode: 0o700 });
 
 // A saved download is used again, so a stopped run can continue. Delete the folder to refresh.
+const DOWNLOAD_CONCURRENCY = 4;
 const client = createHttpClient();
-for (const [name, { url, sha256 }] of Object.entries(FILES)) {
+const missingDownloads = Object.entries(FILES).filter(
+  ([name]) => !existsSync(join(downloads, name)),
+);
+await mapConcurrent(missingDownloads, DOWNLOAD_CONCURRENCY, async ([name, { url, sha256 }]) => {
   const path = join(downloads, name);
-  if (existsSync(path)) continue;
   console.log(`Downloading ${url}`);
   if (sha256) await client.download(url, `${path}.part`, { sha256, maxBytes: 120_000_000 });
-  else writeFileSync(`${path}.part`, await client.getBytes(url, "*/*"));
-  renameSync(`${path}.part`, path);
-}
+  else await writeFile(`${path}.part`, await client.getBytes(url, "*/*"));
+  await rename(`${path}.part`, path);
+});
 
 async function* rows(file: string, { member = "", separator = "\t", skip = 0 } = {}) {
   const path = join(downloads, file);
@@ -115,9 +120,10 @@ linkSync(join(downloads, "photon.jar"), join(build, "photon.jar"));
 const synonyms = ["saint,st", "sainte,ste", "fort,ft", "mount,mt"];
 writeFileSync(join(build, "synonyms.json"), JSON.stringify({ search_synonyms: synonyms }));
 writeFileSync(join(build, "places.jsonl"), lines.join("\n") + "\n");
-const java = ["-Xmx256m", "-jar", "photon.jar"];
+const importJava = ["-Xmx1g", "-jar", "photon.jar"];
+const serveJava = ["-Xmx256m", "-jar", "photon.jar"];
 const load = ["import", "-import-file", "places.jsonl", "-data-dir", ".", "-languages", "en"];
-execFileSync("java", [...java, ...load, "-extra-tags", "st"], {
+execFileSync("java", [...importJava, ...load, "-extra-tags", "st"], {
   cwd: build,
   stdio: ["ignore", "ignore", "inherit"],
 });
@@ -141,21 +147,25 @@ const listen = ["-listen-ip", "127.0.0.1", "-listen-port", String(PORT)];
 const url = `http://127.0.0.1:${PORT}`;
 // Another server here would pass the test lookups in place of the new build.
 if (await photonReady(url).catch(() => false)) throw new Error(`Stop the Photon on port ${PORT}`);
-const photon = spawn("java", [...java, ...args, ...listen], { cwd: build, stdio: "ignore" });
+const photon = spawn("java", [...serveJava, ...args, ...listen], { cwd: build, stdio: "ignore" });
 const exited = once(photon, "exit");
 try {
   for (let tries = 0; !(await photonReady(url).catch(() => false)); tries++) {
-    if (tries === 60 || photon.exitCode !== null) throw new Error("The new build didn't start");
-    await delay(500);
+    if (tries === 300 || photon.exitCode !== null) throw new Error("The new build didn't start");
+    await delay(100);
   }
-  for (const [typed, expected] of LOOKUPS) {
-    const [first] = await findPlaces(url, typed);
-    const got = first && [first.name, first.city, first.state].filter(Boolean).join(", ");
-    if (got !== expected) throw new Error(`${typed} found ${got}, not ${expected}`);
-  }
-  const butlers = (await findPlaces(url, "Butler, OK")).filter(({ name }) => name === "Butler");
-  if (new Set(butlers.map(({ county }) => county)).size < 2)
-    throw new Error("The two Butlers in Oklahoma need their counties");
+  await Promise.all([
+    ...LOOKUPS.map(async ([typed, expected]) => {
+      const [first] = await findPlaces(url, typed);
+      const got = first && [first.name, first.city, first.state].filter(Boolean).join(", ");
+      if (got !== expected) throw new Error(`${typed} found ${got}, not ${expected}`);
+    }),
+    (async () => {
+      const butlers = (await findPlaces(url, "Butler, OK")).filter(({ name }) => name === "Butler");
+      if (new Set(butlers.map(({ county }) => county)).size < 2)
+        throw new Error("The two Butlers in Oklahoma need their counties");
+    })(),
+  ]);
 } finally {
   photon.kill();
   await exited;

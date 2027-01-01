@@ -1,0 +1,18 @@
+# Runs a snapshot-consistent parallel zstd backup of PostgreSQL after the nightly search publish.
+[Unit]
+Description=Back up Local Cardboard PostgreSQL database
+After=postgresql.service lcb-search-publish.service
+OnFailure=lcb-notify-failure@%n.service
+
+[Service]
+Type=oneshot
+User=lcb
+WorkingDirectory=/opt/localcardboard/current/apps/api
+EnvironmentFile=/etc/lcb/database.env
+EnvironmentFile=-/etc/lcb/database-backup.env
+StateDirectory=lcb-backup
+StateDirectoryMode=0700
+PrivateTmp=yes
+UMask=0077
+TimeoutStartSec=15min
+ExecStart=/opt/localcardboard/current/deploy/live/backup.sh --role lcb_backup export

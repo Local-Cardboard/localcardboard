@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fs::File;
 use std::path::Path;
 use std::time::Instant;
@@ -45,6 +46,60 @@ pub(crate) fn write(
     })
 }
 
+/// Returns `(sids_sorted, place)` where `sids_sorted[k] == by_name[place[k]]`.
+/// Skips sorting and copying when `by_name` is already in ascending order; otherwise uses
+/// 256-way first-byte radix bucketing (parallelized on large tables) so each bucket fits in L1.
+fn sorted_sids(by_name: &[[u8; 16]]) -> (Cow<'_, [[u8; 16]]>, Vec<u32>) {
+    let n = by_name.len();
+    if by_name.is_sorted() {
+        return (Cow::Borrowed(by_name), (0..n as u32).collect());
+    }
+    let mut counts = [0usize; 256];
+    for sid in by_name {
+        counts[sid[0] as usize] += 1;
+    }
+    let mut buckets: Vec<Vec<([u8; 16], u32)>> =
+        counts.iter().map(|&len| Vec::with_capacity(len)).collect();
+    for (i, &sid) in by_name.iter().enumerate() {
+        buckets[sid[0] as usize].push((sid, i as u32));
+    }
+    let sort_chunk = |chunk: &mut [Vec<([u8; 16], u32)>]| {
+        for bucket in chunk {
+            if bucket.len() > 1 {
+                bucket.sort_unstable_by(|a, b| a.0[1..].cmp(&b.0[1..]).then_with(|| a.1.cmp(&b.1)));
+            }
+        }
+    };
+    let jobs = std::thread::available_parallelism().map_or(1, |j| j.get().min(4));
+    if jobs <= 1 || n < 4096 {
+        sort_chunk(&mut buckets);
+    } else {
+        let step = buckets.len().div_ceil(jobs);
+        std::thread::scope(|scope| {
+            let mut chunks = buckets.chunks_mut(step);
+            let first = chunks.next();
+            let handles: Vec<_> = chunks
+                .map(|chunk| scope.spawn(move || sort_chunk(chunk)))
+                .collect();
+            if let Some(chunk) = first {
+                sort_chunk(chunk);
+            }
+            for handle in handles {
+                handle.join().unwrap();
+            }
+        });
+    }
+    let mut sids = Vec::with_capacity(n);
+    let mut place = Vec::with_capacity(n);
+    for bucket in buckets {
+        for (sid, idx) in bucket {
+            sids.push(sid);
+            place.push(idx);
+        }
+    }
+    (Cow::Owned(sids), place)
+}
+
 pub fn update(
     url: &str,
     path: &Path,
@@ -56,9 +111,7 @@ pub fn update(
     let snapshot = Snapshot::open(path)?;
     let directory = snapshot.directory().clone();
     let by_name: &[[u8; 16]] = snapshot.section("p.sid")?;
-    let mut place: Vec<u32> = (0..by_name.len() as u32).collect();
-    place.sort_unstable_by_key(|&i| by_name[i as usize]);
-    let sids: Vec<[u8; 16]> = place.iter().map(|&i| by_name[i as usize]).collect();
+    let (sids, place) = sorted_sids(by_name);
     // Most of this goes into the new file under a new checksum, which would hide any damage.
     let mut meta: Value = serde_json::from_slice(snapshot.verified_raw(META_JSON)?)?;
     let queries: StockQueries = match stock_sql {
@@ -223,5 +276,45 @@ mod tests {
         let loaded = LoadedSnapshot::open(&base).unwrap();
         assert_eq!(loaded.generation(), &Generation::named(1));
         assert_eq!(loaded.lines, 2);
+    }
+
+    #[test]
+    fn sorted_sids_borrows_when_sorted_and_radix_sorts_when_unsorted() {
+        let empty: Vec<[u8; 16]> = Vec::new();
+        let (sids, place) = sorted_sids(&empty);
+        assert!(matches!(sids, Cow::Borrowed(_)));
+        assert!(place.is_empty());
+
+        let already: Vec<[u8; 16]> = (0..10u8).map(|i| [i; 16]).collect();
+        let (sids, place) = sorted_sids(&already);
+        assert!(matches!(sids, Cow::Borrowed(_)));
+        assert_eq!(sids.as_ref(), already.as_slice());
+        assert_eq!(place, (0..10u32).collect::<Vec<_>>());
+
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let unsorted: Vec<[u8; 16]> = (0..6000)
+            .map(|_| {
+                let mut b = [0u8; 16];
+                b[..8].copy_from_slice(&next().to_le_bytes());
+                b[8..].copy_from_slice(&next().to_le_bytes());
+                b
+            })
+            .collect();
+        let (sids, place) = sorted_sids(&unsorted);
+        assert!(matches!(sids, Cow::Owned(_)));
+        assert!(sids.is_sorted());
+        assert_eq!(sids.len(), unsorted.len());
+        assert_eq!(place.len(), unsorted.len());
+        let mut seen = vec![false; unsorted.len()];
+        for (&sid, &idx) in sids.iter().zip(&place) {
+            assert_eq!(unsorted[idx as usize], sid);
+            assert!(!std::mem::replace(&mut seen[idx as usize], true));
+        }
     }
 }

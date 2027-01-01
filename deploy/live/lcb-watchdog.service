@@ -1,0 +1,21 @@
+# Checks systemd units, stock-alert files, database freshness and backups, then drains
+# pending watchdog alerts to the maintainer's alert receiver.
+[Unit]
+Description=Run Local Cardboard operational watchdog
+After=postgresql.service
+OnFailure=lcb-notify-failure@%n.service
+
+[Service]
+Type=oneshot
+User=lcb
+WorkingDirectory=/opt/localcardboard/current/apps/api
+EnvironmentFile=/etc/lcb/database.env
+EnvironmentFile=-/etc/lcb/database-monitor.env
+# LCB_ALERT_URL is a secret. Without this file, alerts stay recorded in lcb-watchdog.
+EnvironmentFile=-/etc/lcb/alerts.env
+StateDirectory=lcb-watchdog
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/node dist/tools/watchdog.mjs
+TimeoutStartSec=45s
+PrivateTmp=yes
+UMask=0077

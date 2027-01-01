@@ -60,9 +60,16 @@ function scryfallReader(client: HttpClient) {
     read: (file: ScryfallFile, stage: Stager) =>
       withDownloadFolder("scryfall", async (folder) => {
         const path = join(folder, "default-cards.jsonl.gz");
-        await client.download(file.uri, path, { bytes: file.listing.compressed_size });
-        const knownHashes = await file.loadKnownHashes?.();
+        // Overlap loading known printing hashes from Postgres with downloading the bulk file.
+        // Wait for both to settle so folder cleanup never races with an in-flight download.
+        const [downloadResult, hashesResult] = await Promise.allSettled([
+          client.download(file.uri, path, { bytes: file.listing.compressed_size }),
+          file.loadKnownHashes ? file.loadKnownHashes() : Promise.resolve(undefined),
+        ]);
+        const knownHashes = hashesResult.status === "fulfilled" ? hashesResult.value : undefined;
         try {
+          if (downloadResult.status === "rejected") throw downloadResult.reason;
+          if (hashesResult.status === "rejected") throw hashesResult.reason;
           await stagePrintings(stage, readPrintings(path, tally, file.setCodes, knownHashes));
         } finally {
           knownHashes?.clear();

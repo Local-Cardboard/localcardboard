@@ -215,8 +215,10 @@ async function refreshPrintingSearchFacts(tx: Db): Promise<void> {
 export async function refreshSearchFacts(db: Db): Promise<void> {
   await db.transaction(async (tx) => {
     // An import may have just populated card_printing without ANALYZE, so avoid
-    // nested-loop joins across the whole table.
+    // nested-loop joins across the whole table, and give the 5 DISTINCT ON sorts
+    // enough work_mem to stay in memory instead of spilling to disk.
     await tx.execute(sql`SET LOCAL enable_nestloop = off`);
+    await tx.execute(sql`SET LOCAL work_mem = '64MB'`);
     await refreshCardSearchFacts(tx);
     await refreshPrintingSearchFacts(tx);
     await tx.execute(sql`SET LOCAL enable_nestloop TO DEFAULT`);
@@ -232,6 +234,7 @@ export async function refreshSearchFacts(db: Db): Promise<void> {
 export async function refreshCheapestUsd(db: Db): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.execute(sql`SET LOCAL enable_nestloop = off`);
+    await tx.execute(sql`SET LOCAL work_mem = '64MB'`);
     await tx.execute(sql`
       WITH cheapest AS (
         ${cheapestPrintingIds}

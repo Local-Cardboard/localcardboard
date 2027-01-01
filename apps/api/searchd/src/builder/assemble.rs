@@ -40,19 +40,22 @@ pub(super) fn rank_by_key<K: Ord>(n: usize, key: impl Fn(usize) -> K) -> Vec<u32
 }
 
 pub fn string_flags(bytes: &[u8], off: &[u32]) -> Vec<u8> {
-    let texts = off.windows(2).map(|w| &bytes[w[0] as usize..w[1] as usize]);
-    texts
-        .map(|text| {
-            let s = std::str::from_utf8(text).unwrap_or_default();
-            let mut flags = 0;
-            if !s.is_ascii() {
-                flags |= STR_NOT_ASCII;
+    off.windows(2)
+        .map(|w| {
+            let text = &bytes[w[0] as usize..w[1] as usize];
+            if text.is_ascii() {
+                return 0;
             }
-            if s.contains(['\u{212a}', '\u{130}']) {
-                flags |= STR_LOWERS_TO_ASCII;
-            }
-            if s.contains('\u{2212}') {
-                flags |= STR_HOLDS_MINUS;
+            let Ok(s) = std::str::from_utf8(text) else {
+                return 0;
+            };
+            let mut flags = STR_NOT_ASCII;
+            for ch in s.chars() {
+                if matches!(ch, '\u{212a}' | '\u{130}') {
+                    flags |= STR_LOWERS_TO_ASCII;
+                } else if ch == '\u{2212}' {
+                    flags |= STR_HOLDS_MINUS;
+                }
             }
             flags
         })
@@ -266,11 +269,14 @@ pub fn assemble(
     let (number_bits, ntup_off) = numbers.into_parts();
     let string_count = str_off.len() - 1;
 
-    let Ranks {
-        name: name_rank,
-        setnum: setnum_rank,
-        artist: artist_rank,
-    } = compute_ranks(&c, &str_bytes, &str_off);
+    let (
+        Ranks {
+            name: name_rank,
+            setnum: setnum_rank,
+            artist: artist_rank,
+        },
+        cn_ids,
+    ) = compute_ranks(&c, &str_bytes, &str_off, jobs);
     c.p_name_rank = name_rank;
     c.p_setnum_rank = setnum_rank;
     c.p_artist_rank = artist_rank;
@@ -384,14 +390,6 @@ pub fn assemble(
                 card_rank = rank_by_key(card_count, |k| cards_ref[k]);
             }),
             Box::new(|| {
-                let mut cn_ids: Vec<u32> = c_ref
-                    .p_collector_number
-                    .iter()
-                    .filter(|&&id| id >= 0)
-                    .map(|&id| id as u32)
-                    .collect();
-                cn_ids.sort_unstable();
-                cn_ids.dedup();
                 let mut cn_off = Vec::with_capacity(cn_ids.len() + 1);
                 cn_off.push(0);
                 let mut cn_bytes = Vec::new();
@@ -655,6 +653,7 @@ pub fn assemble(
         &extra,
         plan,
         &mut closed.truths,
+        jobs,
     )?;
     drop(extra);
     c.closed_true = closed.truths;

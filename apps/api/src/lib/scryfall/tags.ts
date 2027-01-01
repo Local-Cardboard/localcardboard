@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { gzipLines } from "@/lib/gzip-lines";
+import { gzipLineBatches } from "@/lib/gzip-lines";
 import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem, unstorableText } from "@/lib/parse";
 import { isScryfallId, nameText, scryfallId, type BulkFileType, type TagKind } from "./shapes";
@@ -91,6 +91,84 @@ function tagLineShape(kind: TagKind) {
 
 const tagLineShapes = { function: tagLineShape("function"), art: tagLineShape("art") };
 
+const GUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const MAX_NAME_BYTES = 800;
+
+function isGuidString(value: unknown): value is string {
+  return typeof value === "string" && value.length === 36 && GUID_RE.test(value);
+}
+
+function isNameText(value: unknown, minLength: number): value is string {
+  return (
+    typeof value === "string" &&
+    value.length >= minLength &&
+    (value.length * 3 <= MAX_NAME_BYTES || Buffer.byteLength(value) <= MAX_NAME_BYTES)
+  );
+}
+
+function parseIdList(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return undefined;
+  for (let i = 0; i < value.length; i++) {
+    if (!isGuidString(value[i])) return undefined;
+  }
+  return value as string[];
+}
+
+function parseAliases(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return undefined;
+  for (let i = 0; i < value.length; i++) {
+    if (!isNameText(value[i], 0)) return undefined;
+  }
+  return value as string[];
+}
+
+// Fast-path structural check matching tagLineShape(kind) for the ~800k tagging objects;
+// any row failing a check falls back to Zod to preserve exact error paths and messages.
+function fastParseTag(kind: TagKind, value: unknown): TagRead | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const row = value as Record<string, unknown>;
+  const file = TAG_FILES[kind];
+  if (row.object !== "tag" || row.type !== file.lineType) return undefined;
+  if (!isGuidString(row.id)) return undefined;
+  if (!isNameText(row.slug, 1) || !isNameText(row.label, 1)) return undefined;
+  const description = row.description;
+  if (description !== undefined && description !== null && typeof description !== "string") {
+    return undefined;
+  }
+  const parentIds = parseIdList(row.parent_ids);
+  if (!parentIds) return undefined;
+  const childIds = parseIdList(row.child_ids);
+  if (!childIds) return undefined;
+  const aliases = parseAliases(row.aliases);
+  if (!aliases) return undefined;
+  const rawTaggings = row.taggings;
+  if (!Array.isArray(rawTaggings)) return undefined;
+  const idKey = file.taggedColumn;
+  const otherKey = kind === "function" ? "illustration_id" : "oracle_id";
+  const taggings = new Array<string>(rawTaggings.length);
+  for (let i = 0; i < rawTaggings.length; i++) {
+    const entry = rawTaggings[i] as Record<string, unknown> | null;
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return undefined;
+    const tid = entry[idKey];
+    const other = entry[otherKey];
+    if (!isGuidString(tid) || (other !== undefined && other !== null)) return undefined;
+    taggings[i] = tid;
+  }
+  return {
+    id: row.id.toLowerCase(),
+    kind,
+    slug: row.slug,
+    label: row.label,
+    aliases,
+    description: description ?? null,
+    parentIds,
+    childIds,
+    taggings,
+  };
+}
+
 type TagLineResult = { tag: TagRead } | { odd: Omit<OddRecord, "file"> };
 
 function processTagLine(kind: TagKind, line: string, lineNumber: number): TagLineResult {
@@ -100,18 +178,21 @@ function processTagLine(kind: TagKind, line: string, lineNumber: number): TagLin
   } catch {
     return { odd: { line: lineNumber, problem: "not valid JSON" } };
   }
-  const result = tagLineShapes[kind].safeParse(value);
-  if (!result.success) {
-    const rawId = (value as { id?: unknown } | null)?.id;
-    return {
-      odd: {
-        line: lineNumber,
-        ...(isScryfallId(rawId) ? { id: rawId } : {}),
-        problem: describeProblem(result.error),
-      },
-    };
+  let tag = fastParseTag(kind, value);
+  if (!tag) {
+    const result = tagLineShapes[kind].safeParse(value);
+    if (!result.success) {
+      const rawId = (value as { id?: unknown } | null)?.id;
+      return {
+        odd: {
+          line: lineNumber,
+          ...(isScryfallId(rawId) ? { id: rawId } : {}),
+          problem: describeProblem(result.error),
+        },
+      };
+    }
+    tag = result.data;
   }
-  const tag = result.data;
   const { id, slug, label, aliases, description } = tag;
   const problem = unstorableText({ slug, label, aliases, description });
   return problem ? { odd: { line: lineNumber, id, problem } } : { tag };
@@ -178,29 +259,31 @@ export async function* readTags(
 ): AsyncGenerator<TagRead> {
   const file = fileName(path);
   const odd = (record: Omit<OddRecord, "file">) => tally.skip({ file, ...record });
-  const lines = gzipLines(path);
-  for await (const line of lines) {
-    if (line.trim() === "") continue;
-    tally.lines += 1;
-    // Scryfall's Tags page says "a JSON array of tag objects"; the files are JSON
-    // Lines, as its bulk-data page says (research note §2).
-    if (tally.lines === 1 && line.trimStart().startsWith("[")) {
-      throw new Error(
-        `${file} is a JSON array, not one tag per line: Scryfall has changed the format`,
-      );
+  for await (const batch of gzipLineBatches(path)) {
+    for (let i = 0; i < batch.length; i++) {
+      const line = batch[i]!;
+      if (line.trim() === "") continue;
+      tally.lines += 1;
+      // Scryfall's Tags page says "a JSON array of tag objects"; the files are JSON
+      // Lines, as its bulk-data page says (research note §2).
+      if (tally.lines === 1 && line.trimStart().startsWith("[")) {
+        throw new Error(
+          `${file} is a JSON array, not one tag per line: Scryfall has changed the format`,
+        );
+      }
+      const result = processTagLine(kind, line, tally.lines);
+      if ("odd" in result) {
+        odd(result.odd);
+        continue;
+      }
+      const first = tally.lineOf(result.tag.id);
+      if (first !== undefined) {
+        odd({ line: tally.lines, id: result.tag.id, problem: `tag ID also on line ${first}` });
+        continue;
+      }
+      tally.count(result.tag, file, tally.lines);
+      yield result.tag;
     }
-    const result = processTagLine(kind, line, tally.lines);
-    if ("odd" in result) {
-      odd(result.odd);
-      continue;
-    }
-    const first = tally.lineOf(result.tag.id);
-    if (first !== undefined) {
-      odd({ line: tally.lines, id: result.tag.id, problem: `tag ID also on line ${first}` });
-      continue;
-    }
-    tally.count(result.tag, file, tally.lines);
-    yield result.tag;
   }
   if (!tally.anyRead) {
     throw new Error(`${file} holds no tags, so Scryfall may have changed the format`);

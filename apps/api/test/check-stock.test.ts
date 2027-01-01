@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import childProcess from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
@@ -8,10 +9,11 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { checkStock } from "@/tools/check-stock";
+import { checkStock, systemdImportService } from "@/tools/check-stock";
 import { sendStockAlerts } from "@/tools/send-stock-alerts";
 import { connectForImport } from "@/db/import-client";
 import { rows } from "@/db/query";
@@ -44,14 +46,20 @@ afterEach(() => {
 
 const downtown = "test-downtown";
 const midtown = "test-midtown";
-const downtownImport = "lcb-import-test-downtown.service";
+const downtownImport = "lcb-import@test-downtown.service";
 const morning = "2026-11-01T12:01:00Z";
 const settings = (slug = downtown, now = morning) => ({
   slug,
   firstDay: "2026-11-01",
   directory,
   now: new Date(now),
-  service: (unit: string) => services.get(unit) ?? "unavailable",
+  service: (...units: string[]) => {
+    for (const unit of units) {
+      const state = services.get(unit);
+      if (state && state !== "unavailable") return state;
+    }
+    return "unavailable";
+  },
 });
 const check = (slug = downtown, now = morning) => checkStock(database.db, settings(slug, now));
 const events = (slug = downtown) => {
@@ -230,6 +238,7 @@ it("a running import hides neither a missing nor a stale delivery", async () => 
 });
 
 it("only the shop's own running import can hold an unconfirmed save open", async () => {
+  services.set("lcb-import@test-midtown.service", "running");
   services.set("lcb-import-test-midtown.service", "running");
   await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
   expect((await check()).issue).toBe("unconfirmed");
@@ -241,6 +250,98 @@ it("only the shop's own running import can hold an unconfirmed save open", async
   await publish("a");
   expect((await check()).issue).toBeNull();
   expect(events()).toHaveLength(2);
+});
+
+it("checks the templated import unit first with fallback to the legacy unit name", async () => {
+  await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
+  const queried: string[][] = [];
+  const checkWith = () =>
+    checkStock(database.db, {
+      ...settings(),
+      service: (...units) => {
+        queried.push(units);
+        return settings().service(...units);
+      },
+    });
+  services.set("lcb-import-test-downtown.service", "running");
+  expect((await checkWith()).issue).toBe("publishing");
+  expect(queried).toEqual([
+    ["lcb-import@test-downtown.service", "lcb-import-test-downtown.service"],
+  ]);
+
+  services.set("lcb-import-test-downtown.service", "failed");
+  expect((await checkWith()).issue).toBe("failed-refresh");
+
+  services.set(downtownImport, "running");
+  expect((await checkWith()).issue).toBe("publishing");
+
+  services.set(downtownImport, "failed");
+  services.set("lcb-import-test-downtown.service", "running");
+  expect((await checkWith()).issue).toBe("failed-refresh");
+});
+
+it("queries multiple import units in a single systemctl show call", () => {
+  const calls: unknown[][] = [];
+  const before = childProcess.spawnSync;
+  const mockSpawn = (stdout: string, status: number | null = 0) => {
+    childProcess.spawnSync = ((...args: unknown[]) => {
+      calls.push(args);
+      return { status, stdout } as never;
+    }) as never;
+    syncBuiltinESMExports();
+  };
+  try {
+    mockSpawn("inactive\n\nactivating\n");
+    expect(systemdImportService("lcb-import@shop.service", "lcb-import-shop.service")).toBe(
+      "running",
+    );
+    expect(calls).toEqual([
+      [
+        "/usr/bin/systemctl",
+        [
+          "show",
+          "--property=ActiveState",
+          "--value",
+          "lcb-import@shop.service",
+          "lcb-import-shop.service",
+        ],
+        { encoding: "utf8", timeout: 2_000 },
+      ],
+    ]);
+
+    mockSpawn("activating\n\nfailed\n");
+    expect(systemdImportService("lcb-import@shop.service", "lcb-import-shop.service")).toBe(
+      "running",
+    );
+
+    mockSpawn("failed\n\nactivating\n");
+    expect(systemdImportService("lcb-import@shop.service", "lcb-import-shop.service")).toBe(
+      "failed",
+    );
+
+    mockSpawn("inactive\n\nfailed\n");
+    expect(systemdImportService("lcb-import@shop.service", "lcb-import-shop.service")).toBe(
+      "failed",
+    );
+
+    mockSpawn("failed\n\ninactive\n");
+    expect(systemdImportService("lcb-import@shop.service", "lcb-import-shop.service")).toBe(
+      "failed",
+    );
+
+    mockSpawn("inactive\n\ninactive\n");
+    expect(systemdImportService("lcb-import@shop.service", "lcb-import-shop.service")).toBe(
+      "unavailable",
+    );
+
+    mockSpawn("activating\n\ninactive\n", 1);
+    expect(systemdImportService("lcb-import@shop.service", "lcb-import-shop.service")).toBe(
+      "unavailable",
+    );
+  } finally {
+    childProcess.spawnSync = before;
+    syncBuiltinESMExports();
+  }
 });
 
 it("alerts once a running import has waited a whole check interval since its save", async () => {

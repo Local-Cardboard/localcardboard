@@ -50,6 +50,7 @@ export async function applyPrices(
   tx: Db,
   options: ApplyPricesOptions,
 ): Promise<Omit<PriceCounts, "cardRun" | "readAgain">> {
+  await tx.execute(sql`SET LOCAL work_mem = '64MB'`);
   const beforeFresh = await readSearchFactsFreshness(tx, { lock: true });
   const date = sql`${options.date}::date`;
   const stagedPrices = sql.identifier(PRICE_STAGING.prices.name);
@@ -104,18 +105,24 @@ export async function applyPrices(
 
   const match = sql`t.scryfall_id = g.scryfall_id AND t.provider = ${PROVIDER} AND t.finish = g.finish
                     AND g.on_printing AND g.variants = 1`;
-  const changed = await countChanged(
+  const [updated] = await rows<{ changed: number; redated: number }>(
     tx,
-    sql`UPDATE card_price t SET price = g.price, price_date = ${date}, updated_at = now()
-        FROM mtgjson_price_grouped g
-        WHERE ${match} AND t.price <> g.price AND t.price_date <= ${date} RETURNING 1`,
+    sql`WITH updated AS (
+          UPDATE card_price t
+          SET price = g.price,
+              price_date = ${date},
+              updated_at = CASE WHEN t.price <> g.price THEN now() ELSE t.updated_at END
+          FROM mtgjson_price_grouped g
+          WHERE ${match}
+            AND ((t.price <> g.price AND t.price_date <= ${date})
+                 OR (t.price = g.price AND t.price_date < ${date}))
+          RETURNING old.price <> new.price AS price_changed
+        )
+        SELECT count(*) FILTER (WHERE price_changed)::int AS changed,
+               count(*) FILTER (WHERE NOT price_changed)::int AS redated
+        FROM updated`,
   );
-  const redated = await countChanged(
-    tx,
-    sql`UPDATE card_price t SET price_date = ${date}
-        FROM mtgjson_price_grouped g
-        WHERE ${match} AND t.price = g.price AND t.price_date < ${date} RETURNING 1`,
-  );
+  const { changed, redated } = updated!;
   const added = await countChanged(
     tx,
     sql`INSERT INTO card_price (scryfall_id, provider, finish, price, currency, price_date)

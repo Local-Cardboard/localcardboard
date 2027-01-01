@@ -1,0 +1,17 @@
+# Notifies the alert receiver immediately when a Local Cardboard systemd unit fails.
+# Triggered via OnFailure=lcb-notify-failure@%n.service; %i is the failed unit's name.
+[Unit]
+Description=Notify failure of Local Cardboard unit %i
+
+[Service]
+Type=oneshot
+User=lcb
+WorkingDirectory=/opt/localcardboard/current/apps/api
+# LCB_ALERT_URL is a secret. Without this file, alerts stay recorded in lcb-watchdog.
+EnvironmentFile=-/etc/lcb/alerts.env
+StateDirectory=lcb-watchdog
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/node dist/tools/notify-unit-failure.mjs %i
+TimeoutStartSec=30s
+PrivateTmp=yes
+UMask=0077

@@ -1,5 +1,5 @@
 import { hash } from "node:crypto";
-import { gzipLines } from "@/lib/gzip-lines";
+import { gzipLineBatches, gzipLines } from "@/lib/gzip-lines";
 import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem, unstorableText } from "@/lib/parse";
 import { isScryfallId, printingShape, type Printing } from "./shapes";
@@ -345,29 +345,32 @@ export async function* readPrintings(
 ): AsyncGenerator<ReadPrinting> {
   const file = fileName(path);
   const hasKnown = knownHashes !== undefined && knownHashes.size > 0;
-  for await (const line of gzipLines(path)) {
-    if (line.trim() === "") continue;
-    tally.lines += 1;
-    if (hasKnown) {
-      const matched = tryMatchKnownPrinting(line, knownHashes);
-      if (matched) {
-        const first = tally.addRead(matched.id, tally.lines, {
-          kind: "printing",
-          set: matched.set,
-          hasTcgplayerProductId: matched.hasTcgplayerProductId,
-          keywords: matched.keywords,
-        });
-        if (first) yield { id: matched.id, unchanged: true };
+  for await (const batch of gzipLineBatches(path)) {
+    for (let i = 0; i < batch.length; i++) {
+      const line = batch[i]!;
+      if (line.trim() === "") continue;
+      tally.lines += 1;
+      if (hasKnown) {
+        const matched = tryMatchKnownPrinting(line, knownHashes);
+        if (matched) {
+          const first = tally.addRead(matched.id, tally.lines, {
+            kind: "printing",
+            set: matched.set,
+            hasTcgplayerProductId: matched.hasTcgplayerProductId,
+            keywords: matched.keywords,
+          });
+          if (first) yield { id: matched.id, unchanged: true };
+          continue;
+        }
+      }
+      const result = processPrintingLine(line, tally.lines, setCodes);
+      if (result.kind === "odd") {
+        tally.addOdd({ file, ...result.odd });
         continue;
       }
+      const first = tally.addRead(result.printing.id, tally.lines, countedOf(result));
+      if (first && result.kind === "printing") yield result.printing;
     }
-    const result = processPrintingLine(line, tally.lines, setCodes);
-    if (result.kind === "odd") {
-      tally.addOdd({ file, ...result.odd });
-      continue;
-    }
-    const first = tally.addRead(result.printing.id, tally.lines, countedOf(result));
-    if (first && result.kind === "printing") yield result.printing;
   }
   await tally.settle(() => gzipLines(path), file, setCodes);
 }

@@ -1,0 +1,12 @@
+[Unit]
+Description=Run nightly Local Cardboard catalog imports before the search publish window
+
+[Timer]
+# Finishes well before the 04:30 lcb-search-publish.timer window.
+OnCalendar=*-*-* 03:30:00 America/Chicago
+AccuracySec=1min
+# Leave Persistent off. A server rebooted during the day must not run heavy nightly imports
+# during peak hours.
+
+[Install]
+WantedBy=timers.target
