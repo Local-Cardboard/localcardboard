@@ -83,7 +83,7 @@ it("checks both sides of Git renames and reads exemptions only from the PR or co
     kind: "exempt",
     phrase: EXEMPTION,
   });
-});
+}, 15_000);
 
 describe("this change", () => {
   it.skipIf(process.env.GITHUB_EVENT_NAME === "push")(

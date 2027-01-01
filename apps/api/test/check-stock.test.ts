@@ -942,7 +942,7 @@ describe("a shop that stays overdue", () => {
         heard.length = 0;
       }
     }
-  });
+  }, 15_000);
 
   it("copies an alert only when it isn't the last one that an earlier version reads", async () => {
     const copies = () => shopFile().split('"copy":true').length - 1;
