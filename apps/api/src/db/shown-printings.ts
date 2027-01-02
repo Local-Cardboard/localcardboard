@@ -1,7 +1,8 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { CardImage } from "@/lib/contract";
+import { printingImagesJsonOf } from "./image-spec";
 import { jsonObject } from "./query";
-import { cardPrinting } from "./schema";
+import { cardPrinting, cardPrintingImage } from "./schema";
 
 // Whether a printing in scope is one players see. Scryfall no longer lists a missing one.
 export function isShownPrinting(printing: {
@@ -65,33 +66,14 @@ export function shownImages(images: CardImage[] | null): CardImage[] {
   return images?.filter(isShownImage) ?? [];
 }
 
-// Detoasts card_printing.data once via jsonb_to_record, short-circuiting single-face and
-// shared-image printings without expanding a single-element jsonb array.
-export const printingImagesJson = sql`(
-  SELECT CASE
-    WHEN images.image_uris->>'grid' IS NOT NULL
-      THEN json_build_array(json_build_object(
-        'face', 0,
-        'name', ${cardPrinting.name},
-        'urls', json_build_object(
-          'thumb', images.image_uris->'thumb',
-          'grid', images.image_uris->'grid',
-          'display', images.image_uris->'display'
-        )
-      ))
-    ELSE (
-      SELECT json_agg(json_build_object(
-        'face', position - 1,
-        'name', COALESCE(NULLIF(part->>'name', ''), ${cardPrinting.name}),
-        'urls', json_build_object('thumb', uris->'thumb', 'grid', uris->'grid', 'display', uris->'display')
-      ) ORDER BY position)
-      FROM jsonb_array_elements(NULLIF(images.card_faces, 'null'::jsonb)) WITH ORDINALITY AS pictures(part, position)
-      CROSS JOIN LATERAL (SELECT part->'image_uris' AS uris OFFSET 0) links
-      WHERE uris->>'grid' IS NOT NULL
-    )
-  END
-  FROM jsonb_to_record(${cardPrinting.data}) AS images(image_uris jsonb, card_faces jsonb)
-)`;
+// Zero-TOAST when card_printing_image.image_spec is populated; falls back to a single
+// jsonb_to_record(card_printing.data) pass when unbackfilled or non-standard.
+export const printingImagesJson = printingImagesJsonOf({
+  scryfallId: cardPrinting.scryfallId,
+  name: cardPrinting.name,
+  imageSpec: cardPrintingImage.imageSpec,
+  data: cardPrinting.data,
+});
 
 type Lookups<T> = { [K in keyof T]-?: T[K] extends object ? Lookups<T[K]> : SQL };
 
@@ -116,7 +98,9 @@ const shownFieldsJson = jsonObject(SHOWN_FIELDS);
 export function shownPrintingJson(printingId: SQL): SQL {
   return sql`(
     SELECT ${shownFieldsJson}::text
-    FROM ${cardPrinting} WHERE ${cardPrinting.scryfallId} = ${printingId} AND ${isShown}
+    FROM ${cardPrinting}
+    LEFT JOIN ${cardPrintingImage} ON ${cardPrintingImage.scryfallId} = ${cardPrinting.scryfallId}
+    WHERE ${cardPrinting.scryfallId} = ${printingId} AND ${isShown}
   )`;
 }
 

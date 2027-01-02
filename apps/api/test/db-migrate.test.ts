@@ -6,7 +6,7 @@ import postgres from "postgres";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { CARD_NAME_INDEX_VERSION, cardName, rebuildCardNameIndex } from "@/db/card-names";
 import { importRunLock } from "@/db/import-run";
-import { cardNameIndex } from "@/db/schema";
+import { cardNameIndex, cardPrintingImage } from "@/db/schema";
 import { SCRYFALL_SOURCE } from "@/db/scryfall";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { loadPrintings, searchLine } from "./search-fixtures";
@@ -168,6 +168,45 @@ it.skipIf(!hasRealPostgres)(
         await importing.end();
         await migration?.catch(() => {});
       }
+    }),
+);
+
+it.skipIf(!hasRealPostgres)(
+  "db:migrate backfills missing card_printing_image rows and leaves populated ones alone",
+  { timeout: 25_000 },
+  () =>
+    withPrinting(async (database) => {
+      await database.rows(sql`VACUUM card_printing`);
+      await database.rows(sql`DELETE FROM ${cardPrintingImage}`);
+      expect(await database.rows(sql`SELECT * FROM ${cardPrintingImage}`)).toEqual([]);
+
+      runMigrate();
+      const [filled] = await database.rows<{
+        image_spec: string | null;
+        set_name: string | null;
+        writer: string;
+      }>(
+        sql`SELECT ${cardPrintingImage.imageSpec} AS image_spec,
+              ${cardPrintingImage.setName} AS set_name,
+              xmin::text AS writer
+            FROM ${cardPrintingImage}`,
+      );
+      expect(filled?.image_spec).toMatch(/^c:\d+$/);
+      expect(filled?.set_name).toBe("Magic 2011");
+
+      // Rerunning db:migrate leaves already-populated rows untouched.
+      runMigrate();
+      const [rerun] = await database.rows<{
+        image_spec: string | null;
+        set_name: string | null;
+        writer: string;
+      }>(
+        sql`SELECT ${cardPrintingImage.imageSpec} AS image_spec,
+              ${cardPrintingImage.setName} AS set_name,
+              xmin::text AS writer
+            FROM ${cardPrintingImage}`,
+      );
+      expect(rerun).toEqual(filled);
     }),
 );
 

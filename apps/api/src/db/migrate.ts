@@ -11,7 +11,7 @@ import { CARD_NAME_INDEX_VERSION, cardName, rebuildCardNameIndex } from "./card-
 import { importRunLock } from "./import-run";
 import { MTGJSON_SOURCE } from "./prices";
 import { rows } from "./query";
-import { cardNameIndex, cardPrinting } from "./schema";
+import { cardNameIndex, cardPrinting, cardPrintingImage } from "./schema";
 import { SCRYFALL_SOURCE } from "./scryfall";
 import { readSearchFactsFreshness, refreshSearchFacts } from "./search-facts";
 import { copyText } from "./staging";
@@ -74,6 +74,39 @@ async function backfillCardNameIndex(client: Client): Promise<void> {
     );
     if (stale) await rebuildCardNameIndex(tx, copyText(client));
   });
+}
+
+// Writes to card_printing keep card_printing_image in sync via trigger. This backfills
+// existing printings after the table is created (or if an earlier backfill was interrupted),
+// acquiring only ACCESS SHARE and ROW SHARE on card_printing so live reads and writes are
+// never blocked.
+async function backfillPrintingImages(client: Client): Promise<void> {
+  const backfilled = await drizzle({ client }).transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${importRunLock(SCRYFALL_SOURCE)})`);
+    const [{ missing } = { missing: false }] = await rows<{ missing: boolean }>(
+      tx,
+      sql`SELECT EXISTS (
+        SELECT 1 FROM ${cardPrinting} p
+        WHERE NOT EXISTS (
+          SELECT 1 FROM ${cardPrintingImage} i WHERE i.scryfall_id = p.scryfall_id
+        )
+      ) AS missing`,
+    );
+    if (!missing) return false;
+    await tx.execute(sql`
+      INSERT INTO ${cardPrintingImage} (scryfall_id, image_spec, set_name)
+      SELECT p.scryfall_id, printing_image_spec(p.data), p.data->>'set_name'
+      FROM ${cardPrinting} p
+      WHERE NOT EXISTS (
+        SELECT 1 FROM ${cardPrintingImage} i WHERE i.scryfall_id = p.scryfall_id
+      )
+      ON CONFLICT (scryfall_id) DO NOTHING
+    `);
+    return true;
+  });
+  if (backfilled) {
+    await client.query("ANALYZE public.card_printing_image");
+  }
 }
 
 // Each Scryfall and price import maintains card_search_facts and printing_search_facts.
@@ -153,6 +186,13 @@ async function main() {
     } catch (error) {
       throw new Error(
         `Migrations are committed. Printing maintenance failed. Rerun npm run db:migrate -- --retry-vacuum to retry.\n${errorMessage(disconnect ?? error)}`,
+      );
+    }
+    try {
+      await backfillPrintingImages(client);
+    } catch (error) {
+      throw new Error(
+        `Migrations are committed. Backfilling printing images failed. Rerun npm run db:migrate to retry.\n${errorMessage(disconnect ?? error)}`,
       );
     }
     try {

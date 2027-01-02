@@ -37,12 +37,16 @@ function setSymbolUrl(name: SQL, version: SQL): SQL {
   return sql`${sql.raw(`'${SET_SYMBOL_ROUTE}'`)} || ${name} || '.svg?v=' || ${version}`;
 }
 
-/** The path of our copy of a set's symbol from an already-fetched card_set.icon_svg_uri. */
-export function setSymbolPathForUri(iconSvgUri: SQL): SQL {
+/**
+ * The path of our copy of a set's symbol. Uses pre-extracted `card_set.symbol_name` when
+ * supplied, or falls back to pure-string extraction from `iconSvgUri` without POSIX regexes.
+ */
+export function setSymbolPathForUri(iconSvgUri: SQL, symbolName?: SQL): SQL {
+  const name = symbolName ?? setSymbolName(iconSvgUri);
   return sql`(
     SELECT ${setSymbolUrl(sql`${setSymbol.name}`, sql`${setSymbol.version}`)}
     FROM ${setSymbol}
-    WHERE ${setSymbol.name} = ${setSymbolName(iconSvgUri)}
+    WHERE ${setSymbol.name} = ${name}
   )`;
 }
 
@@ -51,15 +55,8 @@ export function setSymbolPath(setId: SQL): SQL {
   return sql`(
     SELECT ${setSymbolUrl(sql`${setSymbol.name}`, sql`${setSymbol.version}`)}
     FROM ${cardSet}
-    CROSS JOIN LATERAL (
-      SELECT split_part(substr(${cardSet.iconSvgUri}, ${SYMBOL_URI_PREFIX_AFTER}), '?', 1) AS file
-      WHERE starts_with(${cardSet.iconSvgUri}, ${SYMBOL_URI_PREFIX_LITERAL})
-    ) parsed
-    JOIN ${setSymbol} ON ${setSymbol.name} = left(parsed.file, -4)
+    JOIN ${setSymbol} ON ${setSymbol.name} = ${cardSet.symbolName}
     WHERE ${cardSet.scryfallId} = ${setId}
-      AND right(parsed.file, 4) = '.svg'
-      AND length(parsed.file) > 4
-      AND translate(left(parsed.file, -4), ${SYMBOL_NAME_CHARS}, '') = ''
   )`;
 }
 
@@ -77,7 +74,7 @@ export function readWantedSymbols(db: Db, { force }: { force: boolean }): Promis
   return rows<WantedSymbol>(
     db,
     sql`SELECT name, min(uri) AS uri
-        FROM (SELECT ${setSymbolName(sql`${cardSet.iconSvgUri}`)} AS name,
+        FROM (SELECT ${cardSet.symbolName} AS name,
                 ${cardSet.iconSvgUri} AS uri
               FROM ${cardSet} WHERE ${cardSet.missingSince} IS NULL) listed
         WHERE name IS DISTINCT FROM 'default' ${lacking}

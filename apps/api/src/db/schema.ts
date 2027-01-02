@@ -828,6 +828,9 @@ export const cardPrinting = pgTable(
   ],
 );
 
+// The file's name in the address Scryfall gives a set's symbol, which ends in a date.
+const SET_SYMBOL_NAME_PATTERN = "^https://svgs[.]scryfall[.]io/sets/([a-z0-9_]+)[.]svg(?:[?]|$)";
+
 // Scryfall's set list, without digital-only sets. Printings refer to sets by ID,
 // without a foreign key, so a set Scryfall hasn't listed yet can't block an import. A
 // set Scryfall drops stays, missing, and a new set may take its code; at most one set
@@ -856,6 +859,10 @@ export const cardSet = pgTable(
     iconSvgUri: text("icon_svg_uri")
       .notNull()
       .generatedAlwaysAs(sql`data->>'icon_svg_uri'`),
+    // Extracted from icon_svg_uri on write so set symbol joins avoid per-row regexes.
+    symbolName: text("symbol_name").generatedAlwaysAs(
+      sql`substring(data->>'icon_svg_uri' from '${sql.raw(SET_SYMBOL_NAME_PATTERN)}')`,
+    ),
     data: jsonb().$type<ScryfallObject>().notNull(),
     missingSince: date("missing_since", { mode: "string" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -865,6 +872,11 @@ export const cardSet = pgTable(
     uniqueIndex("card_set_current_code_idx")
       .on(table.code)
       .where(sql`${table.missingSince} IS NULL`),
+    // Lets setTypeIs("masterpiece") inside defaultPrinting probe ~18 rows via Index Only
+    // Scan instead of sequentially scanning all of card_set on every card page.
+    index("card_set_masterpiece_idx")
+      .on(table.scryfallId, table.code)
+      .where(sql`${table.setType} = 'masterpiece'`),
   ],
 );
 
@@ -941,6 +953,23 @@ export const cardPrintingHash = pgTable("card_printing_hash", {
     .references(() => cardPrinting.scryfallId, { onDelete: "cascade" }),
   setId: uuid("set_id").notNull(),
   sourceHash: text("source_hash").notNull(),
+});
+
+// Compact per-printing side data needed by card-modal printing lists and image decoders:
+// `image_spec` encodes standard Scryfall WebP URLs ("c:<ts>" for single-face,
+// "d:<ts0>[|<ts1>]" for 2-face DFCs whose face names round-trip via split_part(name, ' // '),
+// "" when a printing has no images, NULL for non-standard rows that fall back to `data`),
+// and `set_name` mirrors the printing's own `data->>'set_name'` (NULL when absent, so set
+// renames in `card_set` never diverge from the stored printing payload). Kept in a narrow 1:1
+// side table beside card_printing (synced by trigger on card_printing writes and backfilled
+// online by db:migrate) so migrating or backfilling never rewrites card_printing's packed
+// heap pages or acquires an ACCESS EXCLUSIVE lock on card_printing.
+export const cardPrintingImage = pgTable("card_printing_image", {
+  scryfallId: uuid("scryfall_id")
+    .primaryKey()
+    .references(() => cardPrinting.scryfallId, { onDelete: "cascade" }),
+  imageSpec: text("image_spec"),
+  setName: text("set_name"),
 });
 
 // The types in Scryfall's type catalogs (/catalog/card-types, supertypes, creature-types

@@ -147,6 +147,7 @@ GRANT SELECT ON
   public.shop,
   public.shop_weekly_event,
   public.card_printing,
+  public.card_printing_image,
   public.card_set,
   public.set_symbol,
   public.card_keyword,
@@ -184,6 +185,7 @@ GRANT SELECT, INSERT, UPDATE ON public.moxfield_pace TO :"api_role";
 --        * SELECT on all snapshot/search relations (already covered below)
 --    - Trigger side-effects covered:
 --        * card_printing / card_set / digital_printing / card_price -> search_facts_state
+--        * card_printing -> card_printing_image (sync_card_printing_image)
 --        * card_printing -> stock_line (card_printing_sync_stock_card_key)
 --        * stock_line -> card_printing (stock_line_set_card_key)
 --    - ZERO access to shop_click, deck_submission, moxfield_pace, card_symbol, drizzle
@@ -218,6 +220,7 @@ GRANT SELECT, INSERT, DELETE ON
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON
   public.card_printing_hash,
+  public.card_printing_image,
   public.digital_printing,
   public.card_name_index,
   public.card_name_vocab,
@@ -243,6 +246,7 @@ GRANT USAGE ON SCHEMA public TO :"publisher_role";
 
 GRANT SELECT ON
   public.card_printing,
+  public.card_printing_image,
   public.card_set,
   public.card_keyword,
   public.digital_printing,

@@ -12,8 +12,9 @@ import {
   type StoredPrinting,
 } from "@/db/card-details";
 import { nameLettersAsRead, straightQuoteMarks } from "@/db/fold";
+import { resolveImageSpecUrl } from "@/db/image-spec";
 import { AbortedError, DeadlineExceeded, isAborted, readsBefore, rows, type Db } from "@/db/query";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, cardPrintingImage } from "@/db/schema";
 import { search } from "@/db/search/engine";
 import { extraPrinting } from "@/db/search/extras";
 import { cardKey, isShown } from "@/db/shown-printings";
@@ -605,6 +606,21 @@ function extractPrintingImageMap(imageUris: unknown, faceImageUris: unknown): Pr
   return map;
 }
 
+function decodeImageSpecMap(scryfallId: string, imageSpec: string): PrintingImageMap {
+  const id = scryfallId.toLowerCase();
+  const map = new Map<number, FaceUrls>();
+  if (imageSpec === "") return map;
+  for (const face of [0, 1]) {
+    const thumb = resolveImageSpecUrl(id, imageSpec, face, "thumb");
+    const grid = resolveImageSpecUrl(id, imageSpec, face, "grid");
+    const display = resolveImageSpecUrl(id, imageSpec, face, "display");
+    if (thumb !== null && grid !== null && display !== null) {
+      map.set(face, { thumb, grid, display });
+    }
+  }
+  return map;
+}
+
 async function readPrintingImageMap(
   db: Db,
   scryfallId: string,
@@ -629,9 +645,11 @@ async function readPrintingImageMap(
     (tx) =>
       tx
         .select({
-          imageUris: sql<unknown>`${cardPrinting.data}->'image_uris'`,
+          imageSpec: cardPrintingImage.imageSpec,
+          imageUris: sql<unknown>`CASE WHEN ${cardPrintingImage.imageSpec} IS NULL THEN ${cardPrinting.data}->'image_uris' END`,
           faceImageUris: sql<unknown>`CASE
-            WHEN jsonb_typeof(${cardPrinting.data}->'card_faces') = 'array'
+            WHEN ${cardPrintingImage.imageSpec} IS NULL
+              AND jsonb_typeof(${cardPrinting.data}->'card_faces') = 'array'
             THEN (
               SELECT jsonb_agg(face->'image_uris' ORDER BY ord)
               FROM jsonb_array_elements(${cardPrinting.data}->'card_faces') WITH ORDINALITY AS faces(face, ord)
@@ -639,6 +657,10 @@ async function readPrintingImageMap(
           END`,
         })
         .from(cardPrinting)
+        .leftJoin(
+          cardPrintingImage,
+          sql`${cardPrintingImage.scryfallId} = ${cardPrinting.scryfallId}`,
+        )
         .where(sql`${cardPrinting.scryfallId} = ${scryfallId}::uuid AND ${isShown}`)
         .prepare()
         .execute(),
@@ -646,6 +668,9 @@ async function readPrintingImageMap(
   );
   const [row] = found;
   if (!row) return null;
+  if (typeof row.imageSpec === "string") {
+    return decodeImageSpecMap(scryfallId, row.imageSpec);
+  }
   return extractPrintingImageMap(row.imageUris, row.faceImageUris);
 }
 

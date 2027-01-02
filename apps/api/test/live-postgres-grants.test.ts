@@ -2037,6 +2037,11 @@ describe("deploy/live/grants.sql least-privilege enforcement", { timeout: 60_000
         "api DELETE card_printing",
       );
       await expectRefused(
+        () =>
+          database.rows(sql`DELETE FROM card_printing_image WHERE scryfall_id = ${syntheticId(1)}`),
+        "api DELETE card_printing_image",
+      );
+      await expectRefused(
         () => database.rows(sql`SELECT * FROM card_printing_hash`),
         "api SELECT card_printing_hash",
       );
@@ -2255,6 +2260,7 @@ describe("deploy/live/grants.sql least-privilege enforcement", { timeout: 60_000
     await asRole(roles.publisher, async () => {
       for (const table of [
         "card_printing",
+        "card_printing_image",
         "card_set",
         "card_keyword",
         "digital_printing",
