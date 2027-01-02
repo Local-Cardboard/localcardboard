@@ -708,9 +708,9 @@ function checkStockFiles(
       continue;
     }
 
-    let text: string;
+    let bytes: Buffer;
     try {
-      text = readFileSync(historyPath, "utf8");
+      bytes = readFileSync(historyPath);
     } catch {
       active.push({
         alert_uid: `ops:stock-file:${slug}`,
@@ -721,7 +721,7 @@ function checkStockFiles(
       continue;
     }
 
-    const history = resolveStockHistory(text, () => progress);
+    const history = resolveStockHistory(bytes, () => progress);
     const stepError = history.steps.find(
       (step): step is StockHistoryError => step instanceof StockHistoryError,
     );

@@ -1185,6 +1185,31 @@ describe("records without an ID", () => {
     return { heard, good: said.every(Boolean) };
   };
 
+  it("preserves invalid UTF-8 bytes when recording the next missed delivery", async () => {
+    const damaged = Buffer.from([0xff, 0x0a]);
+    writeFileSync(history(), damaged);
+    await expect(misses(T)).rejects.toThrow(/^line 1 of the stock alerts is not a valid record$/);
+    const after = readFileSync(history());
+    expect(after.subarray(0, damaged.length)).toEqual(damaged);
+    expect(JSON.parse(after.toString("utf8", damaged.length))).toMatchObject({
+      event: "alert",
+      issue: "missed",
+      due: "2026-11-01",
+    });
+  });
+
+  it("refuses invalid UTF-8 inside an ID without sending or closing a renamed alert", async () => {
+    const damaged = Buffer.from(text(alert(T, { id: "bad-id" })));
+    damaged[damaged.indexOf("bad-id")] = 0xff;
+    writeFileSync(history(), damaged);
+    expect(await send(1)).toEqual({ good: false, heard: [] });
+    expect(existsSync(progress())).toBe(false);
+    await expect(heals("2026-11-01T12:06:00Z")).rejects.toThrow(
+      /^line 1 of the stock alerts is not a valid record$/,
+    );
+    expect(readFileSync(history())).toEqual(damaged);
+  });
+
   it.each([
     ["no file", undefined],
     ["nothing", ""],
@@ -1372,6 +1397,41 @@ describe("records without an ID", () => {
       ]);
     },
   );
+
+  it.each([0, 2])(
+    "keeps the last alert and its recovery together after removing a closed pair and damage at offset %i",
+    async (offset) => {
+      const rows: (object | string)[] = [...pairs(1), alert()];
+      rows.splice(offset, 0, "{");
+      write(...rows);
+      await heals("2026-11-01T12:06:00Z");
+      // The first three lines are the damage and the closed pair, in either order.
+      const remaining = readFileSync(history(), "utf8").split("\n").slice(3);
+      writeFileSync(history(), remaining.join("\n"));
+      expect(await send(4)).toEqual({ good: true, heard: ["+" + plus(2), "-" + plus(2)] });
+    },
+  );
+
+  it("recounts the old alerts when a damaged line is restored instead of removed", async () => {
+    write(...pairs(1), "{", alert());
+    await heals("2026-11-01T12:06:00Z");
+    const repaired = readFileSync(history(), "utf8").replace(
+      "{\n",
+      text(alert(T, { id: "restored" })),
+    );
+    writeFileSync(history(), repaired);
+    await heals("2026-11-01T12:11:00Z");
+    const { heard, good } = await send(9);
+    expect(good).toBe(true);
+    expect(heard).toEqual([
+      "+" + T,
+      "-" + T,
+      "+restored",
+      "+" + plus(3),
+      "-restored",
+      "-" + plus(3),
+    ]);
+  });
 
   it("keeps no basis past a damaged line, which may hide a time, and closes right once repaired", async () => {
     write(alert(), "{", alert());

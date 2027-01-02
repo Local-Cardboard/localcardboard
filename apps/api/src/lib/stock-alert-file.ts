@@ -60,12 +60,19 @@ const stockAlertRecord = z
     // The ID of the one alert that a recovery closes. An older version wrote none.
     closes: name.optional(),
     legacyBasis: legacyBasis.optional(),
+    // Across a damaged line the old IDs are provisional. Use these rows only if
+    // deleting closed pairs left an exact suffix ending at this recovery's alert.
+    legacyPairs: z.array(legacyRow).min(3).refine(isBasis).refine(endsWithOpenAlert).optional(),
     // For an earlier version, if the server goes back to it: an alert again, right before its recovery,
     // or a recovery of an alert that only that version may have left open.
     copy: z.literal(true).optional(),
   })
   .refine(({ event, closes }) => event === "recovery" || closes === undefined)
   .refine(({ event, id, closes, copy }) => !copy || (id && (event === "alert" || closes)))
+  .refine(
+    ({ source, closes, legacyPairs }) =>
+      !legacyPairs || (legacyPairs.at(-1)?.name === closes && legacyPairs[0]?.source === source),
+  )
   .refine(({ source, closes, legacyBasis: basis }) => {
     if (!basis) return true;
     const named = basis.rows.findIndex((row) => row.id === undefined && row.name === closes);
@@ -141,6 +148,19 @@ function longestBasis(bases: LegacyRow[][]) {
   return { rows: longest, agree: ends.length === 0, shared };
 }
 
+// Complete alert/recovery pairs from one shop followed by its last, still open alert.
+function endsWithOpenAlert(basis: LegacyRow[]) {
+  return (
+    basis.length % 2 === 1 &&
+    basis.every(
+      ({ event, source, closes }, n) =>
+        event === (n % 2 ? "recovery" : "alert") &&
+        source === basis[0]!.source &&
+        closes === undefined,
+    )
+  );
+}
+
 // Finds the records of `basis` that a file still has, in order. Returns each one's place, or
 // undefined for one that could be any of several or isn't there. Copies with an ID of their own go
 // by it wherever they were.
@@ -161,15 +181,11 @@ function placesIn(basis: LegacyRow[], left: StoredRecord[]) {
   // time can't be told apart. If just the end is left, up to the alert that is still open, then the
   // closed ones before it were deleted: the open one is the one that someone still has to hear of.
   const from = known.length - wanted.length;
-  const byTurns =
-    basis.length % 2 === 1 &&
-    basis.every(
-      ({ event, source, closes }, n) =>
-        event === (n % 2 ? "recovery" : "alert") &&
-        source === basis[0]!.source &&
-        closes === undefined,
-    );
-  if (byTurns && from % 2 === 0 && wanted.every((facts, n) => facts === known[from + n]))
+  if (
+    endsWithOpenAlert(basis) &&
+    from % 2 === 0 &&
+    wanted.every((facts, n) => facts === known[from + n])
+  )
     return wanted.map((_, n) => from + n);
   return wanted.map((_, n) =>
     first[n] === last[n] || left[n]!.id !== undefined ? first[n] : undefined,
@@ -184,16 +200,41 @@ interface Line {
   trouble?: Trouble;
 }
 
-function readLines(history: string) {
+// A repaired line can change the timestamps assigned to every subsequent alert.
+// Only restore the old IDs when the missing rows are exactly whole closed pairs.
+function restorePairs(lines: Line[], record: StoredRecord) {
+  const rows = record.legacyPairs;
+  if (!rows) return;
+  const count = lines.findLastIndex(({ stored }) => stored && !stored.copy && !stored.id) + 1;
+  const removed = rows.length - count;
+  if (!count || removed <= 0 || removed % 2 !== 0) return;
+  for (let i = 0; i < count; i++) {
+    const { stored } = lines[i]!;
+    if (!stored || factsOf(stored) !== factsOf(rows[removed + i]!)) return;
+  }
+  record.legacyBasis = { version: 1, rows, opening: rows.length - 1 };
+}
+
+function readLines(history: Buffer) {
+  // A replacement character in an otherwise valid JSON string could change an alert's ID.
+  // Decode each line separately so a damaged one cannot hide later deliveries.
+  const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const lines: Line[] = [];
-  for (const [n, text] of history.split("\n").entries()) {
-    if (!text.trim()) continue;
-    const line: Line = { number: n + 1 };
+  let start = 0;
+  for (let number = 1; start < history.length; number++) {
+    const newline = history.indexOf(0x0a, start);
+    const end = newline < 0 ? history.length : newline;
+    const bytes = history.subarray(start, end);
+    start = end + 1;
+    const line: Line = { number };
     try {
+      const text = utf8.decode(bytes);
+      if (!text.trim()) continue;
       line.stored = stockAlertRecord.parse(JSON.parse(text));
     } catch {
       line.trouble = "invalid";
     }
+    if (line.stored?.legacyPairs) restorePairs(lines, line.stored);
     lines.push(line);
   }
   return lines;
@@ -322,6 +363,8 @@ interface Identified {
   basis?: LegacyRow[];
   // What a recovery of one of its alerts takes along.
   binding?: LegacyRow[];
+  // An older version's closed pairs and final alert, even across a damaged line.
+  pairs?: LegacyRow[];
   // Whether the history has the basis already.
   recorded: boolean;
   // The first line with a basis that another one contradicts.
@@ -375,7 +418,15 @@ function identify(
   const now = basisOf(lines);
   const longer = now && now.length > (basis?.length ?? 0) ? now : basis;
   const recorded = kept.some(({ length }) => length === longer?.length);
-  return { gone: [], basis: longer, binding: longer, recorded };
+  // Damage can hide a time, so keep only the intact prefix for ordinary records.
+  // But when closing the last alert after complete pairs, preserve the same evidence
+  // placesIn needs if someone removes the damage and those pairs together.
+  const across = lines.findIndex(({ stored }) => !stored);
+  const afterDamage = across >= 0 && lines.slice(across).some(({ stored }) => stored && !stored.id);
+  const complete = afterDamage ? basisOf(readable) : undefined;
+  const pairs =
+    complete && complete.length >= 3 && endsWithOpenAlert(complete) ? complete : undefined;
+  return { gone: [], basis: longer, binding: longer, pairs, recorded };
 }
 
 type Known = Pick<StockAlert, "id" | "time" | "older">;
@@ -400,6 +451,7 @@ export interface StockHistory {
   basis?: LegacyRow[];
   // What goes with a new record: the first that can take it, or one that closes this alert.
   basisFor: (first: boolean, closes?: StockAlert) => z.infer<typeof legacyBasis> | undefined;
+  pairsFor: (closes?: StockAlert) => LegacyRow[] | undefined;
 }
 
 // The one reading of a shop's two files, for the check and the sender alike. It alone decides what
@@ -409,12 +461,12 @@ export interface StockHistory {
 // - The check goes on with every other record and then fails, unless a good record followed a line
 //   that is only damaged. The sender stops at the line. Nothing is repaired or made up.
 export function resolveStockHistory(
-  history: string,
+  history: Buffer,
   readProgress: () => StockAlertProgress | "unreadable" | undefined,
 ): StockHistory {
   const lines = readLines(history);
   const own = lines.filter(({ stored }) => !stored?.copy);
-  const { gone, basis, binding, recorded, conflict } = identify(own, readProgress);
+  const { gone, basis, binding, pairs, recorded, conflict } = identify(own, readProgress);
   const earlier = readAsEarlier(lines);
   const errorAt = (number: number, trouble: Trouble) =>
     new StockHistoryError(`line ${number} of the stock alerts ${TROUBLES[trouble]}`);
@@ -516,6 +568,7 @@ export function resolveStockHistory(
     strays: [...new Map<string, Named>([...alerts, ...earlier.alerts])]
       .filter(([uid]) => !agreed.has(uid) && !open.has(uid))
       .map(([, alert]) => alert),
+    pairsFor: (closes) => (closes?.older && pairs?.at(-1)?.name === closes.id ? pairs : undefined),
     basisFor: (first, closes) => {
       const rows = binding;
       if (!rows?.length) return undefined;
@@ -530,8 +583,8 @@ export function resolveStockHistory(
 }
 
 // Survives a power cut: the old file or the new one, and never the old one again once this returns.
-export function replaceFile(path: string, text: string) {
-  writeFileSync(path + ".next", text, { mode: 0o600, flush: true });
+export function replaceFile(path: string, contents: string | Buffer) {
+  writeFileSync(path + ".next", contents, { mode: 0o600, flush: true });
   renameSync(path + ".next", path);
   const directory = openSync(dirname(path), "r");
   try {

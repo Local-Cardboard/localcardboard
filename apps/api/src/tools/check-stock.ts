@@ -148,8 +148,8 @@ export async function checkStock(db: Db, window: StockCheck) {
     const issue = rejected ? "failed-save" : missed ? "missed" : unconfirmed ? unpublished : null;
     const status = { source, checkedAt: now, ...times, issue };
 
-    const history = existsSync(file) ? readFileSync(file, "utf8") : "";
-    const { closesNext, strays, lastCheckedAt, failure, basisFor, ...recorded } =
+    const history = existsSync(file) ? readFileSync(file) : Buffer.alloc(0);
+    const { closesNext, strays, lastCheckedAt, failure, basisFor, pairsFor, ...recorded } =
       resolveStockHistory(history, () =>
         readProgress(join(window.directory, window.slug + ".sent.json")),
       );
@@ -174,7 +174,7 @@ export async function checkStock(db: Db, window: StockCheck) {
       const closed = open.find(({ id }) => id === record.closes);
       const legacyBasis = basisFor(!kept, closed);
       kept ||= legacyBasis !== undefined;
-      return { closed, record: { ...record, legacyBasis } };
+      return { closed, record: { ...record, legacyBasis, legacyPairs: pairsFor(closed) } };
     });
     // An earlier version closes the last alert it read, so each one goes right before its recovery.
     let next = closesNext;
@@ -193,7 +193,8 @@ export async function checkStock(db: Db, window: StockCheck) {
       }
     if (added.length > 0) {
       const lines = added.map((record) => JSON.stringify(record) + "\n").join("");
-      replaceFile(file, (/[^\n]$/.test(history) ? history + "\n" : history) + lines);
+      const separator = history.length && history.at(-1) !== 0x0a ? "\n" : "";
+      replaceFile(file, Buffer.concat([history, Buffer.from(separator + lines)]));
     }
     // Someone has to look at the file, though this check's own record is safe in it by now.
     if (failure) throw failure;

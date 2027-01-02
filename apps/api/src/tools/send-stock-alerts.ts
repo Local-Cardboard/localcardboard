@@ -106,8 +106,8 @@ async function sendNext(slug: string, url: string, { directory, now, send }: Sen
   const progress: StockAlertProgress = existsSync(progressFile)
     ? stockAlertProgress.parse(JSON.parse(readFileSync(progressFile, "utf8")))
     : { sentThrough: null, triedAt: null, failures: 0 };
-  const text = readFileSync(join(directory, slug + ".jsonl"), "utf8");
-  const history = resolveStockHistory(text, () => progress);
+  const bytes = readFileSync(join(directory, slug + ".jsonl"));
+  const history = resolveStockHistory(bytes, () => progress);
   const accepted = sentRecords(history, progress);
   const notice = nextNotice(history, accepted);
   if (!notice) return;
