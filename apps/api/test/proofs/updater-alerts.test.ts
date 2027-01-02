@@ -180,13 +180,21 @@ describe.runIf(hasRealPostgres)("a run of the migrations", () => {
       // DATABASE_URL already has a worker suffix. Start from the run's base.
       const run = inject("testDatabase");
       if (run.kind === "pglite") throw new Error("This proof needs Postgres");
-      const url = migrationProofDatabaseUrl(run.url);
-      const name = databaseName(new URL(url));
       const server = postgres(base, { max: 1, onnotice: () => {} });
-      let created = false;
+      let created: string | undefined;
       try {
+        const prefix = databaseName(new URL(run.url)) + "_w";
+        const occupied = await server<{ datname: string }[]>`
+          SELECT datname FROM pg_database WHERE starts_with(datname, ${prefix})`;
+        const url = migrationProofDatabaseUrl(
+          run.url,
+          occupied.map(({ datname }) => datname),
+        );
+        const name = databaseName(new URL(url));
         await server`CREATE DATABASE ${server.identifier(name)}`;
-        created = true;
+        created = name;
+        if (!name.endsWith("_w00"))
+          await server`COMMENT ON DATABASE ${server.identifier(name)} IS 'Local Cardboard migration proof'`;
         await server`ALTER DATABASE ${server.identifier(name)} SET synchronous_commit = on`;
         await server`ALTER DATABASE ${server.identifier(name)} SET jit = off`;
         await onDatabase(url, async (client, migrationsFolder, folder) => {
@@ -235,7 +243,7 @@ describe.runIf(hasRealPostgres)("a run of the migrations", () => {
       } finally {
         try {
           // Only drop the database this proof created, never one that was already there.
-          if (created) await dropDatabase(server, name);
+          if (created) await dropDatabase(server, created);
         } finally {
           await server.end();
         }

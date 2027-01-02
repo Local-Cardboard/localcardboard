@@ -108,9 +108,17 @@ function templateUrl(base: string): string {
 }
 
 // The template takes 0 and Vitest numbers workers from 1 without leading
-// zeroes. The numeric suffix lets dropWorkerDatabases reclaim an interrupted proof.
-export function migrationProofDatabaseUrl(base: string): string {
-  return workerDatabaseUrl(base, "00");
+// zeroes. A 60-byte base has room for only one more byte after "_w".
+// Leave an unmarked database alone, even if a proof died before marking it.
+const shortProofIds = ["m", "p"];
+
+export function migrationProofDatabaseUrl(base: string, occupied: string[] = []): string {
+  const prefix = databaseName(new URL(base)) + "_w";
+  if (Buffer.byteLength(prefix + "00") <= MAX_DATABASE_NAME_BYTES)
+    return workerDatabaseUrl(base, "00");
+  const free = shortProofIds.find((id) => !occupied.includes(prefix + id));
+  if (!free) throw new Error("Both migration proof database names are in use.");
+  return workerDatabaseUrl(base, free);
 }
 
 export function templateDatabaseName(base: string): string {
@@ -178,11 +186,22 @@ async function migrateTemplate(base: string, root: string): Promise<void> {
 // Drops this base's worker databases, an earlier run's that was killed midway too.
 async function dropWorkerDatabases(base: string): Promise<void> {
   const prefix = `${databaseName(new URL(base))}_w`;
+  const shortProof = Buffer.byteLength(prefix) === MAX_DATABASE_NAME_BYTES - 1;
   await onBase(base, async (sql) => {
     const named = await sql<{ datname: string }[]>`
       SELECT datname FROM pg_database WHERE starts_with(datname, ${prefix})`;
-    const stale = named.filter(({ datname }) => /^\d+$/.test(datname.slice(prefix.length)));
-    for (const { datname } of stale) await dropDatabase(sql, datname);
+    for (const { datname } of named) {
+      if (/^\d+$/.test(datname.slice(prefix.length))) await dropDatabase(sql, datname);
+      // Non-numeric names aren't reserved for workers. Only reclaim a proof
+      // created by this role and marked by the migration test.
+      else if (shortProof && shortProofIds.includes(datname.slice(prefix.length))) {
+        const [owned] = await sql`
+          SELECT 1 FROM pg_database WHERE datname = ${datname}
+            AND pg_get_userbyid(datdba) = current_user
+            AND shobj_description(oid, 'pg_database') = 'Local Cardboard migration proof'`;
+        if (owned) await dropDatabase(sql, datname);
+      }
+    }
   });
 }
 

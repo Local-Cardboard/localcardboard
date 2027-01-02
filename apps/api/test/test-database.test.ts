@@ -161,6 +161,22 @@ describe("staleTestDatabases", () => {
   });
 });
 
+describe("migrationProofDatabaseUrl", () => {
+  it.each(["a".repeat(60), "é".repeat(30)])(
+    "keeps the proof separate from workers for the 60-byte base %s",
+    (name) => {
+      const base = `postgresql:///other?database=${encodeURIComponent(name)}&application_name=test`;
+      const url = new URL(migrationProofDatabaseUrl(base));
+      expect(databaseName(url)).toBe(name + "_wm");
+      expect(Buffer.byteLength(databaseName(url))).toBe(63);
+      expect(url.search).toBe("?application_name=test");
+      const alternative = migrationProofDatabaseUrl(base, [name + "_wm"]);
+      expect(databaseName(new URL(alternative))).toBe(name + "_wp");
+      expect(() => migrationProofDatabaseUrl(base, [name + "_wm", name + "_wp"])).toThrow("in use");
+    },
+  );
+});
+
 describe("cachedTemplateDatabaseName", () => {
   it("changes when a migration is added, edited or renamed, and fits Postgres's name limit", () => {
     const root = temporaryFolder("lcb-tpl-digest-");
@@ -191,6 +207,7 @@ describe("cachedTemplateDatabaseName", () => {
     writeFileSync(join(firstMigration, "migration.sql"), "CREATE TABLE a (id int);\n");
 
     const databases = new Set<string>(["postgres", "template1"]);
+    const marked = new Set<string>();
     let migrations = 0;
     let failMigration = false;
     let renameError = "";
@@ -198,7 +215,9 @@ describe("cachedTemplateDatabaseName", () => {
       const query = async (text: TemplateStringsArray, ...values: string[]) => {
         const sqlText = text.join("?").replaceAll(/\s+/g, " ").trim();
         if (sqlText.startsWith("SELECT 1 FROM pg_database WHERE datname =")) {
-          return databases.has(values[0]!) ? [{ "?column?": 1 }] : [];
+          const name = values[0]!;
+          if (sqlText.includes("shobj_description") && !marked.has(name)) return [];
+          return databases.has(name) ? [{ "?column?": 1 }] : [];
         }
         if (sqlText.startsWith("SELECT datname FROM pg_database WHERE starts_with")) {
           return [...databases]
@@ -223,6 +242,7 @@ describe("cachedTemplateDatabaseName", () => {
         }
         if (sqlText.startsWith("DROP DATABASE IF EXISTS")) {
           databases.delete(values[0]!);
+          marked.delete(values[0]!);
           return [];
         }
         return [];
@@ -283,6 +303,30 @@ describe("cachedTemplateDatabaseName", () => {
       expect(process.env.LCB_TEST_TEMPLATE_DB).toBe(cached1);
       await teardown2?.();
       expect(process.env.LCB_TEST_TEMPLATE_DB).toBe(beforeEnv);
+
+      // The proof and a pre-existing database share the worker prefix.
+      // Repeated setup and teardown must clean up only the marked one.
+      for (const name of ["a".repeat(60), "é".repeat(30)]) {
+        const url = "postgresql:///" + encodeURIComponent(name);
+        const project = {
+          ...testProject,
+          getProvidedContext: () => ({ testDatabase: { kind: "given", url } }),
+        } as unknown as TestProject;
+        const existing = name + "_wm";
+        databases.add(existing);
+        const proof = databaseName(new URL(migrationProofDatabaseUrl(url, [...databases])));
+        for (let attempt = 0; attempt < 2; attempt++) {
+          databases.add(proof);
+          marked.add(proof);
+          const teardown = await setup(project);
+          expect(databases.has(proof)).toBe(false);
+          databases.add(proof);
+          marked.add(proof);
+          await teardown?.();
+          expect(databases.has(proof)).toBe(false);
+          expect(databases.has(existing)).toBe(true);
+        }
+      }
 
       // Another run made the same template first: this one uses it and drops its own copy.
       for (renameError of ["42P04", "23505"]) {
