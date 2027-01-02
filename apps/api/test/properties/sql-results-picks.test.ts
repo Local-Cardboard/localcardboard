@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { Db } from "@/db/query";
 import { hasRealPostgres } from "../db";
 import { rolledBack } from "./shops-stock-helpers";
@@ -34,7 +34,6 @@ const here = emptyCatalogue();
 // A database sorts text by its own collation unless told otherwise. This one puts letters
 // before digits, so a sort that leaves the collation out shows in any set code or number.
 async function lettersBeforeDigits(tx: Db): Promise<void> {
-  if (!hasRealPostgres) return;
   await tx.execute(sql`CREATE COLLATION letters_first
     (provider = icu, locale = 'en-US', rules = '&z<0<1<2<3<4<5<6<7<8<9')`);
   await tx.execute(sql`DROP MATERIALIZED VIEW card_name CASCADE`);
@@ -115,12 +114,22 @@ const catalogues = fc
     return { sets, printings, stock, prices };
   });
 
-const inCatalogue = <T>(catalogue: Catalogue, work: (tx: Db) => Promise<T>) =>
-  rolledBack(here.database.db, async (tx) => {
-    await lettersBeforeDigits(tx);
-    await fill(tx, catalogue);
-    return work(tx);
-  });
+// Change the collation once per property. Each generated catalogue gets its own
+// savepoint, and the outer rollback restores the schema even if an assertion fails.
+const it = test.extend<{ inCatalogue: typeof here.inCatalogue }>({
+  inCatalogue: async ({}, use) => {
+    if (!hasRealPostgres) return use(here.inCatalogue);
+    await rolledBack(here.database.db, async (schema) => {
+      await lettersBeforeDigits(schema);
+      await use((catalogue, work) =>
+        rolledBack(schema, async (tx) => {
+          await fill(tx, catalogue);
+          return work(tx);
+        }),
+      );
+    });
+  },
+});
 
 describe("the printing shown for a card", () => {
   // Searches that match every printing or some of them, each with what it matches.
@@ -130,7 +139,9 @@ describe("the printing shown for a card", () => {
     ["-is:promo", ({ promo }) => !promo],
   ];
 
-  it("is one a shop has, then the first by prefer:'s own rules, whatever the database's collation (#164, LOC-33, LOC-137, LOC-145)", async () => {
+  it("is one a shop has, then the first by prefer:'s own rules, whatever the database's collation (#164, LOC-33, LOC-137, LOC-145)", async ({
+    inCatalogue,
+  }) => {
     await fc.assert(
       fc.asyncProperty(catalogues, fc.constantFrom(...filters), async (catalogue, filter) => {
         const [text, matches] = filter;
@@ -154,7 +165,9 @@ describe("the printing shown for a card", () => {
 });
 
 describe("a search with unique:prints", () => {
-  it("shows every matching printing once, in the order asked for and whatever prefer: says (#48, #164, #895)", async () => {
+  it("shows every matching printing once, in the order asked for and whatever prefer: says (#48, #164, #895)", async ({
+    inCatalogue,
+  }) => {
     const displays = fc.record({
       prefer: fc.constantFrom(...PREFERENCES),
       direction: fc.constantFrom("asc", "desc"),
@@ -205,7 +218,9 @@ describe("a search with unique:art", () => {
   });
   const idOf = (n: number | null) => (n === null ? null : pictureIdOf(n));
 
-  it("shows two printings as one result exactly when they have the same pictures, front and back (#48)", async () => {
+  it("shows two printings as one result exactly when they have the same pictures, front and back (#48)", async ({
+    inCatalogue,
+  }) => {
     await fc.assert(
       fc.asyncProperty(
         fc.array(artSpec, { minLength: 1, maxLength: 40, size: "max" }),
@@ -286,7 +301,9 @@ describe("order:color", () => {
     name: fc.integer({ min: 10, max: 13 }),
   });
 
-  it("sorts by the shown printing's colours, then colourless cards and lands by their colour identity, then by name (#143, #895)", async () => {
+  it("sorts by the shown printing's colours, then colourless cards and lands by their colour identity, then by name (#143, #895)", async ({
+    inCatalogue,
+  }) => {
     expect(new Set(places).size).toBe(32);
     await fc.assert(
       fc.asyncProperty(
