@@ -51,7 +51,7 @@ import {
 import { onLinux } from "../linux-only";
 import { loadPrintings, searchLine, testShops } from "../search-fixtures";
 import { databaseName } from "../test-database";
-import { dropDatabase, workerDatabaseUrl } from "../worker-databases";
+import { dropDatabase, migrationProofDatabaseUrl } from "../worker-databases";
 
 const full = process.env.LCB_PROOFS === "full";
 const linux = onLinux("proofs/updater-alerts.test.ts", "the dev machine's updater");
@@ -177,11 +177,10 @@ describe.runIf(hasRealPostgres)("a run of the migrations", () => {
   it.runIf(full)(
     "is one transaction, with the history and every table in it",
     async () => {
-      // Start from the run's base so the suffix fits. Vitest pool IDs are numeric,
-      // so no worker can open the migration database, even with --maxWorkers=9.
+      // DATABASE_URL already has a worker suffix. Start from the run's base.
       const run = inject("testDatabase");
       if (run.kind === "pglite") throw new Error("This proof needs Postgres");
-      const url = workerDatabaseUrl(run.url, "m");
+      const url = migrationProofDatabaseUrl(run.url);
       const name = databaseName(new URL(url));
       const server = postgres(base, { max: 1, onnotice: () => {} });
       let created = false;

@@ -9,13 +9,19 @@ import { temporaryFolder } from "./temporary-folder";
 import {
   assertSafeTestDatabase,
   chooseTestDatabase,
+  databaseName,
   localBaseDatabaseName,
   MIGRATED_TEMPLATE_PREFIX,
   staleTestDatabases,
   type TestDatabaseChoice,
 } from "./test-database";
 import type * as WorkerDatabases from "./worker-databases";
-import { cachedTemplateDatabaseName, listedCheckouts, migrationsDigest } from "./worker-databases";
+import {
+  cachedTemplateDatabaseName,
+  listedCheckouts,
+  migrationProofDatabaseUrl,
+  migrationsDigest,
+} from "./worker-databases";
 
 const refusal = (name: string) => `never point DATABASE_URL at ${name}.`;
 
@@ -241,11 +247,12 @@ describe("cachedTemplateDatabaseName", () => {
           parallelTestRuns: () => 1,
         },
       });
+      const base = "postgresql:///lcb_test_cache_check?host=/var/run/postgresql";
       const testProject = {
         getProvidedContext: () => ({
           testDatabase: {
             kind: "local",
-            url: "postgresql:///lcb_test_cache_check?host=/var/run/postgresql",
+            url: base,
           } satisfies TestDatabaseChoice,
           allowedLocalWorkers: 4,
         }),
@@ -265,8 +272,13 @@ describe("cachedTemplateDatabaseName", () => {
       expect(process.env.LCB_TEST_TEMPLATE_DB).toBe(beforeEnv);
       expect(databases.has(cached1)).toBe(true);
 
-      // Warm hit: reuses the cached template and skips migrate().
+      // A killed proof can leave its database behind. The next run must
+      // reclaim it even when it reuses the cached template.
+      const proof = databaseName(new URL(migrationProofDatabaseUrl(base)));
+      expect(proof).toBe("lcb_test_cache_check_w00");
+      databases.add(proof);
       const teardown2 = await setup(testProject);
+      expect(databases.has(proof)).toBe(false);
       expect(migrations).toBe(1);
       expect(process.env.LCB_TEST_TEMPLATE_DB).toBe(cached1);
       await teardown2?.();

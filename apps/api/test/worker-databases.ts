@@ -107,6 +107,12 @@ function templateUrl(base: string): string {
   return workerDatabaseUrl(base, "0");
 }
 
+// The template takes 0 and Vitest numbers workers from 1 without leading
+// zeroes. The numeric suffix lets dropWorkerDatabases reclaim an interrupted proof.
+export function migrationProofDatabaseUrl(base: string): string {
+  return workerDatabaseUrl(base, "00");
+}
+
 export function templateDatabaseName(base: string): string {
   return databaseName(new URL(templateUrl(base)));
 }
