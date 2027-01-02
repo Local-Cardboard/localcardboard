@@ -5,12 +5,20 @@ import { commandArgs } from "@/lib/command-args";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
 import { isScryfall } from "@/lib/http-client/scryfall-pace";
-import { createDevAssetsHandler, defaultImageCacheDir, defaultRulingsCacheDir } from "./dev-assets";
+import {
+  createDevAssetsHandler,
+  defaultImageCacheDir,
+  defaultRulingsCacheDir,
+  directDevAssetsHandler,
+  type DirectDispatch,
+} from "./dev-assets";
 
 const HOST = "127.0.0.1";
 const ORIGIN = `http://${HOST}`;
 const DEFAULT_PORT = 3011;
 const LOCAL_ORIGIN = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/;
+const DEFAULT_IMAGE_META_CACHE_TTL_MS = 30_000;
+const DEFAULT_IMAGE_MEMORY_CACHE_BYTES = 64 * 1024 * 1024;
 
 type Handle = (request: Request) => Promise<Response>;
 
@@ -24,22 +32,18 @@ function parsePort(raw: string): number {
   return port;
 }
 
-function refusal(error: string, status: number): Response {
-  return Response.json({ error }, { status, headers: { "Cache-Control": "no-store" } });
+function writeRefusal(res: ServerResponse, error: string, status: number, headOnly: boolean) {
+  const body = JSON.stringify({ error });
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    "Content-Length": String(Buffer.byteLength(body)),
+  });
+  if (headOnly) res.end();
+  else res.end(body);
 }
 
-async function answer(req: IncomingMessage, handle: Handle): Promise<Response> {
-  const method = req.method ?? "GET";
-  const path = req.url ?? "/";
-  // Request refuses TRACE and CONNECT itself, so the method is checked before one is made.
-  if (method !== "GET" && method !== "HEAD") return refusal("only GET and HEAD are allowed", 405);
-  if (!path.startsWith("/")) return refusal("not found", 404);
-  const tag = req.headers["if-none-match"];
-  const headers = tag ? { "If-None-Match": tag } : undefined;
-  return handle(new Request(`${ORIGIN}${path}`, { method, headers }));
-}
-
-async function respond(req: IncomingMessage, res: ServerResponse, handle: Handle) {
+function applyCorsHeaders(req: IncomingMessage, res: ServerResponse): boolean {
   const { origin } = req.headers;
   res.setHeader("Vary", "Origin");
   if (origin && LOCAL_ORIGIN.test(origin)) {
@@ -51,22 +55,122 @@ async function respond(req: IncomingMessage, res: ServerResponse, handle: Handle
         "Access-Control-Allow-Headers": "Content-Type, Cache-Control, If-None-Match",
       });
       res.end();
-      return;
+      return true;
     }
   }
-  const response = await answer(req, handle);
-  res.writeHead(response.status, Object.fromEntries(response.headers));
-  if (response.body) {
-    const body = Buffer.from(await response.arrayBuffer());
-    res.end(body);
+  return false;
+}
+
+function readIfNoneMatch(req: IncomingMessage): string | null {
+  const rawTag = req.headers["if-none-match"];
+  if (rawTag === undefined) return null;
+  return Array.isArray(rawTag) ? rawTag.join(", ") : rawTag;
+}
+
+function tryRespondSync(
+  req: IncomingMessage,
+  res: ServerResponse,
+  direct: DirectDispatch,
+): boolean {
+  const method = req.method ?? "GET";
+  if (method !== "GET" && method !== "HEAD") return false;
+  const path = req.url ?? "/";
+  if (!path.startsWith("/")) return false;
+  const reply = direct.trySync({
+    method,
+    path,
+    ifNoneMatch: readIfNoneMatch(req),
+  });
+  if (!reply) return false;
+  if (res.destroyed || req.socket?.destroyed) return true;
+  applyCorsHeaders(req, res);
+  res.writeHead(reply.status, reply.headers);
+  if (reply.body !== null && method !== "HEAD") {
+    res.end(reply.body);
   } else {
     res.end();
+  }
+  return true;
+}
+
+async function respond(
+  req: IncomingMessage,
+  res: ServerResponse,
+  handle: Handle,
+  direct: DirectDispatch | undefined,
+) {
+  if (applyCorsHeaders(req, res)) return;
+
+  const method = req.method ?? "GET";
+  const path = req.url ?? "/";
+  // Request refuses TRACE and CONNECT itself, so the method is checked before one is made.
+  if (method !== "GET" && method !== "HEAD") {
+    writeRefusal(res, "only GET and HEAD are allowed", 405, false);
+    return;
+  }
+  if (!path.startsWith("/")) {
+    writeRefusal(res, "not found", 404, method === "HEAD");
+    return;
+  }
+
+  const controller = new AbortController();
+  const onClose = () => {
+    if (!res.writableFinished) controller.abort();
+  };
+  res.on("close", onClose);
+  if (res.destroyed || req.socket?.destroyed) controller.abort();
+
+  try {
+    const ifNoneMatch = readIfNoneMatch(req);
+    if (direct) {
+      const reply = await direct.handle({
+        method,
+        path,
+        ifNoneMatch,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || res.destroyed) return;
+      res.writeHead(reply.status, reply.headers);
+      if (reply.body !== null && method !== "HEAD") {
+        res.end(reply.body);
+      } else {
+        res.end();
+      }
+      return;
+    }
+
+    const headers = ifNoneMatch ? { "If-None-Match": ifNoneMatch } : undefined;
+    const response = await handle(
+      new Request(`${ORIGIN}${path}`, { method, headers, signal: controller.signal }),
+    );
+    if (controller.signal.aborted || res.destroyed) {
+      void response.body?.cancel().catch(() => {});
+      return;
+    }
+    if (response.body && method !== "HEAD") {
+      const body = Buffer.from(await response.arrayBuffer());
+      if (controller.signal.aborted || res.destroyed) return;
+      const outHeaders = Object.fromEntries(response.headers);
+      if (!("content-length" in outHeaders)) {
+        outHeaders["content-length"] = String(body.byteLength);
+      }
+      res.writeHead(response.status, outHeaders);
+      res.end(body);
+    } else {
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end();
+    }
+  } finally {
+    res.off("close", onClose);
   }
 }
 
 export function createDevAssetsServer(handle: Handle): Server {
+  const direct = directDevAssetsHandler(handle);
   return createServer((req, res) => {
-    void respond(req, res, handle).catch((error: unknown) => {
+    if (direct && tryRespondSync(req, res, direct)) return;
+    void respond(req, res, handle, direct).catch((error: unknown) => {
+      if (res.destroyed || res.writableEnded) return;
       if (!res.headersSent) {
         res.writeHead(500, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       }
@@ -108,6 +212,8 @@ function main() {
         }),
       cacheDir,
       rulingsCacheDir,
+      imageMetaCacheTtlMs: DEFAULT_IMAGE_META_CACHE_TTL_MS,
+      imageMemoryCacheBytes: DEFAULT_IMAGE_MEMORY_CACHE_BYTES,
     }),
   );
 

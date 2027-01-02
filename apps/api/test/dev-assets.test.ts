@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import fsPromises, { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type SQL, sql } from "drizzle-orm";
@@ -194,7 +196,11 @@ const noNetwork: typeof fetch = async () => {
   throw new Error("unexpected network call");
 };
 
-function makeHandler(fakeFetch: typeof fetch = noNetwork, scryfallPace?: ScryfallPace) {
+function makeHandler(
+  fakeFetch: typeof fetch = noNetwork,
+  scryfallPace?: ScryfallPace,
+  extra?: Partial<Parameters<typeof createDevAssetsHandler>[0]>,
+) {
   return createDevAssetsHandler({
     db: database.db,
     createClient: (options) =>
@@ -207,7 +213,23 @@ function makeHandler(fakeFetch: typeof fetch = noNetwork, scryfallPace?: Scryfal
       }),
     cacheDir,
     rulingsCacheDir: join(cacheDir, "rulings"),
+    ...extra,
   });
+}
+
+function linkHash(url: string): string {
+  return createHash("sha256").update(url).digest("hex").slice(0, 16);
+}
+
+function expectedImageUrl(line: string, face: number, size: "thumb" | "grid" | "display"): string {
+  const parsed = JSON.parse(line) as {
+    id: string;
+    image_uris?: Record<string, string>;
+    card_faces?: { image_uris?: Record<string, string> }[];
+  };
+  const sourceUrl = parsed.image_uris?.[size] ?? parsed.card_faces?.[face]?.image_uris?.[size];
+  if (!sourceUrl) throw new Error(`missing ${size} image for face ${face} of ${parsed.id}`);
+  return `/images/${parsed.id}/${face}/${size}.webp?v=${linkHash(sourceUrl)}`;
 }
 
 // Calls `run` once the second request has read its printing from Postgres and joined the first.
@@ -216,6 +238,20 @@ function onSecondRead(run: () => void) {
   let reads = 0;
   const spy = vi.spyOn(database.db, "execute").mockImplementation((async (query: SQL) => {
     const found = await execute(query);
+    if (++reads === 2) setImmediate(run);
+    return found;
+  }) as never);
+  onTestFinished(() => spy.mockRestore());
+}
+
+// Calls `run` once the second image lookup transaction/query has completed.
+function onSecondImageRead(run: () => void) {
+  const transaction = database.db.transaction.bind(database.db);
+  let reads = 0;
+  const spy = vi.spyOn(database.db, "transaction").mockImplementation((async (
+    ...args: Parameters<Db["transaction"]>
+  ) => {
+    const found = await transaction(...args);
     if (++reads === 2) setImmediate(run);
     return found;
   }) as never);
@@ -290,9 +326,9 @@ describe("dev card asset server", () => {
           face: 0,
           name: "Lightning Bolt",
           urls: {
-            thumb: `/images/${BOLT_M11_ID}/0/thumb.webp`,
-            grid: `/images/${BOLT_M11_ID}/0/grid.webp`,
-            display: `/images/${BOLT_M11_ID}/0/display.webp`,
+            thumb: expectedImageUrl(searchLine("Lightning Bolt", "m11"), 0, "thumb"),
+            grid: expectedImageUrl(searchLine("Lightning Bolt", "m11"), 0, "grid"),
+            display: expectedImageUrl(searchLine("Lightning Bolt", "m11"), 0, "display"),
           },
         },
       ],
@@ -402,7 +438,7 @@ describe("dev card asset server", () => {
     expect(body.printings[0]?.images).toHaveLength(2);
     expect(body.printings[0]?.images[1]?.face).toBe(1);
     expect(body.printings[0]?.images[1]?.urls.display).toBe(
-      `/images/${MECHTITAN_ID}/1/display.webp`,
+      expectedImageUrl(MECHTITAN_LINE, 1, "display"),
     );
 
     for (const hiddenId of [CONTENT_WARNING_ID, MISSING_ID]) {
@@ -429,7 +465,7 @@ describe("dev card asset server", () => {
       await fetchReady;
       return webpResponse(webpBytes);
     });
-    onSecondRead(releaseFetch);
+    onSecondImageRead(releaseFetch);
 
     const url = `http://127.0.0.1:3011/images/${BOLT_M11_ID}/display.webp`;
     const first = handle(new Request(url));
@@ -777,13 +813,13 @@ describe("dev card asset server", () => {
       {
         name: "Delver of Secrets",
         manaCost: "{U}",
-        image: { urls: { grid: `/images/${DELVER_ID}/0/grid.webp` } },
+        image: { urls: { grid: expectedImageUrl(DELVER_LINE, 0, "grid") } },
       },
       {
         name: "Insectile Aberration",
         oracleText: "Flying",
         manaCost: null,
-        image: { urls: { grid: `/images/${DELVER_ID}/1/grid.webp` } },
+        image: { urls: { grid: expectedImageUrl(DELVER_LINE, 1, "grid") } },
       },
     ]);
     const split = await printing(`id=${FACE_COLLISION_ID}`);
@@ -1298,6 +1334,352 @@ describe("dev card asset server", () => {
       await database.rows(
         sql`UPDATE card_printing SET data = ${saved!.data}::text::jsonb WHERE scryfall_id = ${VERSIONED_ID}::uuid`,
       );
+    }
+  });
+
+  it("serves versioned ?v= image URLs with immutable caching, Content-Length, and backwards-compatible unversioned caching", async () => {
+    const imgBytes = webp("bolt-immutable");
+    const handle = makeHandler(async () => webpResponse(imgBytes));
+    const server = createDevAssetsServer(handle).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    try {
+      const printingRes = await fetch(`http://127.0.0.1:${port}/printings?id=${BOLT_M11_ID}`);
+      const { printings } = (await printingRes.json()) as { printings: DevPrinting[] };
+      const versionedPath = printings[0]!.images[0]!.urls.grid;
+      expect(versionedPath).toMatch(
+        new RegExp(`^/images/${BOLT_M11_ID}/0/grid\\.webp\\?v=[0-9a-f]{16}$`),
+      );
+
+      // Matching ?v=<linkHash> gets immutable + explicit Content-Length (not chunked)
+      const versioned = await fetch(`http://127.0.0.1:${port}${versionedPath}`);
+      expect(versioned.status).toBe(200);
+      expect(versioned.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+      expect(versioned.headers.get("Content-Length")).toBe(String(imgBytes.byteLength));
+      expect(versioned.headers.get("Transfer-Encoding")).toBeNull();
+      expect(Buffer.from(await versioned.arrayBuffer())).toEqual(imgBytes);
+
+      // Unversioned path stays private, no-cache + ETag + Content-Length
+      const unversioned = await fetch(`http://127.0.0.1:${port}/images/${BOLT_M11_ID}/0/grid.webp`);
+      expect(unversioned.status).toBe(200);
+      expect(unversioned.headers.get("Cache-Control")).toBe("private, no-cache");
+      expect(unversioned.headers.get("Content-Length")).toBe(String(imgBytes.byteLength));
+      expect(unversioned.headers.get("X-Image-Cache")).toBe("hit");
+      expect(Buffer.from(await unversioned.arrayBuffer())).toEqual(imgBytes);
+
+      // Stale/mismatched ?v= falls back to private, no-cache
+      const stale = await fetch(
+        `http://127.0.0.1:${port}/images/${BOLT_M11_ID}/0/grid.webp?v=0000000000000000`,
+      );
+      expect(stale.status).toBe(200);
+      expect(stale.headers.get("Cache-Control")).toBe("private, no-cache");
+      expect(Buffer.from(await stale.arrayBuffer())).toEqual(imgBytes);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("answers HEAD /images/... from stat() on disk hit without reading the file body", async () => {
+    const imgBytes = webp("head-fast");
+    let fetches = 0;
+    const handle = makeHandler(async () => {
+      fetches++;
+      return webpResponse(imgBytes);
+    });
+    const path = `http://127.0.0.1:3011/images/${BOLT_M11_ID}/0/thumb.webp`;
+
+    // Cold HEAD downloads and caches, returning Content-Length and empty body
+    const coldHead = await handle(new Request(path, { method: "HEAD" }));
+    expect(coldHead.status).toBe(200);
+    expect(coldHead.headers.get("Content-Length")).toBe(String(imgBytes.byteLength));
+    expect(coldHead.headers.get("X-Image-Cache")).toBe("miss");
+    expect(await coldHead.text()).toBe("");
+    expect(fetches).toBe(1);
+
+    // Warm HEAD uses stat() only: zero readFile calls
+    const realReadFile = fsPromises.readFile;
+    let reads = 0;
+    Object.assign(fsPromises, {
+      readFile: (...args: Parameters<typeof realReadFile>) => {
+        reads++;
+        return realReadFile(...args);
+      },
+    });
+    syncBuiltinESMExports();
+    try {
+      const warmHead = await handle(new Request(path, { method: "HEAD" }));
+      expect(warmHead.status).toBe(200);
+      expect(warmHead.headers.get("Content-Type")).toBe("image/webp");
+      expect(warmHead.headers.get("Content-Length")).toBe(String(imgBytes.byteLength));
+      expect(warmHead.headers.get("X-Image-Cache")).toBe("hit");
+      expect(await warmHead.text()).toBe("");
+      expect(reads).toBe(0);
+      expect(fetches).toBe(1);
+
+      // Conditional HEAD returns 304 without reading file
+      const condHead = await handle(
+        new Request(path, {
+          method: "HEAD",
+          headers: { "If-None-Match": warmHead.headers.get("ETag")! },
+        }),
+      );
+      expect(condHead.status).toBe(304);
+      expect(await condHead.text()).toBe("");
+      expect(reads).toBe(0);
+    } finally {
+      Object.assign(fsPromises, { readFile: realReadFile });
+      syncBuiltinESMExports();
+    }
+  });
+
+  it("coalesces concurrent DB lookups for the same printing across faces, sizes, 304, and HEAD", async () => {
+    const imgBytes = webp("coalesce-db");
+    const handle = makeHandler(async () => webpResponse(imgBytes));
+    const txSpy = vi.spyOn(database.db, "transaction");
+    try {
+      const requests = [
+        ...Array.from({ length: 20 }, () =>
+          handle(new Request(`http://127.0.0.1:3011/images/${MECHTITAN_ID}/0/grid.webp`)),
+        ),
+        ...Array.from({ length: 10 }, () =>
+          handle(new Request(`http://127.0.0.1:3011/images/${MECHTITAN_ID}/1/grid.webp`)),
+        ),
+        ...Array.from({ length: 10 }, () =>
+          handle(
+            new Request(`http://127.0.0.1:3011/images/${MECHTITAN_ID}/0/grid.webp`, {
+              headers: { "If-None-Match": "*" },
+            }),
+          ),
+        ),
+        ...Array.from({ length: 10 }, () =>
+          handle(
+            new Request(`http://127.0.0.1:3011/images/${MECHTITAN_ID}/0/grid.webp`, {
+              method: "HEAD",
+            }),
+          ),
+        ),
+      ];
+      const replies = await Promise.all(requests);
+      expect(txSpy).toHaveBeenCalledTimes(1);
+      expect(replies.slice(0, 30).every((r) => r.status === 200)).toBe(true);
+      expect(replies.slice(30, 40).every((r) => r.status === 304)).toBe(true);
+      expect(replies.slice(40, 50).every((r) => r.status === 200)).toBe(true);
+    } finally {
+      txSpy.mockRestore();
+    }
+  });
+
+  it("supports bounded in-memory metadata TTL cache and byte-capped WebP LRU with sync server hits", async () => {
+    const boltBytes = webp("bolt-ram");
+    const shockBytes = webp("shock-ram");
+    let fetches = 0;
+    const handle = makeHandler(
+      async (input) => {
+        fetches++;
+        return webpResponse(requestedUrl(input).includes(BOLT_M11_ID) ? boltBytes : shockBytes);
+      },
+      undefined,
+      {
+        imageMetaCacheTtlMs: 5_000,
+        // Large enough for one image, small enough to evict when a second image is cached
+        imageMemoryCacheBytes: Math.max(boltBytes.byteLength, shockBytes.byteLength),
+      },
+    );
+    const server = createDevAssetsServer(handle).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const txSpy = vi.spyOn(database.db, "transaction");
+    try {
+      const boltUrl = `http://127.0.0.1:${port}/images/${BOLT_M11_ID}/0/grid.webp`;
+      const shockUrl = `http://127.0.0.1:${port}/images/${SHOCK_ID}/0/grid.webp`;
+
+      const first = await fetch(boltUrl);
+      expect(first.status).toBe(200);
+      expect(Buffer.from(await first.arrayBuffer())).toEqual(boltBytes);
+      expect(txSpy).toHaveBeenCalledTimes(1);
+
+      // Second GET, 304, and HEAD hit the synchronous RAM fast-path with 0 extra DB calls
+      const second = await fetch(boltUrl);
+      expect(second.status).toBe(200);
+      expect(second.headers.get("X-Image-Cache")).toBe("hit");
+      expect(second.headers.get("Content-Length")).toBe(String(boltBytes.byteLength));
+      expect(Buffer.from(await second.arrayBuffer())).toEqual(boltBytes);
+
+      const notMod = await fetch(boltUrl, {
+        headers: { "If-None-Match": first.headers.get("ETag")! },
+      });
+      expect(notMod.status).toBe(304);
+
+      const head = await fetch(boltUrl, { method: "HEAD" });
+      expect(head.status).toBe(200);
+      expect(head.headers.get("Content-Length")).toBe(String(boltBytes.byteLength));
+      expect(txSpy).toHaveBeenCalledTimes(1);
+
+      // Loading a second image evicts the first from the byte-capped RAM LRU without losing disk hit
+      const shockRes = await fetch(shockUrl);
+      expect(shockRes.status).toBe(200);
+      expect(Buffer.from(await shockRes.arrayBuffer())).toEqual(shockBytes);
+      expect(fetches).toBe(2);
+
+      // Re-fetching bolt serves from disk cache (still hit, 0 extra upstream fetches)
+      const boltAgain = await fetch(boltUrl);
+      expect(boltAgain.status).toBe(200);
+      expect(boltAgain.headers.get("X-Image-Cache")).toBe("hit");
+      expect(Buffer.from(await boltAgain.arrayBuffer())).toEqual(boltBytes);
+      expect(fetches).toBe(2);
+    } finally {
+      txSpy.mockRestore();
+      server.close();
+    }
+  });
+
+  it("cancels dropped cold clients out of the upstream queue so a healthy 9th client is not head-of-line blocked", async () => {
+    const { promise: firstInPace, resolve: notifyFirstInPace } = deferred<void>();
+    const { promise: releaseTurn, resolve: openPace } = deferred<void>();
+    const fetchedUrls: string[] = [];
+    let queuedCount = 0;
+
+    // Hold the first turn in Scryfall pace (as real 1 req/s scryfallPace does between turns),
+    // so requests 2..8 wait in clientQueue behind request 1.
+    let paceCalls = 0;
+    const pace: ScryfallPace = {
+      async send(fn) {
+        if (++paceCalls === 1) {
+          notifyFirstInPace();
+          await releaseTurn;
+        }
+        return fn();
+      },
+      pause: async () => {},
+    };
+    const handle = createDevAssetsHandler({
+      db: database.db,
+      createClient: (options) =>
+        createHttpClient({
+          beforeScryfallConnect: () => {
+            queuedCount++;
+            return options.beforeScryfallConnect!();
+          },
+          fetch: async (input) => {
+            const url = requestedUrl(input);
+            fetchedUrls.push(url);
+            return webpResponse(webp(url));
+          },
+          sleep: async () => {},
+          scryfallPace: pace,
+          allowUrl: isScryfall,
+        }),
+      cacheDir,
+      rulingsCacheDir: join(cacheDir, "rulings"),
+    });
+
+    // 8 distinct cold image requests (face/size combinations across our fixture printings)
+    const coldPaths = [
+      `/images/${BOLT_M11_ID}/0/thumb.webp`,
+      `/images/${BOLT_M11_ID}/0/grid.webp`,
+      `/images/${BOLT_M11_ID}/0/display.webp`,
+      `/images/${BOLT_LEA_ID}/0/thumb.webp`,
+      `/images/${BOLT_LEA_ID}/0/grid.webp`,
+      `/images/${BOLT_LEA_ID}/0/display.webp`,
+      `/images/${SHOCK_ID}/0/thumb.webp`,
+      `/images/${SHOCK_ID}/0/grid.webp`,
+    ];
+    const healthyPath = `/images/${SHOCK_ID}/0/display.webp`;
+
+    const controllers = coldPaths.map(() => new AbortController());
+    // Start request 1 first so it occupies the single queue slot and waits in scryfallPace
+    const droppedPromises: Promise<Response>[] = [
+      handle(
+        new Request(`http://127.0.0.1:3011${coldPaths[0]}`, { signal: controllers[0]!.signal }),
+      ),
+    ];
+    await firstInPace;
+
+    // Queue requests 2..8 behind request 1 and wait until all 8 are in clientQueue
+    for (let i = 1; i < coldPaths.length; i++) {
+      droppedPromises.push(
+        handle(
+          new Request(`http://127.0.0.1:3011${coldPaths[i]}`, { signal: controllers[i]!.signal }),
+        ),
+      );
+    }
+    await vi.waitFor(() => expect(queuedCount).toBe(8));
+
+    // All 8 cold clients disconnect -> queued 2..8 are evicted immediately without touching pace
+    for (const c of controllers) c.abort();
+
+    // 9th healthy client arrives and queues behind only the already-admitted 1st slot
+    const healthyPromise = handle(new Request(`http://127.0.0.1:3011${healthyPath}`));
+    openPace();
+
+    const [healthyRes, ...droppedRes] = await Promise.all([healthyPromise, ...droppedPromises]);
+    expect(healthyRes.status).toBe(200);
+    expect(droppedRes.every((r) => r.status === 499)).toBe(true);
+    // Requests 2..8 were evicted from clientQueue and NEVER entered scryfallPace or upstream!
+    expect(paceCalls).toBe(2);
+    expect(fetchedUrls).toHaveLength(2);
+    expect(fetchedUrls[1]).toContain("/display/");
+  });
+
+  it("keeps a shared download alive when only one coalesced subscriber aborts, and cancels on HTTP socket close", async () => {
+    const { promise: fetchStarted, resolve: notifyStarted } = deferred<void>();
+    const { promise: releaseFetch, resolve: finishFetch } = deferred<void>();
+    const { promise: secondJoined, resolve: notifySecondJoined } = deferred<void>();
+    let fetchCount = 0;
+    const expected = webp("shared-alive");
+
+    const handle = makeHandler(async () => {
+      fetchCount++;
+      notifyStarted();
+      await releaseFetch;
+      return webpResponse(expected);
+    });
+    onSecondImageRead(notifySecondJoined);
+
+    const url = `http://127.0.0.1:3011/images/${BOLT_M11_ID}/0/display.webp`;
+    const c1 = new AbortController();
+    const first = handle(new Request(url, { signal: c1.signal }));
+    await fetchStarted;
+    const second = handle(new Request(url));
+    await secondJoined;
+
+    // First subscriber aborts -> immediately receives 499, while second subscriber keeps download alive
+    c1.abort();
+    expect((await first).status).toBe(499);
+    finishFetch();
+    const res2 = await second;
+    expect(res2.status).toBe(200);
+    expect(Buffer.from(await res2.arrayBuffer())).toEqual(expected);
+    expect(fetchCount).toBe(1);
+
+    // Over real HTTP: destroying TCP socket aborts the server-side AbortSignal
+    const { promise: seenAbort, resolve: notifyAbort } = deferred<void>();
+    const abortServer = createDevAssetsServer(async (request) => {
+      await new Promise<void>((resolve) => {
+        if (request.signal.aborted) {
+          notifyAbort();
+          resolve();
+          return;
+        }
+        request.signal.addEventListener("abort", () => {
+          notifyAbort();
+          resolve();
+        });
+      });
+      return new Response(null, { status: 499 });
+    }).listen(0, "127.0.0.1");
+    await once(abortServer, "listening");
+    const { port } = abortServer.address() as AddressInfo;
+    try {
+      const sock = connect(port, "127.0.0.1");
+      sock.on("error", () => {});
+      await once(sock, "connect");
+      sock.write(`GET /images/${SHOCK_ID}/0/grid.webp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      sock.resetAndDestroy();
+      await seenAbort;
+    } finally {
+      abortServer.close();
     }
   });
 });
