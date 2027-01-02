@@ -17,10 +17,10 @@ use crate::query::decimal::ExactNumber;
 use crate::query::indexes::{
     CnIndex, FlavorIndex, KeywordIndex, RegexFallback, SetCodeIndex, card_col_in_run_order,
 };
-use crate::query::mem_index::{CostIndex, StatExtIndex, TextExtIndex};
+use crate::query::mem_index::{self, CostIndex, StatExtIndex, TextExtIndex};
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
 use crate::query::runs::{Cards, Lines};
-use crate::query::sort::{STATIC_ORDERS, SortedOrder};
+use crate::query::sort::{STATIC_ORDER_LIST, STATIC_ORDERS, SortedOrder};
 use crate::query::{ones, set};
 use crate::suggest::prefixes::Prefixes;
 use crate::{Error, Result, bail, check};
@@ -46,8 +46,6 @@ pub struct CardPart {
     card_sections: BTreeMap<String, Section>,
     reusable: bool,
     min_sets: usize,
-    printings: usize,
-    words: usize,
     pub normal: Option<i32>,
     pub sld: Option<i32>,
     /// The printings a search shows unless it asks for extras.
@@ -59,33 +57,81 @@ pub struct CardPart {
     pub text_ext: TextExtIndex,
     pub str_marks: [OnceLock<Vec<u64>>; STR_COLUMNS],
     pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
-    pub first_flavors: OnceLock<Vec<i32>>,
-    pub flavor_index: OnceLock<FlavorIndex>,
-    pub name_regex_fallback: OnceLock<RegexFallback>,
-    pub type_regex_fallback: OnceLock<RegexFallback>,
-    pub keyword_index: OnceLock<KeywordIndex>,
-    pub set_code_index: OnceLock<SetCodeIndex>,
-    pub cn_index: OnceLock<CnIndex>,
-    pub card_num_cols: [OnceLock<Box<[i32]>>; 5],
+    pub first_flavors: Vec<i32>,
+    pub flavor_index: FlavorIndex,
+    pub name_regex_fallback: RegexFallback,
+    pub type_regex_fallback: RegexFallback,
+    pub keyword_index: KeywordIndex,
+    pub set_code_index: SetCodeIndex,
+    pub cn_index: CnIndex,
+    pub card_num_cols: [Box<[i32]>; 5],
     /// One for each order that reads the card part alone. `order:shopprice` has none.
-    pub sort_orders: [OnceLock<SortedOrder>; STATIC_ORDERS],
-    card_ranges: OnceLock<Box<[(u32, u32)]>>,
+    pub sort_orders: [SortedOrder; STATIC_ORDERS],
+    card_ranges: Box<[(u32, u32)]>,
     str_has_newline: [OnceLock<bool>; STR_COLUMNS],
-    oracle_id_index: OnceLock<OracleIdIndex>,
-    watermarks_index: OnceLock<IntCsrIndex>,
-    games_index: OnceLock<BitsetIndex>,
-    rarity_index: OnceLock<BitsetIndex>,
-    own_set_index: OnceLock<IntCsrIndex>,
-    artist_index: OnceLock<ArtistIndex>,
-    oracle_lowers_to_ascii: OnceLock<Option<Vec<u64>>>,
-    oracle_word_edge_special: OnceLock<Option<Vec<u64>>>,
-    name_exact_special: OnceLock<Option<Vec<u64>>>,
-    ntup_exact: OnceLock<Box<[ExactNumber]>>,
+    oracle_id_index: OracleIdIndex,
+    watermarks_index: IntCsrIndex,
+    games_index: BitsetIndex,
+    rarity_index: BitsetIndex,
+    own_set_index: IntCsrIndex,
+    artist_index: ArtistIndex,
+    oracle_lowers_to_ascii: Option<Vec<u64>>,
+    oracle_word_edge_special: Option<Vec<u64>>,
+    name_exact_special: Option<Vec<u64>>,
+    ntup_exact: Box<[ExactNumber]>,
     pub cards: Cards,
     pub suggest_prefixes: Prefixes,
     /// View of `snapshot`'s map. Only `card_view` may hand it out, for as long as this
     /// `CardPart` is borrowed.
     card: CardView<'static>,
+}
+
+struct BuiltCardIndexes {
+    cards: Cards,
+    arts: Arts,
+    sort_orders: [SortedOrder; STATIC_ORDERS],
+    card_num_cols: [Box<[i32]>; 5],
+    card_ranges: Box<[(u32, u32)]>,
+    name_regex_fallback: RegexFallback,
+    type_regex_fallback: RegexFallback,
+    keyword_index: KeywordIndex,
+    set_code_index: SetCodeIndex,
+    cn_index: CnIndex,
+    oracle_id_index: OracleIdIndex,
+    watermarks_index: IntCsrIndex,
+    games_index: BitsetIndex,
+    rarity_index: BitsetIndex,
+    own_set_index: IntCsrIndex,
+    artist_index: ArtistIndex,
+    oracle_lowers_to_ascii: Option<Vec<u64>>,
+    oracle_word_edge_special: Option<Vec<u64>>,
+    name_exact_special: Option<Vec<u64>>,
+    ntup_exact: Box<[ExactNumber]>,
+}
+
+fn build_card_ranges(c: &CardView<'_>) -> Box<[(u32, u32)]> {
+    let mut ranges = vec![(0u32, 0u32); c.card_key.len()];
+    let mut start = 0usize;
+    for run in c.p_card.chunk_by(|a, b| a == b) {
+        let end = start + run.len();
+        if let Some(range) = ranges.get_mut(run[0] as usize) {
+            *range = (start as u32, end as u32);
+        }
+        start = end;
+    }
+    ranges.into_boxed_slice()
+}
+
+fn build_name_exact_special(c: &CardView<'_>, printings: usize, words: usize) -> Option<Vec<u64>> {
+    let mut bits = vec![0u64; words];
+    let mut any = false;
+    for i in 0..printings {
+        if c.p_exact_names[i] < 0 || c.p_flavor_present[i] != TRI_FALSE {
+            set(&mut bits, i);
+            any = true;
+        }
+    }
+    any.then_some(bits)
 }
 
 impl CardPart {
@@ -116,11 +162,129 @@ impl CardPart {
             .filter_map(|&s| usize::try_from(s).ok()?.checked_add(1))
             .max()
             .unwrap_or(0);
-        let cards = Cards::of(&card);
-        let arts = Arts::of(&card, &cards);
-        let stat_ext = StatExtIndex::of(&card);
-        let cost_index = CostIndex::of(&card, card.p_f_cost);
-        let perm_cost_index = CostIndex::of(&card, card.p_f_perm_cost);
+        let printings = directory.counts.printings as usize;
+        let words = directory.counts.words as usize;
+
+        let build_text_delta = || {
+            let full_delta = mem_index::build_full_oracle_delta(&card);
+            let tilde_oracle = mem_index::build_tilde_meta(&card, card.p_f_oracle, card.p_f_tilde);
+            let tilde_full = mem_index::build_tilde_meta(&card, card.p_f_full, card.p_f_tilde_full);
+            (full_delta, tilde_oracle, tilde_full)
+        };
+        let build_flavor_and_prefixes = || {
+            let flavor = mem_index::build_flavor_index(&card);
+            let suggest_prefixes = Prefixes::of(&card);
+            (flavor, suggest_prefixes)
+        };
+        let build_regex_and_costs = || {
+            let first_flavors: Vec<i32> = (0..printings)
+                .map(|i| match card.p_f_flavor[i] {
+                    t if t < 0 => -1,
+                    t => {
+                        let t = t as usize;
+                        card.tup_items[card.tup_off[t] as usize..card.tup_off[t + 1] as usize]
+                            .first()
+                            .copied()
+                            .unwrap_or(-1)
+                    }
+                })
+                .collect();
+            let flavor_index = FlavorIndex::of(&card, &first_flavors);
+            let stat_ext = StatExtIndex::of(&card);
+            let cost_index = CostIndex::of(&card, card.p_f_cost);
+            let perm_cost_index = CostIndex::of(&card, card.p_f_perm_cost);
+            (
+                first_flavors,
+                flavor_index,
+                stat_ext,
+                cost_index,
+                perm_cost_index,
+            )
+        };
+        let build_lookups = || {
+            let cards = Cards::of(&card);
+            let arts = Arts::of(&card, &cards);
+            let sort_orders = STATIC_ORDER_LIST.map(|order| SortedOrder::build(&card, order));
+            let card_num_cols = [
+                card_col_in_run_order(&card, card.card_prints),
+                card_col_in_run_order(&card, card.card_paper_prints),
+                card_col_in_run_order(&card, card.card_sets),
+                card_col_in_run_order(&card, card.card_paper_sets),
+                card_col_in_run_order(&card, card.card_illustrations),
+            ];
+            BuiltCardIndexes {
+                cards,
+                arts,
+                sort_orders,
+                card_num_cols,
+                card_ranges: build_card_ranges(&card),
+                name_regex_fallback: RegexFallback::for_names(&card),
+                type_regex_fallback: RegexFallback::for_types(&card),
+                keyword_index: KeywordIndex::of(&card),
+                set_code_index: SetCodeIndex::of(&card),
+                cn_index: CnIndex::of(&card),
+                oracle_id_index: OracleIdIndex::build(&card),
+                watermarks_index: IntCsrIndex::from_tuples(&card, card.p_watermarks, words),
+                games_index: BitsetIndex::from_tuples(&card, card.p_games, words),
+                rarity_index: BitsetIndex::from_col(card.p_rarity, words),
+                own_set_index: IntCsrIndex::from_col(card.p_own_set, words),
+                artist_index: ArtistIndex::build(&card, words),
+                oracle_lowers_to_ascii: build_oracle_special(&card, words, false),
+                oracle_word_edge_special: build_oracle_special(&card, words, true),
+                name_exact_special: build_name_exact_special(&card, printings, words),
+                ntup_exact: card
+                    .ntup_items
+                    .iter()
+                    .map(|&n| ExactNumber::of_f64(n))
+                    .collect(),
+            }
+        };
+
+        let jobs = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        let (
+            (full_delta, tilde_oracle, tilde_full),
+            (flavor, suggest_prefixes),
+            (first_flavors, flavor_index, stat_ext, cost_index, perm_cost_index),
+            built,
+        ) = if jobs <= 1 || printings < 4096 {
+            (
+                build_text_delta(),
+                build_flavor_and_prefixes(),
+                build_regex_and_costs(),
+                build_lookups(),
+            )
+        } else if jobs == 2 {
+            std::thread::scope(|scope| {
+                let right = scope.spawn(|| (build_flavor_and_prefixes(), build_lookups()));
+                let delta = build_text_delta();
+                let regex_costs = build_regex_and_costs();
+                let (flavor_pref, lookups) = right.join().unwrap();
+                (delta, flavor_pref, regex_costs, lookups)
+            })
+        } else if jobs == 3 {
+            std::thread::scope(|scope| {
+                let flavor_pref = scope.spawn(build_flavor_and_prefixes);
+                let rest = scope.spawn(|| (build_regex_and_costs(), build_lookups()));
+                let delta = build_text_delta();
+                let (regex_costs, lookups) = rest.join().unwrap();
+                (delta, flavor_pref.join().unwrap(), regex_costs, lookups)
+            })
+        } else {
+            std::thread::scope(|scope| {
+                let flavor_pref = scope.spawn(build_flavor_and_prefixes);
+                let regex_costs = scope.spawn(build_regex_and_costs);
+                let lookups = scope.spawn(build_lookups);
+                let delta = build_text_delta();
+                (
+                    delta,
+                    flavor_pref.join().unwrap(),
+                    regex_costs.join().unwrap(),
+                    lookups.join().unwrap(),
+                )
+            })
+        };
+
+        let text_ext = TextExtIndex::from_parts(flavor, full_delta, tilde_oracle, tilde_full);
         Ok(CardPart {
             version: directory.version,
             card_end,
@@ -128,43 +292,41 @@ impl CardPart {
             card_sections,
             reusable,
             min_sets,
-            printings: directory.counts.printings as usize,
-            words: directory.counts.words as usize,
             normal: str_id(&card, b"normal"),
             sld: str_id(&card, b"sld"),
             shown_by_default: (card.bits_shown.iter().zip(card.bits_extra))
                 .map(|(shown, extra)| shown & !extra)
                 .collect(),
-            arts,
+            arts: built.arts,
             stat_ext,
             cost_index,
             perm_cost_index,
-            text_ext: TextExtIndex::default(),
+            text_ext,
             str_marks: Default::default(),
             face_marks: Default::default(),
-            first_flavors: OnceLock::new(),
-            flavor_index: OnceLock::new(),
-            name_regex_fallback: OnceLock::new(),
-            type_regex_fallback: OnceLock::new(),
-            keyword_index: OnceLock::new(),
-            set_code_index: OnceLock::new(),
-            cn_index: OnceLock::new(),
-            card_num_cols: Default::default(),
-            sort_orders: Default::default(),
-            card_ranges: OnceLock::new(),
+            first_flavors,
+            flavor_index,
+            name_regex_fallback: built.name_regex_fallback,
+            type_regex_fallback: built.type_regex_fallback,
+            keyword_index: built.keyword_index,
+            set_code_index: built.set_code_index,
+            cn_index: built.cn_index,
+            card_num_cols: built.card_num_cols,
+            sort_orders: built.sort_orders,
+            card_ranges: built.card_ranges,
             str_has_newline: Default::default(),
-            oracle_id_index: OnceLock::new(),
-            watermarks_index: OnceLock::new(),
-            games_index: OnceLock::new(),
-            rarity_index: OnceLock::new(),
-            own_set_index: OnceLock::new(),
-            artist_index: OnceLock::new(),
-            oracle_lowers_to_ascii: OnceLock::new(),
-            oracle_word_edge_special: OnceLock::new(),
-            name_exact_special: OnceLock::new(),
-            ntup_exact: OnceLock::new(),
-            cards,
-            suggest_prefixes: Prefixes::of(&card),
+            oracle_id_index: built.oracle_id_index,
+            watermarks_index: built.watermarks_index,
+            games_index: built.games_index,
+            rarity_index: built.rarity_index,
+            own_set_index: built.own_set_index,
+            artist_index: built.artist_index,
+            oracle_lowers_to_ascii: built.oracle_lowers_to_ascii,
+            oracle_word_edge_special: built.oracle_word_edge_special,
+            name_exact_special: built.name_exact_special,
+            ntup_exact: built.ntup_exact,
+            cards: built.cards,
+            suggest_prefixes,
             // SAFETY: borrows `snapshot`'s map, which keeps its address when `snapshot` moves
             // and lives as long as this `CardPart`.
             card: unsafe { std::mem::transmute::<CardView<'_>, CardView<'static>>(card) },
@@ -212,103 +374,65 @@ impl CardPart {
     }
 
     pub fn first_flavors(&self) -> &[i32] {
-        self.first_flavors.get_or_init(|| {
-            let c = &self.card;
-            (0..self.printings)
-                .map(|i| match c.p_f_flavor[i] {
-                    t if t < 0 => -1,
-                    t => {
-                        let t = t as usize;
-                        c.tup_items[c.tup_off[t] as usize..c.tup_off[t + 1] as usize]
-                            .first()
-                            .copied()
-                            .unwrap_or(-1)
-                    }
-                })
-                .collect()
-        })
+        &self.first_flavors
     }
 
     pub fn flavor_index(&self) -> &FlavorIndex {
-        self.flavor_index
-            .get_or_init(|| FlavorIndex::of(&self.card, self.first_flavors()))
+        &self.flavor_index
     }
 
     pub fn name_regex_fallback(&self) -> &RegexFallback {
-        self.name_regex_fallback
-            .get_or_init(|| RegexFallback::for_names(&self.card))
+        &self.name_regex_fallback
     }
 
     pub fn type_regex_fallback(&self) -> &RegexFallback {
-        self.type_regex_fallback
-            .get_or_init(|| RegexFallback::for_types(&self.card))
+        &self.type_regex_fallback
     }
 
     pub fn keyword_index(&self) -> &KeywordIndex {
-        self.keyword_index
-            .get_or_init(|| KeywordIndex::of(&self.card))
+        &self.keyword_index
     }
 
     pub fn set_code_index(&self) -> &SetCodeIndex {
-        self.set_code_index
-            .get_or_init(|| SetCodeIndex::of(&self.card))
+        &self.set_code_index
     }
 
     pub fn cn_index(&self) -> &CnIndex {
-        self.cn_index.get_or_init(|| CnIndex::of(&self.card))
+        &self.cn_index
     }
 
-    pub fn card_num_col(&self, slot: usize, col: &[i32]) -> &[i32] {
-        self.card_num_cols[slot].get_or_init(|| card_col_in_run_order(&self.card, col))
+    pub fn card_num_col(&self, slot: usize) -> &[i32] {
+        &self.card_num_cols[slot]
     }
 
     /// Where each card's printings start and end, by the card's number. A card with no
     /// printing has an empty range.
     pub fn card_ranges(&self) -> &[(u32, u32)] {
-        self.card_ranges.get_or_init(|| {
-            let c = &self.card;
-            let mut ranges = vec![(0u32, 0u32); c.card_key.len()];
-            let mut start = 0usize;
-            for run in c.p_card.chunk_by(|a, b| a == b) {
-                let end = start + run.len();
-                if let Some(range) = ranges.get_mut(run[0] as usize) {
-                    *range = (start as u32, end as u32);
-                }
-                start = end;
-            }
-            ranges.into_boxed_slice()
-        })
+        &self.card_ranges
     }
 
     pub fn oracle_id_index(&self) -> &OracleIdIndex {
-        self.oracle_id_index
-            .get_or_init(|| OracleIdIndex::build(&self.card))
+        &self.oracle_id_index
     }
 
     pub fn watermarks_index(&self) -> &IntCsrIndex {
-        self.watermarks_index.get_or_init(|| {
-            IntCsrIndex::from_tuples(&self.card, self.card.p_watermarks, self.words)
-        })
+        &self.watermarks_index
     }
 
     pub fn games_index(&self) -> &BitsetIndex {
-        self.games_index
-            .get_or_init(|| BitsetIndex::from_tuples(&self.card, self.card.p_games, self.words))
+        &self.games_index
     }
 
     pub fn rarity_index(&self) -> &BitsetIndex {
-        self.rarity_index
-            .get_or_init(|| BitsetIndex::from_col(self.card.p_rarity, self.words))
+        &self.rarity_index
     }
 
     pub fn own_set_index(&self) -> &IntCsrIndex {
-        self.own_set_index
-            .get_or_init(|| IntCsrIndex::from_col(self.card.p_own_set, self.words))
+        &self.own_set_index
     }
 
     pub fn artist_index(&self) -> &ArtistIndex {
-        self.artist_index
-            .get_or_init(|| ArtistIndex::build(&self.card, self.words))
+        &self.artist_index
     }
 
     /// Whether any text of string column `at` holds a line break. `marks` has a bit for
@@ -319,41 +443,20 @@ impl CardPart {
     }
 
     pub fn oracle_lowers_to_ascii(&self) -> Option<&[u64]> {
-        self.oracle_lowers_to_ascii
-            .get_or_init(|| build_oracle_special(&self.card, self.words, false))
-            .as_deref()
+        self.oracle_lowers_to_ascii.as_deref()
     }
 
     pub fn oracle_word_edge_special(&self) -> Option<&[u64]> {
-        self.oracle_word_edge_special
-            .get_or_init(|| build_oracle_special(&self.card, self.words, true))
-            .as_deref()
+        self.oracle_word_edge_special.as_deref()
     }
 
     pub fn name_exact_special(&self) -> Option<&[u64]> {
-        self.name_exact_special
-            .get_or_init(|| {
-                let mut bits = vec![0u64; self.words];
-                let mut any = false;
-                for i in 0..self.printings {
-                    if self.card.p_exact_names[i] < 0 || self.card.p_flavor_present[i] != TRI_FALSE
-                    {
-                        set(&mut bits, i);
-                        any = true;
-                    }
-                }
-                any.then_some(bits)
-            })
-            .as_deref()
+        self.name_exact_special.as_deref()
     }
 
     /// Every number of the stat tuples (`ntup_items`), read once for comparing with cents.
     pub fn ntup_exact(&self) -> &[ExactNumber] {
-        self.ntup_exact.get_or_init(|| {
-            (self.card.ntup_items.iter())
-                .map(|&n| ExactNumber::of_f64(n))
-                .collect()
-        })
+        &self.ntup_exact
     }
 }
 
@@ -433,8 +536,12 @@ impl LoadedSnapshot {
     fn open_file(file: &File) -> Result<LoadedSnapshot> {
         let snapshot = Snapshot::from_file(file)?;
         let meta = check::check_and_parse_meta(&snapshot)?;
-        snapshot.release_check_pages();
-        Self::from_checked(file_id_of(file)?, snapshot, meta)
+        let loaded = Self::from_checked(file_id_of(file)?, snapshot, meta)?;
+        // Release check-and-build file mapping PTEs after CardPart::build finishes while
+        // keeping the compact pre-built indexes warm in anonymous memory and the file warm
+        // in the OS page cache.
+        loaded.card_part.snapshot.release_check_pages();
+        Ok(loaded)
     }
 
     /// Opens a replacement snapshot, reusing `previous`'s verified `Arc<CardPart>` when the
@@ -938,8 +1045,6 @@ impl CardPart {
             card_sections: _,
             reusable: _,
             min_sets: _,
-            printings: _,
-            words: _,
             normal: _,
             sld: _,
             shown_by_default: _,
@@ -947,68 +1052,43 @@ impl CardPart {
             stat_ext: _,
             cost_index: _,
             perm_cost_index: _,
+            text_ext: _,
+            first_flavors: _,
+            flavor_index: _,
+            name_regex_fallback: _,
+            type_regex_fallback: _,
+            keyword_index: _,
+            set_code_index: _,
+            cn_index: _,
+            card_num_cols: _,
+            sort_orders: _,
+            card_ranges: _,
+            oracle_id_index: _,
+            watermarks_index: _,
+            games_index: _,
+            rarity_index: _,
+            own_set_index: _,
+            artist_index: _,
+            oracle_lowers_to_ascii: _,
+            oracle_word_edge_special: _,
+            name_exact_special: _,
+            ntup_exact: _,
             cards: _,
             suggest_prefixes: _,
             card: _,
             // Made on first use.
-            text_ext,
             str_marks,
             face_marks,
-            first_flavors,
-            flavor_index,
-            name_regex_fallback,
-            type_regex_fallback,
-            keyword_index,
-            set_code_index,
-            cn_index,
-            card_num_cols,
-            sort_orders,
-            card_ranges,
             str_has_newline,
-            oracle_id_index,
-            watermarks_index,
-            games_index,
-            rarity_index,
-            own_set_index,
-            artist_index,
-            oracle_lowers_to_ascii,
-            oracle_word_edge_special,
-            name_exact_special,
-            ntup_exact,
         } = self;
-        let mut all: Vec<(String, Option<usize>)> = vec![
-            ("first_flavors".into(), at(first_flavors)),
-            ("flavor_index".into(), at(flavor_index)),
-            ("name_regex_fallback".into(), at(name_regex_fallback)),
-            ("type_regex_fallback".into(), at(type_regex_fallback)),
-            ("keyword_index".into(), at(keyword_index)),
-            ("set_code_index".into(), at(set_code_index)),
-            ("cn_index".into(), at(cn_index)),
-            ("card_ranges".into(), at(card_ranges)),
-            ("oracle_id_index".into(), at(oracle_id_index)),
-            ("watermarks_index".into(), at(watermarks_index)),
-            ("games_index".into(), at(games_index)),
-            ("rarity_index".into(), at(rarity_index)),
-            ("own_set_index".into(), at(own_set_index)),
-            ("artist_index".into(), at(artist_index)),
-            ("oracle_lowers_to_ascii".into(), at(oracle_lowers_to_ascii)),
-            (
-                "oracle_word_edge_special".into(),
-                at(oracle_word_edge_special),
-            ),
-            ("name_exact_special".into(), at(name_exact_special)),
-            ("ntup_exact".into(), at(ntup_exact)),
-        ];
+        let mut all: Vec<(String, Option<usize>)> = Vec::new();
         let mut many = |name: &str, cells: Vec<Option<usize>>| {
             for (k, cell) in cells.into_iter().enumerate() {
                 all.push((format!("{name}[{k}]"), cell));
             }
         };
-        many("text_ext", text_ext.lazy_caches().to_vec());
         many("str_marks", str_marks.iter().map(at).collect());
         many("face_marks", face_marks.iter().map(at).collect());
-        many("card_num_cols", card_num_cols.iter().map(at).collect());
-        many("sort_orders", sort_orders.iter().map(at).collect());
         many("str_has_newline", str_has_newline.iter().map(at).collect());
         all
     }

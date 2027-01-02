@@ -1353,7 +1353,7 @@ fn full_oracle_word_part<'a>(
     dom: &[u64],
     want: bool,
 ) -> Res<Cow<'a, [u64]>> {
-    let full = q.loaded.card_part.text_ext.full_delta(q.c);
+    let full = q.loaded.card_part.text_ext.full_delta();
     let mut res = if want {
         let mut base = oracle_word_part(q, part, dom, true);
         if !full.delta.is_empty() {
@@ -1443,7 +1443,7 @@ fn eval_faces_indexed<'a>(
             }
             FLAVOR_TEXT => {
                 return Ok(Some(Cow::Owned(
-                    text_ext.flavor(q.c).matches_word(&part, dom, want),
+                    text_ext.flavor().matches_word(&part, dom, want),
                 )));
             }
             _ => {}
@@ -1457,8 +1457,8 @@ fn eval_faces_indexed<'a>(
     // 2. Exact `o:~` / `fo:~` lookups directly from 14 KB presence bitsets.
     if needle == "~" {
         let bits = match at {
-            TILDE_ORACLE_TEXT => &text_ext.tilde_oracle(q.c).has_tilde,
-            TILDE_FULL_ORACLE_TEXT => &text_ext.tilde_full(q.c).has_tilde,
+            TILDE_ORACLE_TEXT => &text_ext.tilde_oracle().has_tilde,
+            TILDE_FULL_ORACLE_TEXT => &text_ext.tilde_full().has_tilde,
             _ => return Ok(None),
         };
         return Ok(Some(if want {
@@ -1486,9 +1486,9 @@ fn eval_faces_indexed<'a>(
     let mut cand = dom.to_vec();
     if need_tilde {
         let tilde_bits = if at == TILDE_ORACLE_TEXT {
-            &text_ext.tilde_oracle(q.c).has_tilde
+            &text_ext.tilde_oracle().has_tilde
         } else {
-            &text_ext.tilde_full(q.c).has_tilde
+            &text_ext.tilde_full().has_tilde
         };
         bits::and(&mut cand, tilde_bits);
     }
@@ -1500,18 +1500,18 @@ fn eval_faces_indexed<'a>(
             ORACLE_TEXT | TILDE_ORACLE_TEXT => oracle_word_part(q, tok, &cand, true),
             FULL_ORACLE_TEXT | TILDE_FULL_ORACLE_TEXT => {
                 let mut base = oracle_word_part(q, tok, &cand, true);
-                let full = text_ext.full_delta(q.c);
+                let full = text_ext.full_delta();
                 if !full.delta.is_empty() {
                     full.delta.or_into(tok, base.to_mut());
                 }
                 base
             }
-            FLAVOR_TEXT => Cow::Owned(text_ext.flavor(q.c).matches_word(tok, &cand, true)),
+            FLAVOR_TEXT => Cow::Owned(text_ext.flavor().matches_word(tok, &cand, true)),
             _ => unreachable!(),
         };
         let extra = match at {
-            TILDE_ORACLE_TEXT => &text_ext.tilde_oracle(q.c).extra_rows[..],
-            TILDE_FULL_ORACLE_TEXT => &text_ext.tilde_full(q.c).extra_rows[..],
+            TILDE_ORACLE_TEXT => &text_ext.tilde_oracle().extra_rows[..],
+            TILDE_FULL_ORACLE_TEXT => &text_ext.tilde_full().extra_rows[..],
             _ => &[],
         };
         if !extra.is_empty() {
@@ -2000,7 +2000,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                     // A word of a text with `~` for the card's name is part of a word of the
                     // text with the name, but for the printings kept apart.
                     let apart = (*at == TILDE_ORACLE_TEXT)
-                        .then(|| &q.loaded.card_part.text_ext.tilde_oracle(c).extra_rows[..])
+                        .then(|| &q.loaded.card_part.text_ext.tilde_oracle().extra_rows[..])
                         .filter(|rows| !rows.is_empty())
                         .map(|rows| {
                             let mut bits = q.zeros();
@@ -2390,15 +2390,15 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             | NumCol::Sets
             | NumCol::PaperSets
             | NumCol::Illustrations => {
-                let (slot, raw) = match col {
-                    NumCol::Prints => (0, c.card_prints),
-                    NumCol::PaperPrints => (1, c.card_paper_prints),
-                    NumCol::Sets => (2, c.card_sets),
-                    NumCol::PaperSets => (3, c.card_paper_sets),
-                    NumCol::Illustrations => (4, c.card_illustrations),
+                let slot = match col {
+                    NumCol::Prints => 0,
+                    NumCol::PaperPrints => 1,
+                    NumCol::Sets => 2,
+                    NumCol::PaperSets => 3,
+                    NumCol::Illustrations => 4,
                     _ => unreachable!(),
                 };
-                let run_col = q.loaded.card_part.card_num_col(slot, raw);
+                let run_col = q.loaded.card_part.card_num_col(slot);
                 let turns = turns(i64::MIN, |v| number.cmp_f64(v as f64));
                 let mut packed = comparing(*cmp, i64::MIN, turns, |from, to| {
                     bits::small_within(run_col, from, to)
