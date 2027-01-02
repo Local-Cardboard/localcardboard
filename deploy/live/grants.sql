@@ -72,6 +72,11 @@ REVOKE ALL PRIVILEGES ON TABLE public.card_name
 REVOKE ALL PRIVILEGES ON SCHEMA public
   FROM :"api_role", :"import_role", :"publisher_role", :"monitor_role", :"backup_role";
 
+-- Keep the SECURITY DEFINER trigger function non-executable by PUBLIC and runtime roles
+-- even after a `pg_restore --no-acl` recreates it with default PUBLIC EXECUTE.
+REVOKE ALL ON FUNCTION public.sync_card_printing_image()
+  FROM PUBLIC, :"api_role", :"import_role", :"publisher_role", :"monitor_role", :"backup_role";
+
 DO $$
 DECLARE
   db_name                text := current_database();
@@ -117,6 +122,7 @@ BEGIN
     EXECUTE format('REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM %I', service_login);
     EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.card_name FROM %I', service_login);
     EXECUTE format('REVOKE ALL PRIVILEGES ON SCHEMA public FROM %I', service_login);
+    EXECUTE format('REVOKE ALL ON FUNCTION public.sync_card_printing_image() FROM %I', service_login);
     EXECUTE format('REVOKE ALL PRIVILEGES ON DATABASE %I FROM %I', db_name, service_login);
     IF has_drizzle THEN
       EXECUTE format('REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA drizzle FROM %I', service_login);

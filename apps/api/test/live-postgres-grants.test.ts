@@ -2340,6 +2340,83 @@ describe("deploy/live/grants.sql least-privilege enforcement", { timeout: 60_000
     }
   });
 
+  it("revokes EXECUTE on sync_card_printing_image() from PUBLIC and all runtime roles after a --no-acl restore", async () => {
+    const id = syntheticId(100);
+    const tail = `/${id[0]}/${id[1]}/${id}.webp?`;
+    const uris = (ts: string) => ({
+      thumb: `https://cards.scryfall.io/thumb/front${tail}${ts}`,
+      grid: `https://cards.scryfall.io/grid/front${tail}${ts}`,
+      display: `https://cards.scryfall.io/display/front${tail}${ts}`,
+    });
+    const inserted = syntheticPrinting(100, {
+      set_name: "Restored Set",
+      image_uris: uris("1783942100"),
+    });
+    const updated = syntheticPrinting(100, {
+      set_name: "Updated Restored Set",
+      image_uris: uris("1783942101"),
+    });
+    const runtimeRoles = [
+      roles.api,
+      roles.import,
+      roles.publisher,
+      roles.monitor,
+      roles.backup,
+      roles.serviceLcb,
+    ];
+
+    try {
+      // Simulate `pg_restore --no-acl` recreating sync_card_printing_image() with default PUBLIC
+      // EXECUTE plus any drifted direct grants to managed roles or service_login.
+      const roleList = runtimeRoles.map((r) => `"${r}"`).join(", ");
+      await runSql(
+        `GRANT EXECUTE ON FUNCTION public.sync_card_printing_image() TO PUBLIC, ${roleList}`,
+      );
+      const [before] = await database.rows<{ pub_exec: boolean }>(sql`
+        SELECT has_function_privilege('public', 'public.sync_card_printing_image()', 'EXECUTE') AS pub_exec
+      `);
+      expect(before?.pub_exec).toBe(true);
+
+      await applyGrants();
+
+      const [afterPub] = await database.rows<{ pub_exec: boolean }>(sql`
+        SELECT has_function_privilege('public', 'public.sync_card_printing_image()', 'EXECUTE') AS pub_exec
+      `);
+      expect(afterPub?.pub_exec).toBe(false);
+
+      for (const role of runtimeRoles) {
+        const [priv] = await database.rows<{ can_exec: boolean }>(sql`
+          SELECT has_function_privilege(${role}, 'public.sync_card_printing_image()', 'EXECUTE') AS can_exec
+        `);
+        expect(priv?.can_exec, `${role} EXECUTE sync_card_printing_image()`).toBe(false);
+      }
+
+      // import_role's INSERT and UPDATE on card_printing still fire the SECURITY DEFINER trigger.
+      await asRole(roles.import, async () => {
+        await database.rows(
+          sql`INSERT INTO card_printing (data) VALUES (${inserted}::text::jsonb)`,
+        );
+        await database.rows(sql`
+          UPDATE card_printing SET data = ${updated}::text::jsonb WHERE scryfall_id = ${id}::uuid
+        `);
+      });
+
+      const [synced] = await database.rows<{
+        image_spec: string | null;
+        set_name: string | null;
+      }>(sql`
+        SELECT image_spec, set_name FROM card_printing_image WHERE scryfall_id = ${id}::uuid
+      `);
+      expect(synced).toEqual({
+        image_spec: "c:1783942101",
+        set_name: "Updated Restored Set",
+      });
+    } finally {
+      await database.rows(sql`DELETE FROM card_printing WHERE scryfall_id = ${id}::uuid`);
+      await applyGrants();
+    }
+  });
+
   it("enforces least privilege for publisher_role including date_published_imports() trigger and negative TEMP", async () => {
     await asRole(roles.import, async () => {
       const file = join(folder, `import-${++stockImports}.json`);
