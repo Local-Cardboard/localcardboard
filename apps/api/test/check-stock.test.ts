@@ -1455,6 +1455,85 @@ describe("records without an ID", () => {
     return left;
   };
 
+  describe("deliveries after repairing legacy pairs", () => {
+    it("matches survivors and sends distinct rows appended after another cut", async () => {
+      const left = await repaired();
+      const open = alert(plus(600_002));
+      writeFileSync(history(), left + text(alert(plus(600_000)), recovery(plus(600_001)), open));
+      expect((await send(5)).heard).toHaveLength(5);
+      const next = plus(600_004);
+      writeFileSync(history(), left + text(open, recovery(plus(600_003)), alert(next)));
+      expect(await send(3)).toEqual({ good: true, heard: ["-" + plus(600_002), "+" + next] });
+    });
+
+    it("keeps a known recovery when an unrelated earlier line breaks", async () => {
+      const left = await repaired();
+      const first = text(alert(plus(600_000), { id: "first" }));
+      const later = plus(600_001);
+      writeFileSync(history(), left + first + text(alert(later)));
+      expect((await send(4)).heard).toEqual(["+" + plus(2), "-" + plus(2), "+first", "+" + later]);
+      await heals(plus(900_000));
+      writeFileSync(history(), readFileSync(history(), "utf8").replace(first, "{\n"));
+      expect(await send(2)).toEqual({ good: false, heard: ["-" + later] });
+    });
+
+    it("keeps an accepted alert when a damaged earlier line is replaced", async () => {
+      const left = await repaired();
+      const old = text(alert(plus(600_000), { id: "first" }));
+      const later = plus(600_001);
+      writeFileSync(history(), left + old + text(alert(later)));
+      expect((await send(4)).heard.at(-1)).toBe("+" + later);
+      const replacement = text(alert(later, { id: "first" }));
+      writeFileSync(history(), left + replacement + text(alert(later)));
+      expect((await send(2)).heard).toEqual([]);
+    });
+
+    it("distinguishes the current sender's receipt for a deleted pair", async () => {
+      write(alert(), recovery(plus(1)), "{", alert(plus(2)));
+      expect((await send(2)).heard).toEqual(["+" + T, "-" + T]);
+      await heals(plus(300_000));
+      const left = readFileSync(history(), "utf8").split("\n").slice(3).join("\n");
+      writeFileSync(history(), left);
+      expect((await send(2)).heard).toEqual(["+" + plus(2), "-" + plus(2)]);
+      writeFileSync(history(), left + text(alert()));
+      expect(await send(2)).toEqual({ good: true, heard: ["+" + plus(3)] });
+    });
+
+    it("keeps disputed receipts disputed after sending an unrelated recovery", async () => {
+      const left = await repaired();
+      await send(2);
+      writeFileSync(history(), left + text(alert(plus(600_000), { id: "first" }), alert()));
+      await heals(plus(900_000));
+      const heard: string[] = [];
+      for (let i = 0; i < 2; i++) sendAsEarlier(directory, downtown, (_, id) => heard.push(id));
+      expect(heard).toEqual(["first", T]);
+      expect(await send(1)).toEqual({ good: true, heard: ["-first"] });
+      // The rollback copy can close the actual receipt at T. The next run
+      // must still report the conflict and never send a new alert at T+3.
+      expect(await send(1)).toEqual({ good: true, heard: ["-" + T] });
+      expect(await send(2)).toEqual({ good: false, heard: [] });
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("can't be told"));
+    });
+
+    it("sends a new alert after a checkpoint reached by both senders", async () => {
+      const left = await repaired();
+      save({ sentThrough: plus(300_000) });
+      writeFileSync(history(), left + text(alert()));
+      expect(await send(2)).toEqual({ good: true, heard: ["+" + plus(3)] });
+    });
+
+    it("does not repeat a surviving alert accepted under its rollback name", async () => {
+      write("{", ...pairs(1), alert(), "{");
+      await expect(heals(plus(300_000))).rejects.toThrow("line 5");
+      writeFileSync(history(), readFileSync(history(), "utf8").split("\n").slice(3).join("\n"));
+      const heard: string[] = [];
+      sendAsEarlier(directory, downtown, (_, id) => heard.push(id));
+      expect(heard).toEqual([T]);
+      expect(await send(2)).toEqual({ good: false, heard: [] });
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("can't be told"));
+    });
+  });
+
   it("keeps a new alert's ID through a second cleanup after repair", async () => {
     const left = await repaired();
     const later = alert(T, { due: "2026-11-02" });

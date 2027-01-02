@@ -7,6 +7,7 @@ import {
   STOCK_ALERT_DIRECTORY,
   stockAlertProgress,
   StockHistoryError,
+  unboundReceipts,
   type StockAlert,
   type StockAlertProgress,
   type StockHistory,
@@ -121,7 +122,8 @@ async function sendNext(slug: string, url: string, { directory, now, send }: Sen
   const sent = problem ? accepted : [...accepted, record.id];
   const sentThrough = problem ? progress.sentThrough : new Date(record.time);
   const legacyBasis = history.basis && { version: 1, rows: history.basis };
-  const saved = { sent, sentThrough, triedAt: now, failures, legacyBasis };
+  const unboundCount = legacyBasis ? unboundReceipts(progress).length || undefined : undefined;
+  const saved = { sent, sentThrough, triedAt: now, failures, legacyBasis, unboundCount };
   replaceFile(progressFile, JSON.stringify(saved) + "\n");
   const name = `Stock ${record.event} for ${slug}, recorded ${record.checkedAt.toISOString()}`;
   if (problem) console.error(`${name}: not delivered, ${problem}. Failed tries: ${failures}.`);

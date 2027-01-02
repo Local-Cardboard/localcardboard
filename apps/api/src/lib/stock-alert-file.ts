@@ -86,6 +86,8 @@ type StoredRecord = z.infer<typeof stockAlertRecord>;
 export const stockAlertProgress = z.object({
   // The ID of every record the receiver accepted.
   sent: z.array(z.string()).optional(),
+  // How many leading receipts predate the sender's saved identities.
+  unboundCount: z.int().nonnegative().optional(),
   // The checkedAt of the last one. An older version kept only this, and still reads it if the
   // server goes back to that version.
   sentThrough: z.coerce.date().nullable(),
@@ -94,6 +96,13 @@ export const stockAlertProgress = z.object({
   legacyBasis: legacyBasis.refine(({ opening }) => opening === undefined).optional(),
 });
 export type StockAlertProgress = z.infer<typeof stockAlertProgress>;
+
+// A rollback sender discards the basis every time it writes. Saving one again
+// on the next delivery cannot establish which old records its receipts covered.
+export function unboundReceipts(progress: StockAlertProgress) {
+  const sent = progress.sent ?? [];
+  return progress.legacyBasis ? sent.slice(0, progress.unboundCount ?? 0) : sent;
+}
 
 export interface StockAlert extends StoredRecord {
   id: string;
@@ -200,6 +209,7 @@ interface Line {
   trouble?: Trouble;
   // The earlier sender counts all the surviving records, including copies.
   rollbackId?: string;
+  rollbackTime?: number;
 }
 
 // A repaired line can change every later ID. Only use the recovery's evidence
@@ -252,6 +262,7 @@ function readLines(history: Buffer) {
       line.stored = stockAlertRecord.parse(JSON.parse(text));
       const time = freeSlot(taken, line.stored.checkedAt.getTime());
       taken.add(time);
+      line.rollbackTime = time;
       line.rollbackId = line.stored.id ?? isoOf(time);
     } catch {
       line.trouble = "invalid";
@@ -318,13 +329,13 @@ function goBy(line: Line, row: LegacyRow | undefined) {
 }
 
 // Gives each record of `basis` that is left the ID it had there.
-function findAgain(readable: Line[], basis: LegacyRow[], reserved = basis) {
+function findAgain(readable: Line[], basis: LegacyRow[]) {
   const { isOld, left, places } = linesLeft(readable, basis);
   for (const [n, line] of left.entries()) goBy(line, basis[places[n] ?? -1]);
   const added = readable.slice(left.length);
   countThrough(
     added.filter((line) => !isOld(line)),
-    new Set(reserved.map((row) => row.slot)),
+    new Set(basis.map((row) => row.slot)),
   );
   for (const line of readable) if (!line.known) line.trouble ??= "ambiguous";
 }
@@ -374,41 +385,77 @@ function basisOf(lines: Line[], prefix: LegacyRow[] = []) {
   return legacyBasis.safeParse({ version: 1, rows: all }).success ? all : undefined;
 }
 
-// A rollback sender counts copies but cannot see deleted pairs. Once it writes
-// progress, it drops the basis. A receipt for either of two possible names is
-// then unsafe to reuse. A new damaged line can also hide a slot of its own.
+// A repair can leave two names for one row. An old sender counts copies
+// but cannot see the deleted pairs. Its receipts can belong to either history.
 function checkRollbackIds(
-  rest: Line[],
+  lines: Line[],
+  added: Line[],
   progress: StockAlertProgress | "unreadable" | undefined,
-  saved?: LegacyRow[],
 ) {
-  const sent = typeof progress === "object" ? progress.sent : undefined;
-  const through = typeof progress === "object" && !sent && progress.sentThrough;
-  const bound = new Set(saved?.map((row) => row.name));
-  let uncertain = false;
-  for (const line of rest) {
+  const unbound = new Set(typeof progress === "object" ? unboundReceipts(progress) : []);
+  const through =
+    typeof progress === "object" && !progress.sent ? progress.sentThrough?.getTime() : undefined;
+  const fresh = new Set(added);
+  let passed = through === undefined;
+  let passedEarlier = passed;
+  let damage = false;
+  for (const line of lines) {
     const { stored, known, rollbackId: old } = line;
-    if (!known) uncertain = true;
-    if (!stored || stored.id) continue;
-    if (!known) {
-      line.rollbackId = undefined;
-      continue;
+    if (!known) damage = true;
+    if (!stored) continue;
+    if (!stored.id) {
+      const disputed =
+        known &&
+        old !== known.id &&
+        (progress === "unreadable" ||
+          !passed ||
+          !passedEarlier ||
+          (old && unbound.has(old)) ||
+          (fresh.has(line) && unbound.has(known.id)));
+      // A broken line can hide a time needed by a new row. A survivor
+      // independently identified in the basis keeps its named recovery.
+      if (!known || disputed || (damage && fresh.has(line))) {
+        damage = true;
+        line.rollbackId = undefined;
+        line.known = undefined;
+        line.trouble ??= "ambiguous";
+      }
     }
-    const disputed =
-      old !== known.id &&
-      !bound.has(known.id) &&
-      (progress === "unreadable" ||
-        through ||
-        sent?.includes(known.id) ||
-        (old && sent?.includes(old)));
-    if (uncertain || disputed) {
-      uncertain = true;
-      // Neither a normal recovery nor a rollback copy may close a guess.
-      line.rollbackId = undefined;
-      line.known = undefined;
-      line.trouble = "ambiguous";
-    }
+    passed ||= known?.time === through;
+    passedEarlier ||= line.rollbackTime === through;
   }
+}
+
+// Match surviving rows against the saved history before assigning any new
+// slots. A cut need not leave the rows at their old positions, and a rollback
+// can append more rows without IDs after the cut.
+function afterRepair(
+  lines: Line[],
+  readable: Line[],
+  basis: LegacyRow[],
+  { rows, matched }: NonNullable<ReturnType<typeof repairedTail>>,
+  progress: StockAlertProgress | "unreadable" | undefined,
+) {
+  matched.forEach((row, n) => goBy(readable[n]!, row));
+  const previous = basis.slice(rows.length);
+  const later = readable.slice(matched.length);
+  const facts = new Set(previous.map(factsOf));
+  const intact = previous.every((row, n) => later[n] && factsOf(later[n].stored!) === factsOf(row));
+  const old = (line: Line) => facts.has(factsOf(line.stored!));
+  // On an edited history, an unfamiliar row before another survivor could
+  // be a replacement. Only rows after the last survivor are new for sure.
+  const count = intact ? previous.length : later.findLastIndex(old) + 1;
+  const survivors = later.slice(0, count).filter(old);
+  const places = placesIn(
+    previous,
+    survivors.map(({ stored }) => stored!),
+  );
+  for (const [n, line] of survivors.entries()) goBy(line, previous[places[n] ?? -1]);
+  for (const line of later.slice(0, count)) if (!line.known) line.trouble = "ambiguous";
+  const added = later.slice(count);
+  countThrough(added, new Set(basis.map(({ slot }) => slot)));
+  checkRollbackIds(lines, added, progress);
+  return basisOf(added, basis) ?? basis;
 }
 
 interface Identified {
@@ -463,29 +510,23 @@ function identify(
     const conflict = conflictAfter(shared);
     return { gone: shared, basis: saved, binding: shared, recorded: true, conflict };
   }
-  // Reattach the surviving pairs first. Then use the ordinary rules for
-  // matching a later cut or extending the saved history after a rollback.
-  const prefix = restored?.rows ?? [];
-  const matched = restored?.matched ?? [];
-  matched.forEach((row, n) => goBy(readable[n]!, row));
-  const rest = restored ? lines.slice(matched.length) : lines;
-  const later = restored ? readable.slice(matched.length) : readable;
-  const previous = basis?.slice(prefix.length) ?? [];
-  if (basis && previous.some((row, n) => !later[n] || factsOf(row) !== factsOf(later[n].stored!))) {
-    findAgain(later, previous, basis);
-    if (restored) checkRollbackIds(rest, progress, saved);
+  if (restored && basis) {
+    const longer = afterRepair(lines, readable, basis, restored, progress);
+    const recorded = kept.some(({ length }) => length === longer.length);
+    return { gone: basis, basis: longer, binding: longer, recorded };
+  }
+  if (basis?.some((row, n) => !readable[n] || factsOf(row) !== factsOf(readable[n].stored!))) {
+    findAgain(readable, basis);
     const inHistory = kept.some(({ length }) => length === basis.length);
     return { gone: basis, basis, binding: basis, recorded: inHistory };
   }
-  countThrough(later, new Set(prefix.map(({ slot }) => slot)));
-  if (restored) checkRollbackIds(rest, progress, saved);
+  countThrough(readable);
   if (!basis && progress === "unreadable") return { gone: [], recorded: true };
   if (!basis && typeof progress === "object" && withholdUnbound(readable, progress.sent ?? []))
     return { gone: [], recorded: true };
-  const now = basisOf(rest, prefix);
+  const now = basisOf(lines);
   const longer = now && now.length > (basis?.length ?? 0) ? now : basis;
   const recorded = kept.some(({ length }) => length === longer?.length);
-  if (restored) return { gone: prefix, basis: longer, binding: longer, recorded };
   // Damage can hide a time, so keep only the intact prefix for ordinary records.
   // But when closing the last alert after complete pairs, preserve the same evidence
   // placesIn needs if someone removes the damage and those pairs together.
