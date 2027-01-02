@@ -3,7 +3,7 @@ import postgres from "postgres";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { connectForImport } from "@/db/import-client";
-import { DeadlineExceeded } from "@/db/query";
+import { DeadlineExceeded, type Db } from "@/db/query";
 import { searchPublication, setSymbol } from "@/db/schema";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
 import { invalidateSetSymbolCache, readWantedSymbols } from "@/db/set-symbols";
@@ -780,6 +780,98 @@ describe("set symbols", () => {
     } finally {
       gate.resolve();
       dbReads.mockRestore();
+    }
+  });
+
+  it("detaches a late waiter at preload.deadline without waiting for cancellation grace and rechecks cache before fallback", async () => {
+    await loadSets(database, setsWith(["lea", "leb"]));
+    expect(await fakeSymbols().run()).toMatchObject({ status: "succeeded", counts: { added: 2 } });
+    const stored = await database.db.select().from(setSymbol);
+    const byName = new Map(stored.map((row) => [row.name, row.version]));
+
+    // Use a 2-slot Db view (production `shops` pool has 4 slots) so a hung preload sitting in
+    // Postgres's 250 ms cancellation grace doesn't block a concurrent fallback or unversioned read.
+    const pooledDb = Object.assign(Object.create(database.db) as Db, {
+      $client: { options: { max: 2 } },
+      transaction: database.db.transaction.bind(database.db),
+    });
+    const openPooled = async (path: string) => {
+      const url = new URL(path, "http://localhost");
+      const file = url.pathname.split("/").at(-1)!;
+      return (await answerSetSymbol(pooledDb, new Request(url), file)).response;
+    };
+
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const origTx = database.db.transaction.bind(database.db);
+    try {
+      // 1. Preload stays pending for 1,250 ms (simulating 250 ms direct-read cancellation grace
+      // past its 1,000 ms deadline). A late waiter detaches right at t=1,000 ms and succeeds.
+      invalidateSetSymbolCache();
+      let graceSettled = false;
+      const hungGrace = vi.spyOn(pooledDb, "transaction").mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            setTimeout(() => {
+              graceSettled = true;
+              reject(new DeadlineExceeded());
+            }, 1_250);
+          }),
+      );
+      try {
+        const early = openPooled(`/api/set-symbols/lea.svg?v=${byName.get("lea")!}`);
+        await vi.advanceTimersByTimeAsync(700);
+        const late = openPooled(`/api/set-symbols/leb.svg?v=${byName.get("leb")!}`);
+        // Advance only to preload.deadline (1,000 ms); grace does not settle until 1,250 ms.
+        await vi.advanceTimersByTimeAsync(300);
+        expect(graceSettled).toBe(false);
+        const [earlyRes, lateRes] = await Promise.all([early, late]);
+        expect(earlyRes.status).toBe(503);
+        expect(lateRes.status).toBe(200);
+        expect(await lateRes.text()).toBe(svg("leb"));
+        await vi.advanceTimersByTimeAsync(250);
+        expect(graceSettled).toBe(true);
+      } finally {
+        await vi.advanceTimersByTimeAsync(250);
+        hungGrace.mockRestore();
+      }
+
+      // 2. While a late waiter waits on an expiring preload, an unversioned read populates
+      // cache.entries for `leb`; on detach at preload.deadline, the late waiter gets a cache hit
+      // with zero fallback DB query.
+      invalidateSetSymbolCache();
+      const dbReads = vi
+        .spyOn(pooledDb, "transaction")
+        .mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              setTimeout(() => reject(new DeadlineExceeded()), 1_250);
+            }),
+        )
+        .mockImplementationOnce((work, ...rest) => origTx(work, ...rest));
+      try {
+        const early = openPooled(`/api/set-symbols/lea.svg?v=${byName.get("lea")!}`);
+        await vi.advanceTimersByTimeAsync(700);
+        const late = openPooled(`/api/set-symbols/leb.svg?v=${byName.get("leb")!}`);
+        await vi.advanceTimersByTimeAsync(100);
+        // Unversioned request bypasses preload and caches `leb\0<version>` in cache.entries.
+        const unversioned = await openPooled("/api/set-symbols/leb.svg");
+        expect(unversioned.status).toBe(200);
+        expect(dbReads).toHaveBeenCalledTimes(2);
+
+        // At t=1,000 ms, late detaches at preload.deadline and hits cache with NO 3rd DB call!
+        await vi.advanceTimersByTimeAsync(200);
+        const [earlyRes, lateRes] = await Promise.all([early, late]);
+        expect(earlyRes.status).toBe(503);
+        expect(lateRes.status).toBe(200);
+        expect(lateRes.headers.get("Cache-Control")).toContain("immutable");
+        expect(await lateRes.text()).toBe(svg("leb"));
+        expect(dbReads).toHaveBeenCalledTimes(2);
+      } finally {
+        await vi.advanceTimersByTimeAsync(250);
+        dbReads.mockRestore();
+      }
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

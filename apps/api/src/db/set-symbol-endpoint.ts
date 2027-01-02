@@ -44,6 +44,7 @@ interface EncodedSymbol {
 // (~340 rows, ~669 KB total) so multi-set pages avoid N queued single-row lookups.
 interface SymbolPreload {
   controller: AbortController;
+  deadline: number;
   waiters: number;
   rows: Promise<Map<string, EncodedSymbol>>;
 }
@@ -94,7 +95,11 @@ function startPreload(
   cache: SymbolCache,
   deadline: number,
 ): { preload: SymbolPreload; started: boolean } {
-  if (cache.preloading && !cache.preloading.controller.signal.aborted) {
+  if (
+    cache.preloading &&
+    !cache.preloading.controller.signal.aborted &&
+    cache.preloading.deadline > performance.now()
+  ) {
     return { preload: cache.preloading, started: false };
   }
   const controller = new AbortController();
@@ -120,21 +125,27 @@ function startPreload(
     });
   // Keep an all-aborted preload from surfacing an unhandled rejection after every caller left.
   rows.catch(() => {});
-  const preload: SymbolPreload = { controller, waiters: 0, rows };
+  const preload: SymbolPreload = { controller, deadline, waiters: 0, rows };
   cache.preloading = preload;
   return { preload, started: true };
 }
 
 // Follow a shared preload for one caller. If this caller leaves or hits its own deadline while
 // siblings remain, only this caller stops waiting; when the last caller leaves, cancel Postgres.
+// Late callers also detach at `preload.deadline` so they fall through immediately instead of
+// waiting out Postgres's 250 ms direct-read cancellation grace.
 function followPreload(
   cache: SymbolCache,
   preload: SymbolPreload,
   signal: AbortSignal,
   deadline: number,
 ): Promise<Map<string, EncodedSymbol>> {
-  const left = deadline - performance.now();
+  const waitUntil = Math.min(deadline, preload.deadline);
+  const left = waitUntil - performance.now();
   if (signal.aborted || left <= 0) {
+    if (!signal.aborted && preload.deadline <= performance.now() && cache.preloading === preload) {
+      cache.preloading = undefined;
+    }
     if (preload.waiters === 0) {
       if (cache.preloading === preload) cache.preloading = undefined;
       preload.controller.abort();
@@ -144,11 +155,14 @@ function followPreload(
   preload.waiters++;
   return new Promise<Map<string, EncodedSymbol>>((resolve, reject) => {
     let settled = false;
-    const leave = () => {
+    const leave = (preloadExpired: boolean) => {
       if (settled) return false;
       settled = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
+      if (preloadExpired && cache.preloading === preload) {
+        cache.preloading = undefined;
+      }
       if (--preload.waiters === 0) {
         if (cache.preloading === preload) cache.preloading = undefined;
         preload.controller.abort();
@@ -156,11 +170,11 @@ function followPreload(
       return true;
     };
     const onAbort = () => {
-      if (leave()) reject(new AbortedError());
+      if (leave(false)) reject(new AbortedError());
     };
     const timer = setTimeout(() => {
-      if (leave()) reject(new DeadlineExceeded());
-    }, left);
+      if (leave(preload.deadline <= deadline)) reject(new DeadlineExceeded());
+    }, Math.ceil(left));
     signal.addEventListener("abort", onAbort, { once: true });
     preload.rows.then(
       (byName) => {
@@ -253,7 +267,7 @@ export async function answerSetSymbol(db: Db, request: Request, file: string): P
   const requestedVersion = request.url.includes("?")
     ? new URL(request.url).searchParams.get("v")
     : null;
-  const cache = cacheFor(db);
+  let cache = cacheFor(db);
   if (requestedVersion !== null) {
     const cached = cache.entries.get(`${name}\0${requestedVersion}`);
     if (cached !== undefined) return symbolReply(request, cached, true);
@@ -292,6 +306,11 @@ export async function answerSetSymbol(db: Db, request: Request, file: string): P
           }
         }
       }
+      // Recheck the current generation's cache before falling back to a single-row read in
+      // case another request populated this exact version while we waited on an expiring preload.
+      cache = cacheFor(db);
+      const hit = cache.entries.get(`${name}\0${requestedVersion}`);
+      if (hit !== undefined) return symbolReply(request, hit, true);
     }
   }
   let symbol: Awaited<ReturnType<typeof readSetSymbol>>;
