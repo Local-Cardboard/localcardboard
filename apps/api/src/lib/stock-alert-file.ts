@@ -200,19 +200,34 @@ interface Line {
   trouble?: Trouble;
 }
 
-// A repaired line can change the timestamps assigned to every subsequent alert.
-// Only restore the old IDs when the missing rows are exactly whole closed pairs.
-function restorePairs(lines: Line[], record: StoredRecord) {
-  const rows = record.legacyPairs;
-  if (!rows) return;
-  const count = lines.findLastIndex(({ stored }) => stored && !stored.copy && !stored.id) + 1;
-  const removed = rows.length - count;
-  if (!count || removed <= 0 || removed % 2 !== 0) return;
-  for (let i = 0; i < count; i++) {
-    const { stored } = lines[i]!;
-    if (!stored || factsOf(stored) !== factsOf(rows[removed + i]!)) return;
+// A repaired line can change every later ID. Only use the recovery's evidence
+// when the surviving records match a whole tail ending in its open alert.
+function repairedTail(lines: Line[]) {
+  for (const [index, line] of lines.entries()) {
+    const rows = line.stored?.legacyPairs;
+    if (!rows) continue;
+    const before = lines.slice(0, index);
+    if (before.some(({ stored }) => !stored)) continue;
+    const count = before.findLastIndex(({ stored }) => !stored!.id) + 1;
+    const removed = rows.length - count;
+    if (!count || removed <= 0 || removed % 2 !== 0) continue;
+    const left = before.slice(0, count).map(({ stored }) => factsOf(stored!));
+    const known = rows.map(factsOf);
+    if (!left.every((facts, n) => facts === known[removed + n])) continue;
+
+    // Only the final alert is pinned to the end. Match closed pairs together
+    // from the start so deleting a later identical pair cannot replay an
+    // earlier one. The verified tail guarantees a match by removed + i.
+    const matched: LegacyRow[] = [];
+    let at = 0;
+    for (let i = 0; i < count - 1; i += 2) {
+      while (at < removed + i && (known[at] !== left[i] || known[at + 1] !== left[i + 1])) at += 2;
+      matched.push(rows[at]!, rows[at + 1]!);
+      at += 2;
+    }
+    matched.push(rows.at(-1)!);
+    return { rows, matched };
   }
-  record.legacyBasis = { version: 1, rows, opening: rows.length - 1 };
 }
 
 function readLines(history: Buffer) {
@@ -234,7 +249,6 @@ function readLines(history: Buffer) {
     } catch {
       line.trouble = "invalid";
     }
-    if (line.stored?.legacyPairs) restorePairs(lines, line.stored);
     lines.push(line);
   }
   return lines;
@@ -399,12 +413,21 @@ function identify(
   }
   const progress = readProgress();
   const saved = typeof progress === "object" ? progress.legacyBasis?.rows : undefined;
+  const restored = repairedTail(lines);
+  if (restored) kept.push(restored.rows);
   const bases = saved ? [...kept, saved] : kept;
   const { rows: basis, agree, shared } = longestBasis(bases);
   if (!agree) {
     findShared(readable, bases, shared);
     const conflict = conflictAfter(shared);
     return { gone: shared, basis: saved, binding: shared, recorded: true, conflict };
+  }
+  if (restored && basis?.length === restored.rows.length) {
+    const { matched } = restored;
+    matched.forEach((row, n) => goBy(readable[n]!, row));
+    // A rollback can append records without IDs after this recovery.
+    countThrough(readable.slice(matched.length), new Set(basis.map(({ slot }) => slot)));
+    return { gone: basis, basis, binding: basis, recorded: true };
   }
   if (basis?.some((row, n) => !readable[n] || factsOf(row) !== factsOf(readable[n].stored!))) {
     findAgain(readable, basis);

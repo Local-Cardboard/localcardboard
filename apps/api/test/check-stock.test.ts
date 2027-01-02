@@ -1412,6 +1412,51 @@ describe("records without an ID", () => {
     },
   );
 
+  it("does not resend a delivered pair when an identical pair and damage are removed", async () => {
+    write(...pairs(2), "{", alert());
+    expect((await send(2)).heard).toEqual(["+" + T, "-" + T]);
+    await heals("2026-11-01T12:06:00Z");
+    const lines = readFileSync(history(), "utf8").split("\n");
+    lines.splice(2, 3);
+    writeFileSync(history(), lines.join("\n"));
+    expect(await send(5)).toEqual({ good: true, heard: ["+" + plus(4), "-" + plus(4)] });
+  });
+
+  it("distinguishes closed pairs by the recovery as well as the alert", async () => {
+    write(...pairs(1), alert(), recovery(plus(3)), "{", alert());
+    expect((await send(2)).heard).toEqual(["+" + T, "-" + T]);
+    await heals("2026-11-01T12:06:00Z");
+    const lines = readFileSync(history(), "utf8").split("\n");
+    lines.splice(4, 1);
+    writeFileSync(history(), lines.slice(2).join("\n"));
+    expect(await send(5)).toEqual({
+      good: true,
+      heard: ["+" + plus(2), "-" + plus(2), "+" + plus(4), "-" + plus(4)],
+    });
+  });
+
+  it("ignores rollback copies when matching the alert left after a repair", async () => {
+    const copy = alert(T, { id: "copy", copy: true });
+    const closed = recovery(T, { id: "closed", closes: "copy", copy: true });
+    write("{", ...pairs(1), copy, closed, alert());
+    await heals("2026-11-01T12:06:00Z");
+    const lines = readFileSync(history(), "utf8").split("\n");
+    writeFileSync(history(), lines.slice(3).join("\n"));
+    expect(await send(4)).toEqual({ good: true, heard: ["+" + plus(2), "-" + plus(2)] });
+  });
+
+  it("delivers an older version's new alert after a repaired recovery", async () => {
+    write("{", alert(), recovery(plus(1)), alert(plus(2)));
+    await heals("2026-11-01T12:06:00Z");
+    const lines = readFileSync(history(), "utf8").split("\n");
+    const later = plus(600_000);
+    writeFileSync(history(), lines.slice(3).join("\n") + text(alert(later)));
+    expect(await send(5)).toEqual({
+      good: true,
+      heard: ["+" + plus(2), "-" + plus(2), "+" + later],
+    });
+  });
+
   it("recounts the old alerts when a damaged line is restored instead of removed", async () => {
     write(...pairs(1), "{", alert());
     await heals("2026-11-01T12:06:00Z");
