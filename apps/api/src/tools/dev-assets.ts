@@ -450,6 +450,45 @@ function isWebp(bytes: Buffer): boolean {
   return end === bytes.length;
 }
 
+async function readBodyBytes(response: Response, signal?: AbortSignal): Promise<Buffer> {
+  if (signal?.aborted) {
+    await response.body?.cancel().catch(() => {});
+    throw new AbortedError();
+  }
+  const stream = response.body;
+  if (!stream) return Buffer.alloc(0);
+
+  const reader = stream.getReader();
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    if (signal?.aborted) {
+      await reader.cancel().catch(() => {});
+      throw new AbortedError();
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (signal?.aborted) throw new AbortedError();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+    if (chunks.length === 0) return Buffer.alloc(0);
+    if (chunks.length === 1) {
+      const single = chunks[0]!;
+      return Buffer.from(single.buffer, single.byteOffset, single.byteLength);
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    reader.releaseLock();
+  }
+}
+
 async function downloadWebp(
   client: HttpClient,
   url: string,
@@ -472,21 +511,16 @@ async function downloadWebp(
       await response.body?.cancel();
       throw new Error(`${response.url}: redirected outside Scryfall`);
     }
-    const cancelBody = () => {
-      void response.body?.cancel().catch(() => {});
-    };
-    signal?.addEventListener("abort", cancelBody, { once: true });
-    try {
-      bytes = Buffer.from(await response.arrayBuffer());
-    } finally {
-      signal?.removeEventListener("abort", cancelBody);
+    if (mediaType(response) !== "image/webp") {
+      await response.body?.cancel();
+      throw new Error(`${url}: answered with no WebP image`);
     }
-    if (signal?.aborted) throw new AbortedError();
+    bytes = await readBodyBytes(response, signal);
   } catch (error) {
     if (isAborted(error) || signal?.aborted) throw new AbortedError();
     throw new UpstreamError(errorMessage(error));
   }
-  if (mediaType(response) !== "image/webp" || !isWebp(bytes)) {
+  if (!isWebp(bytes)) {
     throw new UpstreamError(`${url}: answered with no WebP image`);
   }
   return bytes;

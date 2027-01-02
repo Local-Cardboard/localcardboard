@@ -1682,6 +1682,68 @@ describe("dev card asset server", () => {
       abortServer.close();
     }
   });
+
+  it("cancels an in-flight streaming response body once the last subscriber disconnects after headers arrive", async () => {
+    const fullImage = webp("streamed-cancel-test");
+    const firstChunk = fullImage.subarray(0, 12);
+    const { promise: chunkSent, resolve: notifyChunkSent } = deferred<void>();
+    const { promise: streamCancelled, resolve: notifyStreamCancelled } = deferred<void>();
+    const { promise: secondJoined, resolve: notifySecondJoined } = deferred<void>();
+    let cancelled = false;
+    let calls = 0;
+
+    const handle = makeHandler(async () => {
+      calls++;
+      if (calls > 1) return webpResponse(fullImage);
+      let pulls = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls++;
+          if (pulls === 1) {
+            controller.enqueue(new Uint8Array(firstChunk));
+            return;
+          }
+          // Second pull proves chunk 1 was consumed and reader.read() is now actively blocked mid-body
+          notifyChunkSent();
+          return new Promise<void>(() => {});
+        },
+        cancel() {
+          cancelled = true;
+          notifyStreamCancelled();
+        },
+      });
+      return new Response(body, { status: 200, headers: { "Content-Type": "image/webp" } });
+    });
+    onSecondImageRead(notifySecondJoined);
+
+    const url = `http://127.0.0.1:3011/images/${SHOCK_ID}/0/display.webp`;
+    const c1 = new AbortController();
+    const c2 = new AbortController();
+    const req1 = handle(new Request(url, { signal: c1.signal }));
+    await chunkSent;
+
+    const req2 = handle(new Request(url, { signal: c2.signal }));
+    await secondJoined;
+
+    // Aborting only one subscriber keeps the streaming body alive
+    c1.abort();
+    expect((await req1).status).toBe(499);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(cancelled).toBe(false);
+
+    // Aborting the last subscriber cancels the locked stream via its reader immediately
+    c2.abort();
+    await streamCancelled;
+    expect(cancelled).toBe(true);
+    expect((await req2).status).toBe(499);
+    expect(await readdir(cacheDir)).toEqual([]);
+
+    // A subsequent healthy request downloads and caches cleanly
+    const fresh = await handle(new Request(url));
+    expect(fresh.status).toBe(200);
+    expect(Buffer.from(await fresh.arrayBuffer())).toEqual(fullImage);
+    expect(calls).toBe(2);
+  });
 });
 
 function sendRaw(
