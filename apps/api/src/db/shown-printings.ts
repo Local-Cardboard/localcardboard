@@ -65,19 +65,32 @@ export function shownImages(images: CardImage[] | null): CardImage[] {
   return images?.filter(isShownImage) ?? [];
 }
 
+// Detoasts card_printing.data once via jsonb_to_record, short-circuiting single-face and
+// shared-image printings without expanding a single-element jsonb array.
 export const printingImagesJson = sql`(
-  SELECT json_agg(json_build_object(
-    'face', position - 1,
-    'name', COALESCE(NULLIF(part->>'name', ''), ${cardPrinting.name}),
-    'urls', json_build_object('thumb', uris->'thumb', 'grid', uris->'grid', 'display', uris->'display')
-  ) ORDER BY position)
-  FROM jsonb_array_elements(CASE
-    WHEN ${cardPrinting.data} #>> '{image_uris,grid}' IS NOT NULL
-      THEN jsonb_build_array(jsonb_build_object('image_uris', ${cardPrinting.data}->'image_uris'))
-    ELSE NULLIF(${cardPrinting.data}->'card_faces', 'null'::jsonb)
-  END) WITH ORDINALITY AS pictures(part, position)
-  CROSS JOIN LATERAL (SELECT part->'image_uris' AS uris OFFSET 0) links
-  WHERE uris->>'grid' IS NOT NULL
+  SELECT CASE
+    WHEN images.image_uris->>'grid' IS NOT NULL
+      THEN json_build_array(json_build_object(
+        'face', 0,
+        'name', ${cardPrinting.name},
+        'urls', json_build_object(
+          'thumb', images.image_uris->'thumb',
+          'grid', images.image_uris->'grid',
+          'display', images.image_uris->'display'
+        )
+      ))
+    ELSE (
+      SELECT json_agg(json_build_object(
+        'face', position - 1,
+        'name', COALESCE(NULLIF(part->>'name', ''), ${cardPrinting.name}),
+        'urls', json_build_object('thumb', uris->'thumb', 'grid', uris->'grid', 'display', uris->'display')
+      ) ORDER BY position)
+      FROM jsonb_array_elements(NULLIF(images.card_faces, 'null'::jsonb)) WITH ORDINALITY AS pictures(part, position)
+      CROSS JOIN LATERAL (SELECT part->'image_uris' AS uris OFFSET 0) links
+      WHERE uris->>'grid' IS NOT NULL
+    )
+  END
+  FROM jsonb_to_record(${cardPrinting.data}) AS images(image_uris jsonb, card_faces jsonb)
 )`;
 
 type Lookups<T> = { [K in keyof T]-?: T[K] extends object ? Lookups<T[K]> : SQL };
