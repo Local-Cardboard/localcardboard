@@ -1,11 +1,10 @@
 import { is, sql } from "drizzle-orm";
 import { PgAsyncTransaction } from "drizzle-orm/pg-core";
 import type { Answer } from "@/lib/request-log";
-import { marketPriceStatsSql } from "./prices";
 import { AbortedError, DeadlineExceeded, isTimedOut, readsBefore, type Db } from "./query";
 import { searchPublication } from "./schema";
 import { shopsScheduleFingerprint } from "./shops";
-import { listingsStatsSql, stockArrivalsFingerprint } from "./stock";
+import { stockArrivalsFingerprint } from "./stock";
 
 const JSON_NO_STORE_HEADERS = {
   "Content-Type": "application/json",
@@ -31,11 +30,6 @@ export interface CacheEpoch {
 export interface SearchFreshness extends CacheEpoch {
   readonly generation: string;
   readonly today: string;
-}
-
-export interface CardFreshness extends CacheEpoch {
-  readonly generation: string;
-  readonly cardAux: string;
 }
 
 export interface ShopsFreshness extends CacheEpoch {
@@ -224,88 +218,28 @@ function createCoalescedReader<T>(
   };
 }
 
-// Minimal single-row freshness read on search_publication for /api/search. Every table read
-// by /api/search bumps search_publication.revision on commit (proven by daemon-client-writers).
-// Returns null whenever search_publication has no published generation so unit tests that mutate
-// tables directly bypass caching cleanly.
+// Minimal single-row freshness read on search_publication for daemon-backed /api/search.
+// Returns null whenever search_publication has no published generation or has pending
+// unpublished changes (revision !== published_revision), so SQL fallbacks and tests that
+// mutate tables directly bypass caching cleanly.
 export const readSearchFreshness = createCoalescedReader<SearchFreshness | null>(async (tx) => {
   const [row] = await tx
     .select({
       filenode: sql<string>`(SELECT relfilenode FROM pg_class WHERE oid = 'public.search_publication'::regclass)::text`,
       revision: sql<string>`${searchPublication.revision}::text`,
+      publishedRevision: sql<string>`${searchPublication.publishedRevision}::text`,
       generation: searchPublication.generation,
       today: sql<string>`current_date::text`,
     })
     .from(searchPublication)
     .prepare()
     .execute();
-  if (!row?.generation) return null;
+  if (!row?.generation || row.revision !== row.publishedRevision) return null;
   return {
     filenode: row.filenode,
     revision: BigInt(row.revision),
     generation: row.generation,
     today: row.today,
-  };
-});
-
-// Single-row read on search_publication plus non-locking pgstat counters and tiny-table MVCC
-// fingerprints covering every table read by /api/cards that can change without bumping
-// search_publication.revision (card_printing, card_printing_image, card_set, card_rulings,
-// set_symbol, card_price, listings, shop, shop_weekly_event, and stock_arrival). Uses
-// pg_class.relfilenode instead of pg_relation_filenode() so catalog lookups never take
-// AccessShareLock on unrelated tables, and pg_stat_get_db_stat_reset_time() so
-// pg_stat_reset() invalidates tuple-counter snapshots. Returns null whenever
-// search_publication has no published generation.
-export const readCardFreshness = createCoalescedReader<CardFreshness | null>(async (tx) => {
-  const [row] = await tx
-    .select({
-      filenode: sql<string>`(SELECT relfilenode FROM pg_class WHERE oid = 'public.search_publication'::regclass)::text`,
-      revision: sql<string>`${searchPublication.revision}::text`,
-      generation: searchPublication.generation,
-      cardAux: sql<
-        string | null
-      >`CASE WHEN ${searchPublication.generation} IS NOT NULL THEN concat_ws(':',
-        (SELECT relfilenode FROM pg_class WHERE oid = 'public.card_printing'::regclass),
-        pg_stat_get_tuples_inserted('public.card_printing'::regclass),
-        pg_stat_get_tuples_updated('public.card_printing'::regclass),
-        pg_stat_get_tuples_deleted('public.card_printing'::regclass),
-        (SELECT relfilenode FROM pg_class WHERE oid = 'public.card_printing_image'::regclass),
-        pg_stat_get_tuples_inserted('public.card_printing_image'::regclass),
-        pg_stat_get_tuples_updated('public.card_printing_image'::regclass),
-        pg_stat_get_tuples_deleted('public.card_printing_image'::regclass),
-        (SELECT relfilenode FROM pg_class WHERE oid = 'public.card_set'::regclass),
-        pg_stat_get_tuples_inserted('public.card_set'::regclass),
-        pg_stat_get_tuples_updated('public.card_set'::regclass),
-        pg_stat_get_tuples_deleted('public.card_set'::regclass),
-        (SELECT relfilenode FROM pg_class WHERE oid = 'public.card_rulings'::regclass),
-        pg_stat_get_tuples_inserted('public.card_rulings'::regclass),
-        pg_stat_get_tuples_updated('public.card_rulings'::regclass),
-        pg_stat_get_tuples_deleted('public.card_rulings'::regclass),
-        (SELECT relfilenode FROM pg_class WHERE oid = 'public.set_symbol'::regclass),
-        pg_stat_get_tuples_inserted('public.set_symbol'::regclass),
-        pg_stat_get_tuples_updated('public.set_symbol'::regclass),
-        pg_stat_get_tuples_deleted('public.set_symbol'::regclass),
-        ${marketPriceStatsSql},
-        ${listingsStatsSql},
-        ${shopsScheduleFingerprint},
-        ${stockArrivalsFingerprint},
-        coalesce(
-          pg_stat_get_db_stat_reset_time(
-            (SELECT oid FROM pg_database WHERE datname = current_database())
-          )::text,
-          ''
-        )
-      ) END`,
-    })
-    .from(searchPublication)
-    .prepare()
-    .execute();
-  if (!row?.generation || row.cardAux === null) return null;
-  return {
-    filenode: row.filenode,
-    revision: BigInt(row.revision),
-    generation: row.generation,
-    cardAux: row.cardAux,
   };
 });
 
@@ -388,10 +322,6 @@ export class ResponseCache {
 
   get bytes(): number {
     return this.totalBytes;
-  }
-
-  get hasPublishedEpoch(): boolean {
-    return this.highestRevision !== undefined;
   }
 
   get currentEpochSeq(): number {
@@ -667,10 +597,9 @@ export class ResponseCache {
   }
 }
 
-export type CacheNamespace = "cards" | "search" | "shops";
+export type CacheNamespace = "search" | "shops";
 
 const CACHE_LIMITS: Record<CacheNamespace, CacheLimits> = {
-  cards: { maxEntries: 256, maxBytes: 6 * 1024 * 1024 },
   search: { maxEntries: 256, maxBytes: 8 * 1024 * 1024 },
   shops: { maxEntries: 64, maxBytes: 1 * 1024 * 1024 },
 };

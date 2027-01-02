@@ -1,6 +1,6 @@
 import { longSearchDb, publicationDb } from "@/db/client";
 import { goPath } from "@/db/go-endpoint";
-import { canReadAgain, DeadlineExceeded, isAborted, isTimedOut, type Db } from "@/db/query";
+import { canReadAgain, isAborted, isTimedOut, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
 import {
   cachedJsonAnswer,
@@ -18,7 +18,6 @@ import { busyAnswer, clientLeft, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { areaError, readUrlArea } from "@/lib/search-area";
 import { visitorFrom } from "@/lib/visitor";
-import { within } from "./daemon-connection";
 import { isLongSearch } from "./daemon-search";
 import {
   lastPage,
@@ -30,6 +29,13 @@ import {
 import { readText, searchedPart, timedOut, warningsFor, type ReadText } from "./refusals";
 
 const MOST_CARDS_A_PAGE = 175;
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+const localDateFormat = new Intl.DateTimeFormat("en-CA", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 
 const DAEMON_SLOTS = 24;
 const POSTGRES_SLOTS = 4;
@@ -49,7 +55,6 @@ interface Visitor {
 interface PendingFreshness {
   readonly order: number;
   readonly done: Promise<void>;
-  readonly active: boolean;
   finish(): void;
 }
 interface Slots {
@@ -91,9 +96,6 @@ function beginPendingFreshness(slots: Slots, order: number): PendingFreshness {
   const entry: PendingFreshness = {
     order,
     done,
-    get active() {
-      return !finished;
-    },
     finish() {
       if (finished) return;
       finished = true;
@@ -114,20 +116,28 @@ async function waitForEarlierFreshness(
   if (!getSearchDaemon()?.standby) return true;
   for (;;) {
     if (signal.aborted || performance.now() >= until) return false;
+    if (!slots.line.full(activeLimit(slots))) return true;
     const earlier: Promise<void>[] = [];
     for (const pending of slots.pendingFreshness) {
       if (pending.order < order) earlier.push(pending.done);
     }
-    if (earlier.length === 0 || slots.line.waitingCount + earlier.length < MAX_WAITING) {
+    if (
+      earlier.length === 0 ||
+      slots.line.waitingCount >= MAX_WAITING ||
+      slots.line.waitingCount + earlier.length < MAX_WAITING
+    ) {
       return true;
     }
     const leftMs = until - performance.now();
     if (leftMs <= 0) return false;
     let settled = false;
     const woke = await new Promise<boolean>((resolve) => {
+      let unsubProgress: (() => void) | undefined;
       const cleanup = () => {
         clearTimeout(timer);
         signal.removeEventListener("abort", onAbort);
+        unsubProgress?.();
+        unsubProgress = undefined;
       };
       const done = (ok: boolean) => {
         if (settled) return;
@@ -136,8 +146,11 @@ async function waitForEarlierFreshness(
         resolve(ok);
       };
       const onAbort = () => done(false);
-      const timer = setTimeout(() => done(false), Math.ceil(leftMs));
+      const timer = Number.isFinite(leftMs)
+        ? setTimeout(() => done(false), Math.min(Math.ceil(leftMs), MAX_TIMEOUT_MS))
+        : undefined;
       signal.addEventListener("abort", onAbort, { once: true });
+      unsubProgress = slots.line.onProgress(() => done(true));
       void Promise.race(earlier).then(() => done(true));
     });
     if (!woke) return false;
@@ -241,7 +254,8 @@ type SearchOutcome =
 interface ActiveRun {
   readonly epochSeq: number;
   readonly deadline: number;
-  readonly addCaller: (caller: Caller) => void;
+  readonly canceled: () => boolean;
+  readonly addCaller: (caller: Caller) => () => void;
   readonly result: Promise<ActiveRunOutcome>;
 }
 
@@ -254,14 +268,24 @@ const activeRunsByDb = new WeakMap<Db, Map<string, ActiveRun>>();
 function getActiveRun(db: Db, cacheInfo: CacheContext): ActiveRun | undefined {
   if (cacheInfo.cache.currentEpochSeq !== cacheInfo.epochSeq) return undefined;
   const run = activeRunsByDb.get(db)?.get(cacheInfo.runKey);
-  if (!run || run.epochSeq !== cacheInfo.epochSeq) return undefined;
+  if (!run || run.epochSeq !== cacheInfo.epochSeq || run.canceled()) return undefined;
   return run;
 }
 
-async function answerActiveRun(run: ActiveRun, caller: Caller): Promise<ActiveRunOutcome | "left"> {
-  if (caller.signal.aborted) return "left";
+async function answerActiveRun(
+  result: Promise<ActiveRunOutcome>,
+  caller: Caller,
+  detach: () => void,
+): Promise<ActiveRunOutcome | "left"> {
+  if (caller.signal.aborted) {
+    detach();
+    return "left";
+  }
   const leftMs = caller.deadline - performance.now();
-  if (leftMs <= 0) return { kind: "result", result: timedOut([]) };
+  if (leftMs <= 0) {
+    detach();
+    return { kind: "result", result: timedOut([]) };
+  }
   let settled = false;
   return new Promise<ActiveRunOutcome | "left">((resolve, reject) => {
     const cleanup = () => {
@@ -272,26 +296,31 @@ async function answerActiveRun(run: ActiveRun, caller: Caller): Promise<ActiveRu
       if (settled) return;
       settled = true;
       cleanup();
+      detach();
       resolve("left");
     };
-    const timer =
-      caller.deadline < run.deadline
-        ? setTimeout(() => {
+    const timer = Number.isFinite(leftMs)
+      ? setTimeout(
+          () => {
             if (settled) return;
             settled = true;
             cleanup();
+            detach();
             resolve({ kind: "result", result: timedOut([]) });
-          }, Math.ceil(leftMs))
-        : undefined;
+          },
+          Math.min(Math.ceil(leftMs), MAX_TIMEOUT_MS),
+        )
+      : undefined;
     caller.signal.addEventListener("abort", onAbort, { once: true });
-    run.result.then(
+    result.then(
       (outcome) => {
         if (settled) return;
         settled = true;
         cleanup();
+        detach();
         if (caller.signal.aborted) {
           resolve("left");
-        } else if (performance.now() >= caller.deadline && caller.deadline < run.deadline) {
+        } else if (performance.now() >= caller.deadline) {
           resolve({ kind: "result", result: timedOut([]) });
         } else {
           resolve(outcome);
@@ -301,6 +330,7 @@ async function answerActiveRun(run: ActiveRun, caller: Caller): Promise<ActiveRu
         if (settled) return;
         settled = true;
         cleanup();
+        detach();
         reject(error);
       },
     );
@@ -316,7 +346,7 @@ async function runSearch(
   arrivalOrder: number,
   timeLimitMs: number,
   signal: AbortSignal,
-  cacheInfo?: CacheContext,
+  initialCacheInfo?: CacheContext,
   pending?: PendingFreshness,
 ): Promise<SearchOutcome> {
   const long = "reading" in read && isLongSearch(read.reading);
@@ -325,20 +355,10 @@ async function runSearch(
   const until = started + Math.min(MAX_WAIT_MS, timeLimitMs);
   const caller: Caller = { deadline: started + timeLimitMs, signal };
   let firstRead: ReadText | undefined = read;
+  let cacheInfo = initialCacheInfo;
   try {
     for (;;) {
-      // If the search line is already saturated and no matching execution is active, wait
-      // for any earlier freshness reads that could still claim the last waiting place.
-      if (
-        pending?.active &&
-        slots.line.full(activeLimit(slots)) &&
-        (!cacheInfo || !getActiveRun(from, cacheInfo))
-      ) {
-        const canContinue = await waitForEarlierFreshness(slots, arrivalOrder, signal, until);
-        if (!canContinue) {
-          return { kind: "result", result: signal.aborted ? "left" : "busy" };
-        }
-      }
+      if (slots.postgres > 0) cacheInfo = undefined;
 
       let waitedForVisitor = false;
       if (visitor) {
@@ -355,7 +375,7 @@ async function runSearch(
       try {
         // If another visitor populated the response cache while we waited for our visitor
         // turn, serve the linearizable warm hit immediately without taking a search slot.
-        if (waitedForVisitor && cacheInfo) {
+        if (waitedForVisitor && cacheInfo && slots.postgres === 0) {
           const looked = cacheInfo.cache.lookupEpoch(cacheInfo.epoch, cacheInfo.key);
           if (looked.hit) {
             pending?.finish();
@@ -367,12 +387,38 @@ async function runSearch(
           }
         }
 
+        // If the search line is already saturated and no matching active run exists, wait
+        // for any earlier freshness reads that could still claim a waiting place before
+        // entering queue admission (applies even when this request skipped the cache probe).
+        if (
+          slots.pendingFreshness.size > 0 &&
+          slots.line.full(activeLimit(slots)) &&
+          (!cacheInfo || !getActiveRun(from, cacheInfo))
+        ) {
+          const canContinue = await waitForEarlierFreshness(slots, arrivalOrder, signal, until);
+          if (!canContinue) {
+            return { kind: "result", result: signal.aborted ? "left" : "busy" };
+          }
+          if (slots.postgres > 0) cacheInfo = undefined;
+          if (cacheInfo) {
+            const looked = cacheInfo.cache.lookupEpoch(cacheInfo.epoch, cacheInfo.key);
+            if (looked.hit) {
+              pending?.finish();
+              if (signal.aborted) return { kind: "result", result: "left" };
+              if (performance.now() >= caller.deadline) {
+                return { kind: "result", result: timedOut([]) };
+              }
+              return { kind: "cached", bytes: looked.bytes };
+            }
+          }
+        }
+
         const existingRun = cacheInfo ? getActiveRun(from, cacheInfo) : undefined;
         if (existingRun) {
           pending?.finish();
-          existingRun.addCaller(caller);
+          const detach = existingRun.addCaller(caller);
           try {
-            outcome = await answerActiveRun(existingRun, caller);
+            outcome = await answerActiveRun(existingRun.result, caller, detach);
           } catch (error) {
             if (
               isTimedOut(error) &&
@@ -398,7 +444,7 @@ async function runSearch(
           }
         } else if (slots.line.take(activeLimit(slots))) {
           pending?.finish();
-          outcome = await lookUp(
+          const startedLookUp = lookUp(
             from,
             slots,
             asked,
@@ -408,6 +454,11 @@ async function runSearch(
             parsed,
             cacheInfo,
           );
+          outcome = cacheInfo
+            ? await answerActiveRun(startedLookUp.result, caller, () =>
+                startedLookUp.detach(caller),
+              )
+            : await startedLookUp.result;
         } else {
           outcome = await waitForSearch(
             from,
@@ -456,34 +507,38 @@ export async function answerSearch(
   let cacheInfo: CacheContext | undefined;
   let pending: PendingFreshness | undefined;
 
-  if (runnable && "reading" in read && timeLimitMs > 0 && isCacheableDb(db)) {
-    const daemon = getSearchDaemon();
+  const daemon = getSearchDaemon();
+  if (daemon && runnable && "reading" in read && timeLimitMs > 0 && isCacheableDb(db)) {
     const long = isLongSearch(read.reading);
     const slots = long ? longSlots : otherSlots;
-    // Without a search daemon, freshness reads share the 2-connection search/longSearch pool.
-    // Skip freshness when that pool is already saturated by active Postgres searches so extra
-    // requests fail fast through the request line instead of waiting behind locked reads.
-    const poolSaturated = !daemon && (slots.postgres >= 2 || slots.line.full(activeLimit(slots)));
-    const freshnessDb = daemon ? publicationDb(db) : long ? longSearchDb(db) : db;
-    const deadline = started + timeLimitMs;
-    if (!poolSaturated) {
+    // Cache strictly immutable daemon-backed searches. When Postgres fallback is active,
+    // skip freshness probing and caching so SQL queries always see live edits directly.
+    if (slots.postgres === 0) {
+      const deadline = started + timeLimitMs;
       pending = beginPendingFreshness(slots, arrivalOrder);
       let freshness: SearchFreshness | null = null;
       try {
-        freshness = await readSearchFreshness(freshnessDb, deadline, request.signal);
+        freshness = await readSearchFreshness(publicationDb(db), deadline, request.signal);
       } catch (error) {
-        pending.finish();
-        if (isAborted(error)) return clientLeft();
-        if (isTimedOut(error)) return searchRefusal(timedOut([]));
+        if (isAborted(error)) {
+          pending.finish();
+          return clientLeft();
+        }
+        if (isTimedOut(error)) {
+          pending.finish();
+          return searchRefusal(timedOut([]));
+        }
         // Fall through to runSearch so Postgres-unavailable errors keep daemon-mode
         // wrapping, logging and fallback semantics unchanged.
       }
-      if (freshness !== null) {
-        const jsToday = new Date().toISOString().slice(0, 10);
+      if (freshness !== null && slots.postgres === 0) {
+        const now = new Date();
+        const jsToday = now.toISOString().slice(0, 10);
+        const localToday = localDateFormat.format(now);
         const areaKey = asked.area
           ? `${asked.area.place.lat},${asked.area.place.lng},${asked.area.miles}`
           : "";
-        const cacheKey = `${freshness.revision}\0${freshness.generation}\0${freshness.today}\0${jsToday}\0${daemon?.socket ?? ""}\0${asked.page ?? 1}\0${asked.pageSize ?? MOST_CARDS_A_PAGE}\0${areaKey}\0${asked.text}`;
+        const cacheKey = `${freshness.revision}\0${freshness.generation}\0${freshness.today}\0${jsToday}\0${localToday}\0${daemon.socket}\0${daemon.standby ?? ""}\0${asked.page ?? 1}\0${asked.pageSize ?? MOST_CARDS_A_PAGE}\0${areaKey}\0${asked.text}`;
         const cache = responseCacheFor(db, "search");
         const looked = cache.lookupEpoch(freshness, cacheKey);
         if (looked.hit) {
@@ -531,31 +586,82 @@ export async function answerSearch(
 
 type Caller = { deadline: number; signal: AbortSignal; turn?: Turn };
 
-async function lookUp(
+interface StartedLookUp {
+  readonly result: Promise<ActiveRunOutcome>;
+  readonly detach: (caller: Caller) => void;
+  readonly onExtend: (listener: (newDeadline: number) => void) => () => void;
+  readonly currentDeadline: () => number;
+}
+
+function lookUp(
   db: Db,
   slots: Slots,
   asked: SearchRequest,
   { turn }: Caller,
   deadline: number,
-  callers: Caller[],
+  initialCallers: Caller[],
   parsed?: ReadText,
   cacheInfo?: CacheContext,
-): Promise<ActiveRunOutcome> {
+): StartedLookUp {
   if (turn) turn.searching = true;
   let postgres = false;
-  // Cancel the shared lookup only once every player waiting for it has left.
+  let finished = false;
+  let activeDeadline = deadline;
+  // Cancel the shared lookup only once every player still waiting for it has left or timed out.
   const groupCancel = new AbortController();
+  const activeCallers = new Set<Caller>();
+  const abortListeners = new Map<Caller, () => void>();
+  const detachers = new Map<Caller, () => void>();
+  const extendListeners = new Set<(newDeadline: number) => void>();
+
+  let activeRun: ActiveRun | undefined;
+  let runs: Map<string, ActiveRun> | undefined;
+  const evictActiveRun = () => {
+    if (activeRun && runs && cacheInfo && runs.get(cacheInfo.runKey) === activeRun) {
+      runs.delete(cacheInfo.runKey);
+    }
+  };
+
   const checkCallers = () => {
-    if (callers.every((c) => c.signal.aborted)) groupCancel.abort();
+    if (finished) return;
+    for (const c of activeCallers) {
+      if (!c.signal.aborted) return;
+    }
+    if (!groupCancel.signal.aborted) groupCancel.abort();
+    evictActiveRun();
   };
-  const addCaller = (extra: Caller) => {
-    callers.push(extra);
-    if (!extra.signal.aborted) extra.signal.addEventListener("abort", checkCallers, { once: true });
+
+  const attachCaller = (c: Caller): (() => void) => {
+    const existing = detachers.get(c);
+    if (existing) return existing;
+    if (finished || groupCancel.signal.aborted) return () => {};
+    let detached = false;
+    activeCallers.add(c);
+    const detach = () => {
+      if (detached) return;
+      detached = true;
+      activeCallers.delete(c);
+      const onAbort = abortListeners.get(c);
+      if (onAbort) {
+        abortListeners.delete(c);
+        c.signal.removeEventListener("abort", onAbort);
+      }
+      checkCallers();
+    };
+    detachers.set(c, detach);
+    if (c.signal.aborted) {
+      detach();
+      return detach;
+    }
+    const onAbort = () => detach();
+    abortListeners.set(c, onAbort);
+    c.signal.addEventListener("abort", onAbort, { once: true });
+    return detach;
   };
-  for (const c of callers) {
-    if (!c.signal.aborted) c.signal.addEventListener("abort", checkCallers, { once: true });
-  }
+
+  for (const c of initialCallers) attachCaller(c);
   checkCallers();
+
   let nextRead = parsed;
   const read = (ms: number) => {
     const pass = nextRead;
@@ -570,6 +676,7 @@ async function lookUp(
         slots.postgres++;
         if (turn) turn.visitor.onPostgres = true;
         postgres = true;
+        evictActiveRun();
         return undefined;
       },
       groupCancel.signal,
@@ -577,41 +684,57 @@ async function lookUp(
     );
   };
 
-  let activeRun: ActiveRun | undefined;
-  let runs: Map<string, ActiveRun> | undefined;
+  const cacheOutcome = (result: SearchResult | "full"): ActiveRunOutcome => {
+    // Only persist daemon-backed results, and never cache an empty result without didYouMean
+    // (whose correction lookup may have timed out and returned dym: null).
+    if (
+      cacheInfo &&
+      !postgres &&
+      typeof result === "object" &&
+      result.ok &&
+      !(result.total === 0 && result.leftOut === 0 && result.didYouMean === undefined)
+    ) {
+      const bytes = encodeJsonBytes(found(result));
+      cacheInfo.cache.setForEpoch(cacheInfo.epochSeq, cacheInfo.epoch, cacheInfo.key, bytes);
+      return { kind: "cached", bytes };
+    }
+    return { kind: "result", result };
+  };
+
   const work = (async (): Promise<ActiveRunOutcome> => {
     try {
       const result = await read(deadline - performance.now());
-      if (cacheInfo && typeof result === "object" && result.ok) {
-        const bytes = encodeJsonBytes(found(result));
-        cacheInfo.cache.setForEpoch(cacheInfo.epochSeq, cacheInfo.epoch, cacheInfo.key, bytes);
-        return { kind: "cached", bytes };
-      }
-      return { kind: "result", result };
+      return cacheOutcome(result);
     } catch (error) {
       if (isAborted(error)) return { kind: "result", result: "busy" };
       if (!canReadAgain(error)) throw error;
-      // A player who left can no longer extend the group's time or cause a retry.
-      const retryBy = Math.max(...callers.map((c) => (c.signal.aborted ? 0 : c.deadline)));
+      // A player who left or timed out can no longer extend the group's time or cause a retry.
+      let retryBy = 0;
+      for (const c of activeCallers) {
+        if (!c.signal.aborted && c.deadline > retryBy) retryBy = c.deadline;
+      }
       const remaining = retryBy - performance.now();
       if (remaining <= 0) throw error;
+      if (retryBy > activeDeadline) {
+        activeDeadline = retryBy;
+        for (const listener of [...extendListeners]) listener(retryBy);
+      }
       try {
         const result = await read(remaining);
-        if (cacheInfo && typeof result === "object" && result.ok) {
-          const bytes = encodeJsonBytes(found(result));
-          cacheInfo.cache.setForEpoch(cacheInfo.epochSeq, cacheInfo.epoch, cacheInfo.key, bytes);
-          return { kind: "cached", bytes };
-        }
-        return { kind: "result", result };
+        return cacheOutcome(result);
       } catch (retryError) {
         if (isAborted(retryError)) return { kind: "result", result: "busy" };
         throw retryError;
       }
     } finally {
-      if (activeRun && runs && cacheInfo && runs.get(cacheInfo.runKey) === activeRun) {
-        runs.delete(cacheInfo.runKey);
+      finished = true;
+      evictActiveRun();
+      extendListeners.clear();
+      for (const [c, onAbort] of abortListeners) {
+        c.signal.removeEventListener("abort", onAbort);
       }
-      for (const c of callers) c.signal.removeEventListener("abort", checkCallers);
+      abortListeners.clear();
+      activeCallers.clear();
       // Count this search off Postgres first. The last one to leave it makes room for more.
       if (postgres) {
         slots.postgres--;
@@ -622,41 +745,99 @@ async function lookUp(
     }
   })();
 
-  if (cacheInfo) {
-    // Callers may leave early via answerActiveRun while lookUp settles; silence detached rejections
-    // on the shared handle without altering rejections observed by callers awaiting `work`.
-    void work.catch(() => {});
+  // Callers may time out or leave early while lookUp settles; silence detached rejections on
+  // the shared handle without altering rejections observed by callers awaiting `work`.
+  void work.catch(() => {});
+
+  if (cacheInfo && !postgres && !groupCancel.signal.aborted && !finished) {
     runs = activeRunsByDb.get(db);
     if (!runs) activeRunsByDb.set(db, (runs = new Map()));
     activeRun = {
       epochSeq: cacheInfo.epochSeq,
       deadline,
-      addCaller,
+      canceled: () => finished || postgres || groupCancel.signal.aborted,
+      addCaller: attachCaller,
       result: work,
     };
     runs.set(cacheInfo.runKey, activeRun);
   }
-  return work;
+
+  return {
+    result: work,
+    detach: (c: Caller) => detachers.get(c)?.(),
+    onExtend: (listener: (newDeadline: number) => void) => {
+      if (finished) return () => {};
+      extendListeners.add(listener);
+      return () => {
+        extendListeners.delete(listener);
+      };
+    },
+    currentDeadline: () => activeDeadline,
+  };
 }
 
 interface SharedRead {
-  deadline: number;
-  result: Promise<ActiveRunOutcome>;
+  readonly started: StartedLookUp;
 }
 
-async function answerBy(read: SharedRead, deadline: number): Promise<ActiveRunOutcome> {
-  if (deadline === read.deadline) return read.result;
-  try {
-    const outcome = await within(
-      read.result,
-      Math.ceil(deadline - performance.now()),
-      () => new DeadlineExceeded(),
+async function answerBy(read: SharedRead, caller: Caller): Promise<ActiveRunOutcome> {
+  const detach = () => read.started.detach(caller);
+  const needTimer = () => caller.deadline < read.started.currentDeadline();
+  let settled = false;
+  return new Promise<ActiveRunOutcome>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      unsubExtend();
+    };
+    const armTimer = () => {
+      if (settled || timer !== undefined || !needTimer()) return;
+      const leftMs = caller.deadline - performance.now();
+      if (leftMs <= 0) {
+        settled = true;
+        cleanup();
+        detach();
+        resolve({ kind: "result", result: timedOut([]) });
+        return;
+      }
+      if (Number.isFinite(leftMs)) {
+        timer = setTimeout(
+          () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            detach();
+            resolve({ kind: "result", result: timedOut([]) });
+          },
+          Math.min(Math.ceil(leftMs), MAX_TIMEOUT_MS),
+        );
+      }
+    };
+    const unsubExtend = read.started.onExtend(() => armTimer());
+    armTimer();
+    if (settled) return;
+    read.started.result.then(
+      (outcome) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        detach();
+        if (needTimer() && performance.now() >= caller.deadline) {
+          resolve({ kind: "result", result: timedOut([]) });
+        } else {
+          resolve(outcome);
+        }
+      },
+      (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        detach();
+        reject(error);
+      },
     );
-    return performance.now() >= deadline ? { kind: "result", result: timedOut([]) } : outcome;
-  } catch (error) {
-    if (error instanceof DeadlineExceeded) return { kind: "result", result: timedOut([]) };
-    throw error;
-  }
+  });
 }
 
 interface WaitingSearch {
@@ -704,7 +885,10 @@ async function waitForSearch(
   batch.waiting.delete(caller);
   if (batch.read) {
     if (admitted) slots.line.release(activeLimit(slots));
-    if (signal.aborted || performance.now() >= until) return { kind: "result", result: "busy" };
+    if (signal.aborted || performance.now() >= until) {
+      batch.read.started.detach(caller);
+      return { kind: "result", result: "busy" };
+    }
   } else if (!admitted) {
     if (!batch.waiting.size) searches.delete(key);
     return { kind: "result", result: "busy" };
@@ -713,12 +897,11 @@ async function waitForSearch(
     const callers = [caller, ...batch.waiting];
     const deadline = Math.max(...callers.map((other) => other.deadline));
     batch.read = {
-      deadline,
-      result: lookUp(db, slots, asked, caller, deadline, callers, parsed, cacheInfo),
+      started: lookUp(db, slots, asked, caller, deadline, callers, parsed, cacheInfo),
     };
     batch.started.abort();
   }
-  return answerBy(batch.read, caller.deadline);
+  return answerBy(batch.read, caller);
 }
 
 function readRequest(params: URLSearchParams): SearchRequest | { error: string } {

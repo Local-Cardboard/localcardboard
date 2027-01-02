@@ -393,7 +393,6 @@ export async function markMissing(database: TestDatabase, scryfallIds: string[])
   await database.rows(
     sql`UPDATE card_printing SET missing_since = '2026-10-30' WHERE scryfall_id IN (${ids})`,
   );
-  await database.rows(sql`SELECT pg_stat_force_next_flush()`);
   await database.rows(sql`REFRESH MATERIALIZED VIEW ${cardName}`);
 }
 

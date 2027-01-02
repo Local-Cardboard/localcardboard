@@ -1,40 +1,20 @@
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { answerCard } from "@/db/card-endpoint";
-import * as cardPage from "@/db/card-page";
 import { recordSearchChange } from "@/db/import-run";
 import { AbortedError, DeadlineExceeded } from "@/db/query";
-import {
-  readCardFreshness,
-  ResponseCache,
-  responseCacheFor,
-  type CacheEpoch,
-} from "@/db/response-cache";
+import { ResponseCache, responseCacheFor, type CacheEpoch } from "@/db/response-cache";
 import * as searchEngine from "@/db/search/engine";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { loadShops } from "@/db/shops";
 import { answerShops } from "@/db/shops-endpoint";
-import type { CardResponse, SearchResponse, ShopsResponse } from "@/lib/contract";
-import type { CardFound } from "@localcardboard/contracts";
-import { createHttpClient } from "@/lib/http-client";
-import { importPrices } from "@/lib/mtgjson/import";
+import type { SearchResponse, ShopsResponse } from "@/lib/contract";
 import { inContract } from "./contract-check";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
-import { fakeRulingsHost, fakeSymbolHost, rulingLine, symbolReply } from "./fake-import-sources";
 import { testShop } from "./fixtures";
-import {
-  cardIdentifierLines,
-  fakeMtgjson,
-  identifierRow,
-  priceLines,
-  priceRow,
-  tokenIdentifierLines,
-} from "./mtgjson-fixtures";
 import { fixtureSetList, syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 import { loadPrintings, loadSets, loadStock, testShops } from "./search-fixtures";
 
 const GENERATION = "ab".repeat(32);
-const BOLT_ORACLE_ID = "4457ed35-7c10-48c8-9776-456485fdf070";
 const PRINTING_1 = syntheticId(1);
 const FIXTURE_SET_M11 = fixtureSetList.data.find((set) => set.code === "m11")!;
 
@@ -51,8 +31,6 @@ const TIMED_SHOP = testShop("timed-shop", {
     sun: [["12:00", "18:00"]],
   },
 });
-
-const svg = (name: string) => `<svg xmlns="http://www.w3.org/2000/svg"><!-- ${name} --></svg>`;
 
 async function publishRevision(database: TestDatabase, revision: number, generation = GENERATION) {
   await database.rows(sql`
@@ -372,6 +350,8 @@ describe("revision-keyed endpoint response caching", () => {
   });
 
   beforeEach(async () => {
+    responseCacheFor(database.db, "search").clear();
+    responseCacheFor(database.db, "shops").clear();
     await resetShops(database);
     await resetScryfall(database);
     await database.rows(sql`TRUNCATE search_publication`);
@@ -388,8 +368,11 @@ describe("revision-keyed endpoint response caching", () => {
   });
 
   afterEach(() => {
+    responseCacheFor(database.db, "search").clear();
+    responseCacheFor(database.db, "shops").clear();
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   afterAll(async () => {
@@ -397,158 +380,178 @@ describe("revision-keyed endpoint response caching", () => {
   });
 
   it("bypasses caching when search_publication is empty or unpublished", async () => {
-    const readSpy = vi.spyOn(cardPage, "readCardPage");
-    const req = () => new Request(`http://127.0.0.1/api/cards/${BOLT_ORACLE_ID}`);
-    await answerCard(database.db, req(), { cardKey: BOLT_ORACLE_ID });
-    await answerCard(database.db, req(), { cardKey: BOLT_ORACLE_ID });
-    expect(readSpy).toHaveBeenCalledTimes(2);
+    const moment = new Date("2026-11-04T14:00:00Z");
+    const shopsCache = responseCacheFor(database.db, "shops");
+    const req = () => new Request("http://127.0.0.1/api/shops");
+
+    await answerShops(database.db, req(), moment);
+    expect(shopsCache.size).toBe(0);
 
     // Unpublished row (generation IS NULL) also bypasses caching.
     await database.db.transaction((tx) => recordSearchChange(tx, "full"));
-    await answerCard(database.db, req(), { cardKey: BOLT_ORACLE_ID });
-    await answerCard(database.db, req(), { cardKey: BOLT_ORACLE_ID });
-    expect(readSpy).toHaveBeenCalledTimes(4);
+    await answerShops(database.db, req(), moment);
+    expect(shopsCache.size).toBe(0);
   });
 
-  it("caches /api/cards, /api/printings, /api/search, /api/shops and invalidates immediately on revision bump", async () => {
+  it("bypasses caching for SQL searches when daemon is disabled so direct stock_line edits appear immediately", async () => {
     await publishRevision(database, 1);
-    const moment = new Date("2026-11-04T14:00:00Z");
-
-    const cardSpy = vi.spyOn(cardPage, "readCardPage");
+    const searchCache = responseCacheFor(database.db, "search");
     const searchSpy = vi.spyOn(searchEngine, "searchWithTimeLimit");
+    const ask = async () => {
+      const { response } = await answerSearch(
+        database.db,
+        new Request("http://127.0.0.1/api/search?q=Lightning+Bolt"),
+      );
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      const body = inContract("GET /api/search", 200, (await response.json()) as SearchResponse);
+      if (!body.ok) throw new Error(body.refusal);
+      return body;
+    };
 
-    const cardReq = () =>
-      new Request(`http://127.0.0.1/api/cards/${BOLT_ORACLE_ID}?pageSize=48&printingListings=none`);
-    const searchReq = () => new Request("http://127.0.0.1/api/search?q=Lightning+Bolt");
-    const shopsReq = () => new Request("http://127.0.0.1/api/shops");
-
-    // Cold hits populate caches.
-    const c1 = await answerCard(database.db, cardReq(), { cardKey: BOLT_ORACLE_ID });
-    const s1 = await answerSearch(database.db, searchReq());
-    const sh1 = await answerShops(database.db, shopsReq(), moment);
-    expect(c1.response.headers.get("Cache-Control")).toBe("no-store");
-    expect(s1.response.headers.get("Cache-Control")).toBe("no-store");
-    expect(sh1.response.headers.get("Cache-Control")).toBe("no-store");
-    expect(cardSpy).toHaveBeenCalledTimes(1);
-    expect(searchSpy).toHaveBeenCalledTimes(1);
-
-    // Warm hits reuse cached pre-encoded JSON with 0 additional card/search compute calls.
-    const c2 = await answerCard(database.db, cardReq(), { cardKey: BOLT_ORACLE_ID });
-    const s2 = await answerSearch(database.db, searchReq());
-    const sh2 = await answerShops(database.db, shopsReq(), moment);
-    expect(cardSpy).toHaveBeenCalledTimes(1);
-    expect(searchSpy).toHaveBeenCalledTimes(1);
-    expect(await c2.response.json()).toEqual(await c1.response.json());
-    expect(await s2.response.json()).toEqual(await s1.response.json());
-    expect(await sh2.response.json()).toEqual(await sh1.response.json());
-
-    // Mutate stock + shop and bump search_publication.revision -> immediate invalidation!
-    await loadStock(database, [
-      { shop: TIMED_SHOP.slug, scryfallId: PRINTING_1, shopPrice: "9.99", quantity: 5 },
-      { shop: "test-downtown", scryfallId: PRINTING_1, shopPrice: "2.50", quantity: 1 },
-    ]);
-    await database.db.transaction((tx) => recordSearchChange(tx, "stock"));
-
-    const c3 = await answerCard(database.db, cardReq(), { cardKey: BOLT_ORACLE_ID });
-    const s3 = await answerSearch(database.db, searchReq());
-    expect(cardSpy).toHaveBeenCalledTimes(2);
-    expect(searchSpy).toHaveBeenCalledTimes(2);
-
-    const cardBody = inContract(
-      "GET /api/cards/{cardKey}",
-      200,
-      (await c3.response.json()) as CardResponse,
-    ) as CardFound;
-    expect(cardBody.shops.find((s) => s.slug === TIMED_SHOP.slug)?.lines[0]?.shopPrice).toBe(
-      "9.99",
+    const first = await ask();
+    expect(first.cards[0]?.shops.find((s) => s.slug === TIMED_SHOP.slug)?.lowestShopPrice).toBe(
+      "2.00",
     );
-    const searchBody = inContract(
+    expect(searchCache.size).toBe(0);
+
+    // Direct SQL edit to stock_line.shop_price without bumping search_publication.revision
+    // must appear immediately on the next SQL search.
+    await database.rows(
+      sql`UPDATE stock_line SET shop_price = 7.77 WHERE scryfall_id = ${PRINTING_1}::uuid
+        AND shop_id = (SELECT id FROM shop WHERE slug = ${TIMED_SHOP.slug})`,
+    );
+    const second = await ask();
+    expect(second.cards[0]?.shops.find((s) => s.slug === TIMED_SHOP.slug)?.lowestShopPrice).toBe(
+      "7.77",
+    );
+    expect(searchSpy).toHaveBeenCalledTimes(2);
+    expect(searchCache.size).toBe(0);
+  });
+
+  it("caches daemon-backed /api/search and invalidates immediately on pending or published revision changes", async () => {
+    await publishRevision(database, 1);
+    const baseline = await searchEngine.search(database.db, { text: "Lightning Bolt" });
+    if (!baseline.ok) throw new Error(baseline.refusal);
+
+    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
+    let currentPrice = "2.00";
+    const daemonResult = (): searchEngine.SearchResult => ({
+      ...baseline,
+      cards: baseline.cards.map((card) => ({
+        ...card,
+        shops: card.shops.map((shop) =>
+          shop.slug === TIMED_SHOP.slug ? { ...shop, lowestShopPrice: currentPrice } : shop,
+        ),
+      })),
+    });
+    const searchSpy = vi
+      .spyOn(searchEngine, "searchWithTimeLimit")
+      .mockImplementation(async () => daemonResult());
+
+    const searchReq = () => new Request("http://127.0.0.1/api/search?q=Lightning+Bolt");
+    const s1 = await answerSearch(database.db, searchReq());
+    expect(s1.response.headers.get("Cache-Control")).toBe("no-store");
+    expect(searchSpy).toHaveBeenCalledTimes(1);
+
+    // Warm hit serves cached bytes without invoking searchWithTimeLimit again.
+    const s2 = await answerSearch(database.db, searchReq());
+    expect(searchSpy).toHaveBeenCalledTimes(1);
+    expect(await s2.response.json()).toEqual(await s1.response.json());
+
+    // Pending unpublished change (revision > published_revision) bypasses the cache immediately.
+    currentPrice = "8.88";
+    await database.db.transaction((tx) => recordSearchChange(tx, "stock"));
+    const sPending = await answerSearch(database.db, searchReq());
+    expect(searchSpy).toHaveBeenCalledTimes(2);
+    const pendingBody = inContract(
       "GET /api/search",
       200,
-      (await s3.response.json()) as SearchResponse,
+      (await sPending.response.json()) as SearchResponse,
     );
-    if (!searchBody.ok) throw new Error(searchBody.refusal);
+    if (!pendingBody.ok) throw new Error(pendingBody.refusal);
     expect(
-      searchBody.cards[0]?.shops.find((s) => s.slug === TIMED_SHOP.slug)?.lowestShopPrice,
-    ).toBe("9.99");
+      pendingBody.cards[0]?.shops.find((s) => s.slug === TIMED_SHOP.slug)?.lowestShopPrice,
+    ).toBe("8.88");
+
+    // Once revision 2 is published, cache repopulates cleanly at revision 2.
+    currentPrice = "9.99";
+    await publishRevision(database, 2, "cd".repeat(32));
+    const s3 = await answerSearch(database.db, searchReq());
+    const s4 = await answerSearch(database.db, searchReq());
+    expect(searchSpy).toHaveBeenCalledTimes(3);
+    const body3 = inContract("GET /api/search", 200, (await s3.response.json()) as SearchResponse);
+    if (!body3.ok) throw new Error(body3.refusal);
+    expect(body3.cards[0]?.shops.find((s) => s.slug === TIMED_SHOP.slug)?.lowestShopPrice).toBe(
+      "9.99",
+    );
+    expect(await s4.response.json()).toEqual(body3);
   });
 
-  it("invalidates /api/cards immediately after rulings, set-symbol, and redated price imports without a revision bump", async () => {
+  it("never caches empty search results without didYouMean (timed-out correction lookups)", async () => {
     await publishRevision(database, 1);
+    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
 
-    const openCard = async () => {
-      const { response } = await answerCard(
-        database.db,
-        new Request(`http://127.0.0.1/api/printings/${PRINTING_1}`),
-        { printingId: PRINTING_1 },
-      );
-      return inContract(
-        "GET /api/printings/{printingId}",
-        response.status,
-        (await response.json()) as CardResponse,
-      ) as CardFound;
+    let calls = 0;
+    const emptyBase = {
+      ok: true as const,
+      cards: [],
+      coverage: { status: "all-reported" as const, countedShops: 1, shopsWithArrivals: 1 },
+      total: 0,
+      leftOut: 0,
+      page: 1,
+      pageSize: 175,
+      warnings: [],
     };
-
-    const initial = await openCard();
-    expect(initial.rulings).toEqual([]);
-    expect(initial.printing.setSymbol).toBeNull();
-
-    // 1. Rulings import (refresh: null) invalidates immediately.
-    const rulings = fakeRulingsHost(database.db);
-    expect(
-      await rulings.load(1, [
-        rulingLine(BOLT_ORACLE_ID, "Fresh ruling.", { published_at: "2026-01-01" }),
-      ]),
-    ).toMatchObject({ status: "succeeded" });
-    expect((await openCard()).rulings).toEqual([
-      { publishedAt: "2026-01-01", source: "wotc", text: "Fresh ruling." },
-    ]);
-
-    // 2. Set symbols import (refresh: null) invalidates immediately.
-    const symbols = fakeSymbolHost(database.db, (name) => symbolReply(svg(name)));
-    expect(await symbols.load()).toMatchObject({ status: "succeeded", counts: { added: 1 } });
-    const firstSymbol = (await openCard()).printing.setSymbol;
-    expect(firstSymbol).toMatch(/^\/api\/set-symbols\/m11\.svg\?v=[0-9a-f]{8}$/);
-
-    // 3. Price import with initial price (bumps revision), then re-dated same price (refresh: null).
-    const mtgId = "11111111-1111-4111-8111-111111111111";
-    const runPrices = async (date: string, price: string) => {
-      const fake = fakeMtgjson({
-        date,
-        prices: [priceLines[0]!, priceRow({ uuid: mtgId, finish: "normal", price, date })],
-        cardIdentifiers: [
-          cardIdentifierLines[0]!,
-          identifierRow({ uuid: mtgId, scryfallId: PRINTING_1 }),
-        ],
-        tokenIdentifiers: [tokenIdentifierLines[0]!],
-      });
-      return importPrices({
-        db: database.db,
-        client: createHttpClient({ fetch: fake.fetch, sleep: async () => {} }),
-      });
-    };
-    expect(await runPrices("2026-10-01", "1.50")).toMatchObject({ status: "succeeded" });
-    expect((await openCard()).printing.marketPrices.nonfoil).toEqual({
-      price: "1.50",
-      priceDate: "2026-10-01",
+    const searchSpy = vi.spyOn(searchEngine, "searchWithTimeLimit").mockImplementation(async () => {
+      calls++;
+      if (calls === 1) {
+        // Simulates timed-out correction lookup returning empty page without didYouMean.
+        return emptyBase;
+      }
+      return {
+        ...emptyBase,
+        didYouMean: {
+          name: "Lightning Bolt",
+          search: '"Lightning Bolt"',
+        },
+      };
     });
 
-    // Redate same price (added=0, changed=0, redated=1 -> refresh: null) still invalidates!
-    expect(await runPrices("2026-10-02", "1.50")).toMatchObject({
-      status: "succeeded",
-      counts: { added: 0, changed: 0, redated: 1 },
-    });
-    expect((await openCard()).printing.marketPrices.nonfoil).toEqual({
-      price: "1.50",
-      priceDate: "2026-10-02",
-    });
+    const req = () => new Request("http://127.0.0.1/api/search?q=Lightnig+Bolt");
+    const first = inContract(
+      "GET /api/search",
+      200,
+      (await (await answerSearch(database.db, req())).response.json()) as SearchResponse,
+    );
+    if (!first.ok) throw new Error(first.refusal);
+    expect(first.didYouMean).toBeUndefined();
+    expect(responseCacheFor(database.db, "search").size).toBe(0);
+
+    // Second request recomputes and caches once didYouMean succeeds.
+    const second = inContract(
+      "GET /api/search",
+      200,
+      (await (await answerSearch(database.db, req())).response.json()) as SearchResponse,
+    );
+    if (!second.ok) throw new Error(second.refusal);
+    expect(second.didYouMean?.name).toBe("Lightning Bolt");
+    expect(searchSpy).toHaveBeenCalledTimes(2);
+    expect(responseCacheFor(database.db, "search").size).toBe(1);
+
+    const third = inContract(
+      "GET /api/search",
+      200,
+      (await (await answerSearch(database.db, req())).response.json()) as SearchResponse,
+    );
+    if (!third.ok) throw new Error(third.refusal);
+    expect(third.didYouMean?.name).toBe("Lightning Bolt");
+    expect(searchSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("invalidates /api/shops and /api/cards immediately on direct shop, schedule, arrival and card_set edits", async () => {
+  it("caches /api/shops and invalidates immediately on direct shop, schedule, arrival and revision edits", async () => {
     await publishRevision(database, 1);
-    vi.useFakeTimers({ toFake: ["Date"] });
     const moment = new Date("2026-11-04T14:00:00Z");
-    vi.setSystemTime(moment);
+    const shopsCache = responseCacheFor(database.db, "shops");
 
     const listShops = async () => {
       const { response } = await answerShops(
@@ -556,131 +559,56 @@ describe("revision-keyed endpoint response caching", () => {
         new Request("http://127.0.0.1/api/shops"),
         moment,
       );
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
       return inContract("GET /api/shops", 200, (await response.json()) as ShopsResponse);
     };
-    const openCard = async () => {
-      const { response } = await answerCard(
-        database.db,
-        new Request(`http://127.0.0.1/api/cards/${BOLT_ORACLE_ID}`),
-        { cardKey: BOLT_ORACLE_ID },
-      );
-      return inContract(
-        "GET /api/cards/{cardKey}",
-        response.status,
-        (await response.json()) as CardResponse,
-      ) as CardFound;
-    };
 
-    const symbols = fakeSymbolHost(database.db, (name) => symbolReply(svg(name)));
-    expect(await symbols.load()).toMatchObject({ status: "succeeded" });
+    const first = await listShops();
+    expect(first.ok && first.shops.some((s) => s.phone === "555-marker")).toBe(false);
+    expect(shopsCache.size).toBe(1);
 
-    // Prime both /api/shops and /api/cards caches.
-    const shopsBefore = await listShops();
-    expect(shopsBefore.ok && shopsBefore.shops.some((s) => s.phone === "555-marker")).toBe(false);
-    const cardBefore = await openCard();
-    expect(cardBefore.shops.find((s) => s.slug === TIMED_SHOP.slug)?.openNow).toBe("open");
-    expect(cardBefore.coverage.status).toBe("partial");
-    expect(cardBefore.printing.setSymbol).toMatch(/^\/api\/set-symbols\/m11\.svg\?v=/);
+    // Warm hit returns identical payload from cache.
+    const warm = await listShops();
+    expect(warm).toEqual(first);
 
-    // 1. Direct SQL edit to shop phone & hours (no revision bump) invalidates BOTH /api/shops and /api/cards.
+    // 1. Direct SQL edit to shop phone & hours (no revision bump) invalidates /api/shops immediately.
     await database.rows(
       sql`UPDATE shop SET phone = '555-marker', hours = NULL WHERE slug = ${TIMED_SHOP.slug}`,
     );
-    const shopsAfter = await listShops();
-    expect(shopsAfter.ok && shopsAfter.shops.find((s) => s.slug === TIMED_SHOP.slug)?.phone).toBe(
+    const afterShop = await listShops();
+    expect(afterShop.ok && afterShop.shops.find((s) => s.slug === TIMED_SHOP.slug)?.phone).toBe(
       "555-marker",
     );
-    const cardAfterShop = await openCard();
-    expect(cardAfterShop.shops.find((s) => s.slug === TIMED_SHOP.slug)?.openNow).toBe("unknown");
+    expect(afterShop.ok && afterShop.shops.find((s) => s.slug === TIMED_SHOP.slug)?.openNow).toBe(
+      "unknown",
+    );
 
-    // 2. Direct stock_arrival insert (no revision bump) invalidates /api/cards coverage immediately.
+    // 2. Direct stock_arrival insert (no revision bump) invalidates /api/shops immediately.
     await database.rows(sql`
       INSERT INTO stock_arrival (shop_id, source, arrived_at, lines_digest)
       SELECT id, 'manual-test', now(), repeat('0', 64) FROM shop
       WHERE id NOT IN (SELECT shop_id FROM stock_arrival)
     `);
-    const cardAfterArrival = await openCard();
-    expect(cardAfterArrival.coverage.status).toBe("all-reported");
+    const afterArrival = await listShops();
+    expect(afterArrival.ok && afterArrival.shops.every((s) => !s.noStockYet)).toBe(true);
 
     // 3. Direct shop_weekly_event insert (no revision bump) invalidates /api/shops immediately.
     await database.rows(sql`
       INSERT INTO shop_weekly_event (shop_id, day_of_week, starts_at, format, name)
       SELECT id, 3, '19:00', 'modern', 'Wednesday Modern' FROM shop WHERE slug = ${TIMED_SHOP.slug}
     `);
-    const shopsAfterEvent = await listShops();
+    const afterEvent = await listShops();
     expect(
-      shopsAfterEvent.ok &&
-        shopsAfterEvent.shops
+      afterEvent.ok &&
+        afterEvent.shops
           .find((s) => s.slug === TIMED_SHOP.slug)
           ?.weeklyEvents.some((e) => e.name === "Wednesday Modern"),
     ).toBe(true);
-
-    // 4. Direct card_set edit + pgstat flush (no revision bump) invalidates /api/cards setSymbol immediately.
-    await database.rows(
-      sql`UPDATE card_set SET data = jsonb_set(data, '{icon_svg_uri}', '"https://svgs.scryfall.io/sets/missing.svg"') WHERE code = 'm11'`,
-    );
-    await database.rows(sql`SELECT pg_stat_force_next_flush()`);
-    const cardAfterSet = await openCard();
-    expect(cardAfterSet.printing.setSymbol).toBeNull();
-
-    // 5. Direct card_printing_image edit + pgstat flush (no revision bump) invalidates /api/cards immediately.
-    await database.rows(
-      sql`UPDATE card_printing_image SET set_name = 'Updated Side Table Set' WHERE scryfall_id = ${PRINTING_1}::uuid`,
-    );
-    await database.rows(sql`SELECT pg_stat_force_next_flush()`);
-    const cardAfterImageSideTable = await openCard();
-    expect(
-      cardAfterImageSideTable.printings.find((p) => p.scryfallId === PRINTING_1)?.setName,
-    ).toBe("Updated Side Table Set");
-
-    // 6. Verify readCardFreshness includes the database stats-reset timestamp cleanly.
-    const [dbReset] = await database.rows<{ reset_time: string }>(sql`
-      SELECT coalesce(
-        pg_stat_get_db_stat_reset_time(
-          (SELECT oid FROM pg_database WHERE datname = current_database())
-        )::text,
-        ''
-      ) AS reset_time
-    `);
-    const freshness = await readCardFreshness(database.db, performance.now() + 5_000);
-    expect(freshness).not.toBeNull();
-    expect(freshness!.cardAux.endsWith(`:${dbReset!.reset_time}`)).toBe(true);
   });
 
-  it("flips openNow cleanly across minute boundaries on /api/cards and /api/shops", async () => {
+  it("flips openNow cleanly across minute boundaries on /api/shops", async () => {
     await publishRevision(database, 1);
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const cardSpy = vi.spyOn(cardPage, "readCardPage");
 
-    // 17:59:10 UTC -> open; 17:59:55 UTC -> same minute bucket -> cache hit, still open.
-    vi.setSystemTime(new Date("2026-11-04T17:59:10Z"));
-    const cOpen1 = (await (
-      await answerCard(database.db, new Request(`http://127.0.0.1/api/cards/${BOLT_ORACLE_ID}`), {
-        cardKey: BOLT_ORACLE_ID,
-      })
-    ).response.json()) as CardFound;
-    expect(cOpen1.shops.find((s) => s.slug === TIMED_SHOP.slug)?.openNow).toBe("open");
-
-    vi.setSystemTime(new Date("2026-11-04T17:59:55Z"));
-    const cOpen2 = (await (
-      await answerCard(database.db, new Request(`http://127.0.0.1/api/cards/${BOLT_ORACLE_ID}`), {
-        cardKey: BOLT_ORACLE_ID,
-      })
-    ).response.json()) as CardFound;
-    expect(cOpen2.shops.find((s) => s.slug === TIMED_SHOP.slug)?.openNow).toBe("open");
-    expect(cardSpy).toHaveBeenCalledTimes(1);
-
-    // 18:00:00 UTC -> closing minute boundary -> cache miss -> closed!
-    vi.setSystemTime(new Date("2026-11-04T18:00:00Z"));
-    const cClosed = (await (
-      await answerCard(database.db, new Request(`http://127.0.0.1/api/cards/${BOLT_ORACLE_ID}`), {
-        cardKey: BOLT_ORACLE_ID,
-      })
-    ).response.json()) as CardFound;
-    expect(cClosed.shops.find((s) => s.slug === TIMED_SHOP.slug)?.openNow).toBe("closed");
-    expect(cardSpy).toHaveBeenCalledTimes(2);
-
-    // Same exact minute boundary on /api/shops.
     const shOpen = (await (
       await answerShops(
         database.db,
@@ -700,31 +628,24 @@ describe("revision-keyed endpoint response caching", () => {
     expect(shClosed.shops.find((s) => s.slug === TIMED_SHOP.slug)?.openNow).toBe("closed");
   });
 
-  it("coalesces 50 concurrent cold card requests into 1 DB read with 50/50 200 OK (0 503s)", async () => {
+  it("coalesces 50 concurrent cold daemon search and shops bursts with 50/50 200 OK (0 503s)", async () => {
     await publishRevision(database, 1);
-    const cardSpy = vi.spyOn(cardPage, "readCardPage");
-    const answers = await Promise.all(
-      Array.from({ length: 50 }, () =>
-        answerCard(
-          database.db,
-          new Request(
-            `http://127.0.0.1/api/cards/${BOLT_ORACLE_ID}?pageSize=48&printingListings=none`,
-          ),
-          { cardKey: BOLT_ORACLE_ID },
-        ),
-      ),
-    );
-    expect(cardSpy).toHaveBeenCalledTimes(1);
-    expect(answers.map((a) => a.response.status)).toEqual(Array(50).fill(200));
-    for (const { response } of answers) {
-      expect(response.headers.get("Cache-Control")).toBe("no-store");
-      const body = (await response.json()) as CardFound;
-      expect(body.ok).toBe(true);
-      expect(body.card.cardKey).toBe(BOLT_ORACLE_ID);
-    }
+    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
 
-    // Same for 50 concurrent cold search requests.
-    const searchSpy = vi.spyOn(searchEngine, "searchWithTimeLimit");
+    const searchSpy = vi.spyOn(searchEngine, "searchWithTimeLimit").mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+      return {
+        ok: true,
+        cards: [],
+        coverage: { status: "all-reported", countedShops: 1, shopsWithArrivals: 1 },
+        total: 1,
+        leftOut: 0,
+        page: 1,
+        pageSize: 175,
+        warnings: [],
+      };
+    });
+
     const searchAnswers = await Promise.all(
       Array.from({ length: 50 }, () =>
         answerSearch(database.db, new Request("http://127.0.0.1/api/search?q=Lightning+Bolt")),
@@ -732,37 +653,14 @@ describe("revision-keyed endpoint response caching", () => {
     );
     expect(searchSpy).toHaveBeenCalledTimes(1);
     expect(searchAnswers.map((a) => a.response.status)).toEqual(Array(50).fill(200));
-  });
 
-  it("never caches offer price checks or error/refusal responses", async () => {
-    await publishRevision(database, 1);
-    const cardSpy = vi.spyOn(cardPage, "readCardPage");
-    const cache = responseCacheFor(database.db, "cards");
-
-    // 404 not-found is never cached.
-    const missingId = syntheticId(999);
-    for (let i = 0; i < 2; i++) {
-      const { response } = await answerCard(
-        database.db,
-        new Request(`http://127.0.0.1/api/cards/${missingId}`),
-        { cardKey: missingId },
-      );
-      expect(response.status).toBe(404);
-    }
-    expect(cardSpy).toHaveBeenCalledTimes(2);
-    expect(cache.size).toBe(0);
-
-    // Offer price checks (?printing=...&shop=...&q=...&price=...) bypass the cache.
-    const offerUrl = `http://127.0.0.1/api/cards/${BOLT_ORACLE_ID}?printing=${PRINTING_1}&shop=${TIMED_SHOP.slug}&q=Lightning+Bolt&price=2.00`;
-    for (let i = 0; i < 2; i++) {
-      const { response } = await answerCard(database.db, new Request(offerUrl), {
-        cardKey: BOLT_ORACLE_ID,
-      });
-      expect(response.status).toBe(200);
-      const body = (await response.json()) as CardFound;
-      expect(body.offer?.status).toBe("unchanged");
-    }
-    expect(cardSpy).toHaveBeenCalledTimes(4);
-    expect(cache.size).toBe(0);
+    const moment = new Date("2026-11-04T14:00:00Z");
+    const shopAnswers = await Promise.all(
+      Array.from({ length: 50 }, () =>
+        answerShops(database.db, new Request("http://127.0.0.1/api/shops"), moment),
+      ),
+    );
+    expect(shopAnswers.map((a) => a.response.status)).toEqual(Array(50).fill(200));
+    expect(responseCacheFor(database.db, "shops").size).toBe(1);
   });
 });

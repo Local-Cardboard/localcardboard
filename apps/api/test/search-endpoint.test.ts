@@ -668,7 +668,7 @@ describe("players waiting for the same search", () => {
   it("lets each player wait up to their own limit for one shared read", async () => {
     const read = vi.fn(async (ms: number) => {
       await delay(Math.min(ms, 700));
-      return ms >= 700 ? empty : timedOut([]);
+      return ms >= 700 ? { ...empty, total: 1 } : timedOut([]);
     });
     const answers = await together(read);
     expect(read).toHaveBeenCalledTimes(1);
@@ -677,10 +677,12 @@ describe("players waiting for the same search", () => {
       { status: "fulfilled", value: { at: 1_000, late: true, body: { refusal: "too-slow" } } },
       { status: "fulfilled", value: { at: 1_100, late: false, body: { ok: true } } },
     ]);
-    // Result is now cached for subsequent callers at the same revision.
-    const cached = await get({ q: "bolt" }, database.db, 1_000);
-    expect(cached.status).toBe(200);
-    expect(read).toHaveBeenCalledTimes(1);
+    // Because together() fell back to Postgres (admit was called), the SQL result is NOT cached.
+    const nextPending = get({ q: "bolt" }, database.db, 1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const next = await nextPending;
+    expect(next.status).toBe(200);
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   // With a search on Postgres, 4 searches may run. Without one, 24 may.
@@ -917,15 +919,13 @@ describe("players waiting for the same search", () => {
         today: "2026-11-04",
       };
     });
-    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { text }, _ms, admit) => {
-      const full = admit?.();
-      if (full !== undefined) return full;
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { text }) => {
       await delay(text.startsWith("active-") ? 500 : 1);
-      return empty;
+      return { ...empty, total: 1 };
     });
 
-    // Occupy 4 active Postgres slots and 479 waiting places (480 max waiting).
-    const active = Array.from({ length: 4 }, (_, i) => get({ q: `active-${i}` }, database.db));
+    // Occupy 24 active daemon slots and 479 waiting places (480 max waiting).
+    const active = Array.from({ length: 24 }, (_, i) => get({ q: `active-${i}` }, database.db));
     await vi.advanceTimersByTimeAsync(1);
     const queued = Array.from({ length: 479 }, (_, i) => get({ q: `queued-${i}` }, database.db));
     await vi.advanceTimersByTimeAsync(1);
@@ -941,6 +941,245 @@ describe("players waiting for the same search", () => {
     expect((await later).status).toBe(503);
     expect((await Promise.all(active)).every((r) => r.status === 200)).toBe(true);
     expect((await Promise.all(queued)).every((r) => r.status === 200)).toBe(true);
+  });
+
+  it("applies the FIFO barrier to skipped-probe queries (unpaired brackets) when an earlier freshness read is pending", async () => {
+    const currentRevision = revision;
+    let delayNextFreshness = false;
+    vi.spyOn(responseCache, "readSearchFreshness").mockImplementation(async () => {
+      if (delayNextFreshness) {
+        delayNextFreshness = false;
+        await delay(55);
+      }
+      return {
+        filenode: "1001",
+        revision: currentRevision,
+        generation: "ab".repeat(32),
+        today: "2026-11-04",
+      };
+    });
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { text }) => {
+      await delay(text.startsWith("active-") ? 500 : 1);
+      return { ...empty, total: 1 };
+    });
+
+    const active = Array.from({ length: 24 }, (_, i) => get({ q: `active-${i}` }, database.db));
+    await vi.advanceTimersByTimeAsync(1);
+    const queued = Array.from({ length: 479 }, (_, i) => get({ q: `queued-${i}` }, database.db));
+    await vi.advanceTimersByTimeAsync(1);
+
+    // Valid request starts a slow freshness read; unpaired-bracket query skips cache probing.
+    delayNextFreshness = true;
+    const earlier = get({ q: "earlier-valid" }, database.db);
+    await vi.advanceTimersByTimeAsync(1);
+    const laterSkippedProbe = get({ q: "(unpaired" }, database.db);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    // Earlier valid request claims place 480; later skipped-probe query gets busy (503).
+    expect((await earlier).status).toBe(200);
+    expect((await laterSkippedProbe).status).toBe(503);
+    expect((await Promise.all(active)).every((r) => r.status === 200)).toBe(true);
+    expect((await Promise.all(queued)).every((r) => r.status === 200)).toBe(true);
+  });
+
+  it("wakes later searches immediately on search-line progress even when an earlier freshness read stalls", async () => {
+    const currentRevision = revision;
+    let stallNextFreshness = false;
+    let releaseStalledFreshness!: () => void;
+    vi.spyOn(responseCache, "readSearchFreshness").mockImplementation(async () => {
+      if (stallNextFreshness) {
+        stallNextFreshness = false;
+        await new Promise<void>((resolve) => {
+          releaseStalledFreshness = resolve;
+        });
+      }
+      return {
+        filenode: "1001",
+        revision: currentRevision,
+        generation: "ab".repeat(32),
+        today: "2026-11-04",
+      };
+    });
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { text }) => {
+      await delay(text.startsWith("active-") ? 100 : 1);
+      return { ...empty, total: 1 };
+    });
+
+    const active = Array.from({ length: 24 }, (_, i) => get({ q: `active-${i}` }, database.db));
+    await vi.advanceTimersByTimeAsync(1);
+    const queued = Array.from({ length: 479 }, (_, i) => get({ q: `queued-${i}` }, database.db));
+    await vi.advanceTimersByTimeAsync(1);
+
+    // Earlier request stalls indefinitely in readSearchFreshness; later request finishes freshness immediately.
+    stallNextFreshness = true;
+    const stalled = get({ q: "stalled-freshness" }, database.db);
+    await vi.advanceTimersByTimeAsync(1);
+    const later = get({ q: "woken-by-progress" }, database.db);
+
+    // Active searches finish at ~100 ms and the queue drains; later must succeed promptly without
+    // waiting 4 seconds for stalled-freshness.
+    await vi.advanceTimersByTimeAsync(300);
+    expect((await later).status).toBe(200);
+
+    releaseStalledFreshness();
+    await vi.advanceTimersByTimeAsync(200);
+    expect((await stalled).status).toBe(200);
+    expect((await Promise.all(active)).every((r) => r.status === 200)).toBe(true);
+    expect((await Promise.all(queued)).every((r) => r.status === 200)).toBe(true);
+  });
+
+  it("never lets a new caller join an already-canceled active run", async () => {
+    let releaseFirstUnwind!: () => void;
+    let calls = 0;
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(
+      async (_, _asked, _ms, _admit, signal) => {
+        const call = ++calls;
+        if (call === 1) {
+          // Stay pending after abort until unwound asynchronously to widen the cancellation window.
+          await new Promise<void>((resolve) => {
+            signal?.addEventListener("abort", () => {
+              releaseFirstUnwind = resolve;
+            });
+          });
+          throw new AbortedError();
+        }
+        return { ...empty, total: 7 };
+      },
+    );
+
+    const firstCancel = new AbortController();
+    const first = get({ q: "cancel-window" }, database.db, 1_000, firstCancel.signal);
+    await vi.advanceTimersByTimeAsync(5);
+    expect(calls).toBe(1);
+
+    // Leader disconnects: groupCancel aborts synchronously while lookup hasn't finished unwinding.
+    firstCancel.abort();
+    expect((await first).status).toBe(499);
+
+    // A live caller arriving before the canceled lookup finishes unwinding starts its own fresh run.
+    const live = await get({ q: "cancel-window" }, database.db, 1_000);
+    expect(calls).toBe(2);
+    expect(live.status).toBe(200);
+    expect(live.body).toMatchObject({ ok: true, total: 7 });
+
+    releaseFirstUnwind();
+    await vi.advanceTimersByTimeAsync(10);
+  });
+
+  it("detaches a timed-out follower so disconnecting the leader aborts the shared lookup immediately", async () => {
+    let observedSignal!: AbortSignal;
+    let releaseRun!: () => void;
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(
+      async (_, _asked, _ms, _admit, signal) => {
+        observedSignal = signal!;
+        await new Promise<void>((resolve) => {
+          releaseRun = resolve;
+        });
+        return { ...empty, total: 1 };
+      },
+    );
+
+    const leaderCancel = new AbortController();
+    const leader = get({ q: "detach-on-timeout" }, database.db, 2_000, leaderCancel.signal);
+    await vi.advanceTimersByTimeAsync(10);
+    // Follower joins with a shorter 200 ms deadline (without aborting its own signal).
+    const follower = get({ q: "detach-on-timeout" }, database.db, 200);
+
+    // Follower times out at 210 ms and detaches from activeCallers.
+    await vi.advanceTimersByTimeAsync(200);
+    expect((await follower).body).toMatchObject({ ok: false, refusal: "too-slow" });
+    expect(observedSignal.aborted).toBe(false);
+
+    // Leader now disconnects: because follower already detached, groupCancel aborts immediately.
+    leaderCancel.abort();
+    expect(observedSignal.aborted).toBe(true);
+    expect((await leader).status).toBe(499);
+
+    releaseRun();
+    await vi.advanceTimersByTimeAsync(10);
+  });
+
+  it("enforces each caller's own deadline when a longer-deadline follower extends a connection-loss retry", async () => {
+    const lost = Object.assign(new Error("lost connection"), { code: "57P01" });
+    let calls = 0;
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async () => {
+      calls++;
+      if (calls === 1) {
+        await delay(500);
+        throw lost;
+      }
+      await delay(1_500);
+      return { ...empty, total: 42 };
+    });
+
+    // Leader has a 1,000 ms deadline; midFollower has 1,500 ms; longFollower has 5,000 ms.
+    const leader = get({ q: "retry-extend" }, database.db, 1_000).then((r) => ({
+      ...r,
+      at: performance.now(),
+    }));
+    await vi.advanceTimersByTimeAsync(100);
+    const midFollower = get({ q: "retry-extend" }, database.db, 1_400).then((r) => ({
+      ...r,
+      at: performance.now(),
+    }));
+    const longFollower = get({ q: "retry-extend" }, database.db, 5_000).then((r) => ({
+      ...r,
+      at: performance.now(),
+    }));
+
+    // Connection drops at 500 ms; retry succeeds at 2,000 ms.
+    // Leader (1,000 ms) and midFollower (1,500 ms) must both time out at their own deadlines.
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(calls).toBe(2);
+    expect(await leader).toMatchObject({
+      at: 1_000,
+      late: true,
+      body: { ok: false, refusal: "too-slow" },
+    });
+    expect(await midFollower).toMatchObject({
+      at: 1_500,
+      late: true,
+      body: { ok: false, refusal: "too-slow" },
+    });
+    expect(await longFollower).toMatchObject({
+      at: 2_000,
+      late: false,
+      status: 200,
+      body: { ok: true, total: 42 },
+    });
+  });
+
+  it("evicts an active run immediately upon Postgres fallback and never caches the SQL result", async () => {
+    let releaseFirst!: () => void;
+    let calls = 0;
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, _asked, _ms, admit) => {
+      const call = ++calls;
+      if (call === 1) {
+        await delay(20);
+        const refused = admit?.();
+        if (refused !== undefined) return refused;
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+        return { ...empty, total: 10 };
+      }
+      return { ...empty, total: 20 };
+    });
+
+    // First request starts as daemon-eligible, then falls back to Postgres at 20 ms.
+    const first = get({ q: "fallback-evict" }, database.db);
+    await vi.advanceTimersByTimeAsync(25);
+    expect(calls).toBe(1);
+
+    // Second request arriving after Postgres fallback must NOT join the evicted active run.
+    const second = await get({ q: "fallback-evict" }, database.db);
+    expect(calls).toBe(2);
+    expect(second.body).toMatchObject({ ok: true, total: 20 });
+
+    releaseFirst();
+    expect((await first).body).toMatchObject({ ok: true, total: 10 });
+    // SQL result must not have been stored in the response cache.
+    expect(responseCache.responseCacheFor(database.db, "search").size).toBe(0);
   });
 
   it("does not share an in-flight search across a publication filenode reset", async () => {
