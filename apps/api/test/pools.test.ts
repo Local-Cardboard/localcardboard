@@ -20,6 +20,7 @@ import { answerSearch } from "@/db/search/search-endpoint";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions } from "@/lib/deck/same-submission";
+import { resetSubmissionSweep } from "@/lib/deck/submission-claims";
 import { getDatabaseUrl } from "@/lib/env";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import { createDevAssetsHandler } from "@/tools/dev-assets";
@@ -53,6 +54,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   resetDeckSubmissions();
+  resetSubmissionSweep();
   closeSearchDaemons();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
