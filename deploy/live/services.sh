@@ -38,9 +38,11 @@ case ${1:-} in
     install -m 644 /opt/localcardboard/current/deploy/live/lcb-* /etc/systemd/system/
     systemctl daemon-reload
     # Enable all units before stopping lcb-searchd so an enable failure (e.g. a masked
-    # timer) cannot leave a healthy daemon stopped. Stopping before starting clears
-    # /run/lcb/search.sock (RuntimeDirectoryPreserve=restart keeps it across restart)
-    # so the socket wait below only succeeds once the new binary is listening.
+    # timer) cannot leave a healthy daemon stopped. Then activate the supporting units,
+    # replace lcb-searchd (stop before start clears /run/lcb/search.sock despite
+    # RuntimeDirectoryPreserve=restart so the socket wait only passes once the new binary
+    # is listening), and restart lcb-player-api independently so a failure in one does not
+    # skip submitting the others.
     systemctl enable \
       lcb-searchd.service \
       lcb-photon.service \
@@ -50,16 +52,27 @@ case ${1:-} in
       lcb-stock-alerts.timer \
       lcb-watchdog.timer \
       lcb-backup.timer
-    systemctl stop lcb-searchd.service
-    systemctl start lcb-searchd.service
-    systemctl restart lcb-player-api.service
-    systemctl start \
+    unit_status=0
+    run_unit() {
+      local rc=0
+      "$@" || rc=$?
+      if (( rc != 0 && unit_status == 0 )); then
+        unit_status=$rc
+      fi
+    }
+    run_unit systemctl start \
       lcb-photon.service \
       lcb-search-publish.timer \
       lcb-nightly-imports.timer \
       lcb-stock-alerts.timer \
       lcb-watchdog.timer \
       lcb-backup.timer
+    run_unit systemctl stop lcb-searchd.service
+    run_unit systemctl start lcb-searchd.service
+    run_unit systemctl restart lcb-player-api.service
+    if (( unit_status != 0 )); then
+      exit "$unit_status"
+    fi
     timeout 10 bash -c 'until test -S /run/lcb/search.sock; do sleep 0.05; done'
     curl -qfsS --noproxy '*' --max-time 8 --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:2322/status
     systemctl start lcb-search-publish.service

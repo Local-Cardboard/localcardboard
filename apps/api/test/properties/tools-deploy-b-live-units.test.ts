@@ -282,6 +282,8 @@ describe.runIf(linux)("deploy/live/services.sh install", () => {
     snapshot?: string;
     activeServices?: boolean;
     failEnable?: boolean;
+    failSearchdStart?: number;
+    failApiRestart?: number;
     socketNeverBinds?: boolean;
   }) {
     const root = temporaryFolder("lcb-live-services-");
@@ -406,13 +408,23 @@ case $1 in
   start)
     if [[ $2 == lcb-searchd.service ]]; then
       [[ ! -e "${sock}" ]] || { echo "stale socket still present" >&2; exit 1; }
+      if (( ${options.failSearchdStart ?? 0} != 0 )); then
+        echo "Job for lcb-searchd.service failed." >&2
+        exit ${options.failSearchdStart ?? 0}
+      fi
       if [[ "${options.socketNeverBinds ? "1" : "0"}" != 1 ]]; then
         ${makeSocket} "${sock}"
         echo "search-sock-bound" >>"${calls}"
       fi
     fi
     ;;
-  restart|daemon-reload) ;;
+  restart)
+    if [[ $2 == lcb-player-api.service ]] && (( ${options.failApiRestart ?? 0} != 0 )); then
+      echo "Job for lcb-player-api.service failed." >&2
+      exit ${options.failApiRestart ?? 0}
+    fi
+    ;;
+  daemon-reload) ;;
   *) exit 9 ;;
 esac`,
     );
@@ -481,13 +493,13 @@ esac`,
     const health = log.indexOf("curl http://127.0.0.1:3000/api/health");
 
     expect(enableAll).toBeGreaterThan(-1);
-    expect(stopDaemon).toBeGreaterThan(enableAll);
+    expect(startOthers).toBeGreaterThan(enableAll);
+    expect(stopDaemon).toBeGreaterThan(startOthers);
     expect(clearedSock).toBeGreaterThan(stopDaemon);
     expect(startDaemon).toBeGreaterThan(clearedSock);
     expect(boundSock).toBeGreaterThan(startDaemon);
     expect(restartApi).toBeGreaterThan(boundSock);
-    expect(startOthers).toBeGreaterThan(restartApi);
-    expect(startPublish).toBeGreaterThan(startOthers);
+    expect(startPublish).toBeGreaterThan(restartApi);
     expect(health).toBeGreaterThan(startPublish);
   });
 
@@ -553,6 +565,71 @@ esac`,
         (line) => line.startsWith("systemctl start ") && line.includes("lcb-photon.service"),
       ),
     ).toBe(true);
+    expect(log).not.toContain("systemctl start lcb-search-publish.service");
+    expect(log).not.toContain("curl http://127.0.0.1:3000/api/health");
+  });
+
+  it("still starts Photon, timers, and API when lcb-searchd start fails, then exits before publish", async () => {
+    const { result, log } = await runInstall({
+      snapshot: "LCBNAT07",
+      activeServices: true,
+      failSearchdStart: 3,
+    });
+    expect(result.status).toBe(3);
+    expect(
+      log.some(
+        (line) =>
+          line.startsWith("systemctl start ") &&
+          line.includes("lcb-photon.service") &&
+          line.includes("lcb-backup.timer") &&
+          line.includes("lcb-watchdog.timer"),
+      ),
+    ).toBe(true);
+    expect(log).toContain("systemctl restart lcb-player-api.service");
+    expect(log).not.toContain("systemctl start lcb-search-publish.service");
+    expect(log).not.toContain("curl http://127.0.0.1:3000/api/health");
+  });
+
+  it("still starts Photon, timers, and lcb-searchd when lcb-player-api restart fails, then exits before publish", async () => {
+    const { result, log } = await runInstall({
+      snapshot: "LCBNAT07",
+      activeServices: true,
+      failApiRestart: 4,
+    });
+    expect(result.status).toBe(4);
+    expect(
+      log.some(
+        (line) =>
+          line.startsWith("systemctl start ") &&
+          line.includes("lcb-photon.service") &&
+          line.includes("lcb-backup.timer") &&
+          line.includes("lcb-watchdog.timer"),
+      ),
+    ).toBe(true);
+    expect(log).toContain("systemctl start lcb-searchd.service");
+    expect(log).toContain("search-sock-bound");
+    expect(log).not.toContain("systemctl start lcb-search-publish.service");
+    expect(log).not.toContain("curl http://127.0.0.1:3000/api/health");
+  });
+
+  it("submits every independent unit job and keeps the first error code when both searchd and API fail", async () => {
+    const { result, log } = await runInstall({
+      snapshot: "LCBNAT07",
+      activeServices: true,
+      failSearchdStart: 5,
+      failApiRestart: 6,
+    });
+    expect(result.status).toBe(5);
+    expect(
+      log.some(
+        (line) =>
+          line.startsWith("systemctl start ") &&
+          line.includes("lcb-photon.service") &&
+          line.includes("lcb-backup.timer"),
+      ),
+    ).toBe(true);
+    expect(log).toContain("systemctl start lcb-searchd.service");
+    expect(log).toContain("systemctl restart lcb-player-api.service");
     expect(log).not.toContain("systemctl start lcb-search-publish.service");
     expect(log).not.toContain("curl http://127.0.0.1:3000/api/health");
   });
