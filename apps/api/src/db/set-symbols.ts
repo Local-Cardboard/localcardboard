@@ -125,14 +125,3 @@ export async function readSetSymbol(
     .where(sql`${setSymbol.name} = ${name}`);
   return found;
 }
-
-export async function readAllSetSymbols(
-  db: Db,
-  limit: number,
-): Promise<{ name: string; svg: string; version: string }[]> {
-  return db
-    .select({ name: setSymbol.name, svg: setSymbol.svg, version: setSymbol.version })
-    .from(setSymbol)
-    .orderBy(setSymbol.name)
-    .limit(limit);
-}
