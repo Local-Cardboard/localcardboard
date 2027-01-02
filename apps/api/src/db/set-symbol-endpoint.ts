@@ -50,7 +50,7 @@ interface InFlightRead {
   promise: Promise<EncodedSymbol | undefined>;
   controller: AbortController;
   deadline: number;
-  startSeq: number;
+  epoch: number;
   waiters: number;
 }
 
@@ -58,8 +58,9 @@ interface InFlightRead {
 // is immutable. Scoped per Db handle and invalidated if an in-process import updates symbols.
 interface SymbolCache {
   generation: number;
-  nextSeq: number;
-  latestCompletedStartSeq: Map<string, number>;
+  nextEpoch: number;
+  epochFloor: number;
+  unversionedEpoch: Map<string, number>;
   versioned: Map<string, EncodedSymbol>;
   unversioned: Map<string, UnversionedEntry>;
   inFlight: Map<string, InFlightRead>;
@@ -72,8 +73,9 @@ function cacheFor(db: Db): SymbolCache {
   if (!cache || cache.generation !== generation) {
     cache = {
       generation,
-      nextSeq: 0,
-      latestCompletedStartSeq: new Map(),
+      nextEpoch: 0,
+      epochFloor: 0,
+      unversionedEpoch: new Map(),
       versioned: new Map(),
       unversioned: new Map(),
       inFlight: new Map(),
@@ -81,6 +83,86 @@ function cacheFor(db: Db): SymbolCache {
     symbolCaches.set(db, cache);
   }
   return cache;
+}
+
+function currentEpoch(cache: SymbolCache, name: string): number {
+  return Math.max(cache.unversionedEpoch.get(name) ?? 0, cache.epochFloor);
+}
+
+function invalidateUnversioned(cache: SymbolCache, name: string): void {
+  cache.unversioned.delete(name);
+  cache.inFlight.delete(name);
+  const next = ++cache.nextEpoch;
+  if (cache.unversionedEpoch.has(name)) {
+    cache.unversionedEpoch.delete(name);
+  } else if (cache.unversionedEpoch.size >= MAX_CACHED_SYMBOLS) {
+    const oldest = cache.unversionedEpoch.entries().next().value;
+    if (oldest !== undefined) {
+      cache.unversionedEpoch.delete(oldest[0]);
+      cache.epochFloor = Math.max(cache.epochFloor, oldest[1]);
+    }
+  }
+  cache.unversionedEpoch.set(name, next);
+}
+
+function readCachedSymbol(
+  cache: SymbolCache,
+  name: string,
+  requestedVersion: string | null,
+  now: number,
+): EncodedSymbol | undefined {
+  if (requestedVersion !== null) {
+    return cache.versioned.get(`${name}\0${requestedVersion}`);
+  }
+  const cached = cache.unversioned.get(name);
+  if (cached === undefined) return undefined;
+  if (now < cached.expiresAt) return cached.symbol;
+  cache.unversioned.delete(name);
+  return undefined;
+}
+
+function recordDbSymbol(
+  cache: SymbolCache,
+  name: string,
+  requestedVersion: string | null,
+  flightEpoch: number,
+  aborted: boolean,
+  symbol: EncodedSymbol | undefined,
+): EncodedSymbol | undefined {
+  if (cache.generation !== setSymbolCacheGeneration()) return symbol;
+  if (!symbol) {
+    if (cache.unversioned.has(name) || (requestedVersion !== null && cache.inFlight.has(name))) {
+      invalidateUnversioned(cache, name);
+    }
+    return undefined;
+  }
+  rememberEntry(cache.versioned, `${name}\0${symbol.version}`, symbol);
+  const now = performance.now();
+  const cachedUnversioned = cache.unversioned.get(name);
+  let activeCached: UnversionedEntry | undefined;
+  if (cachedUnversioned !== undefined) {
+    if (now < cachedUnversioned.expiresAt) {
+      activeCached = cachedUnversioned;
+    } else {
+      cache.unversioned.delete(name);
+    }
+  }
+  if (activeCached !== undefined && activeCached.symbol.version !== symbol.version) {
+    // Conflicting version observed (regardless of flight start order): evict the stale entry,
+    // drop any pending unversioned flight, and advance the epoch so overlapping reads cannot
+    // repopulate cache.unversioned with stale data.
+    invalidateUnversioned(cache, name);
+  } else if (requestedVersion !== null) {
+    if (activeCached === undefined) {
+      invalidateUnversioned(cache, name);
+    }
+  } else if (!aborted && flightEpoch === currentEpoch(cache, name)) {
+    rememberEntry(cache.unversioned, name, {
+      symbol,
+      expiresAt: now + UNVERSIONED_TTL_MS,
+    });
+  }
+  return symbol;
 }
 
 function rememberEntry<V>(entries: Map<string, V>, key: string, value: V): void {
@@ -190,30 +272,42 @@ async function loadSymbolShared(
   requestedVersion: string | null,
   signal: AbortSignal,
   deadline: number,
-): Promise<{ cache: SymbolCache; startSeq: number; symbol: EncodedSymbol | undefined }> {
+): Promise<EncodedSymbol | undefined> {
   const flightKey = requestedVersion === null ? name : `${name}\0${requestedVersion}`;
   for (;;) {
     if (signal.aborted) throw new AbortedError();
     const now = performance.now();
     if (now >= deadline) throw new DeadlineExceeded();
     const cache = cacheFor(db);
+    const cached = readCachedSymbol(cache, name, requestedVersion, now);
+    if (cached !== undefined) return cached;
     let entry = cache.inFlight.get(flightKey);
     const superseded =
-      entry !== undefined && entry.startSeq < (cache.latestCompletedStartSeq.get(name) ?? 0);
+      requestedVersion === null && entry !== undefined && entry.epoch !== currentEpoch(cache, name);
     if (entry && (entry.deadline <= now || superseded)) {
       cache.inFlight.delete(flightKey);
       entry = undefined;
     }
     if (!entry) {
       const controller = new AbortController();
+      const flightEpoch = currentEpoch(cache, name);
       const read = readsBefore(db, deadline, undefined, controller.signal);
       const created: InFlightRead = {
         controller,
         deadline,
-        startSeq: ++cache.nextSeq,
+        epoch: flightEpoch,
         waiters: 0,
         promise: read((tx) => readSetSymbol(tx, name))
-          .then((found) => (found ? encodeSymbol(found.version, found.svg) : undefined))
+          .then((found) =>
+            recordDbSymbol(
+              cache,
+              name,
+              requestedVersion,
+              flightEpoch,
+              controller.signal.aborted,
+              found ? encodeSymbol(found.version, found.svg) : undefined,
+            ),
+          )
           .finally(() => {
             if (cache.inFlight.get(flightKey) === created) cache.inFlight.delete(flightKey);
           }),
@@ -224,8 +318,7 @@ async function loadSymbolShared(
       entry = created;
     }
     try {
-      const symbol = await waitOnFlight(cache, flightKey, entry, signal, deadline);
-      return { cache, startSeq: entry.startSeq, symbol };
+      return await waitOnFlight(cache, flightKey, entry, signal, deadline);
     } catch (error) {
       if (
         isTimedOut(error) &&
@@ -311,20 +404,13 @@ export async function answerSetSymbol(db: Db, request: Request, file: string): P
     ? new URL(request.url).searchParams.get("v")
     : null;
   const cache = cacheFor(db);
-  if (requestedVersion !== null) {
-    const cached = cache.versioned.get(`${name}\0${requestedVersion}`);
-    if (cached !== undefined) return symbolReply(request, cached, true);
-  } else {
-    const cached = cache.unversioned.get(name);
-    if (cached !== undefined) {
-      if (performance.now() < cached.expiresAt) return symbolReply(request, cached.symbol, false);
-      cache.unversioned.delete(name);
-    }
-  }
+  const cached = readCachedSymbol(cache, name, requestedVersion, performance.now());
+  if (cached !== undefined)
+    return symbolReply(request, cached, requestedVersion === cached.version);
   const deadline = performance.now() + TIME_LIMIT_MS;
-  let loaded: { cache: SymbolCache; startSeq: number; symbol: EncodedSymbol | undefined };
+  let symbol: EncodedSymbol | undefined;
   try {
-    loaded = await loadSymbolShared(db, name, requestedVersion, request.signal, deadline);
+    symbol = await loadSymbolShared(db, name, requestedVersion, request.signal, deadline);
   } catch (error) {
     if (isAborted(error)) return clientLeft();
     if (!isTimedOut(error)) throw error;
@@ -337,27 +423,6 @@ export async function answerSetSymbol(db: Db, request: Request, file: string): P
       true,
     );
   }
-  const { cache: loadedCache, startSeq, symbol } = loaded;
   if (!symbol) return refuse({ refusal: "not-found", message: "We have no such set symbol." });
-  rememberEntry(loadedCache.versioned, `${name}\0${symbol.version}`, symbol);
-  const newestSeq = loadedCache.latestCompletedStartSeq.get(name) ?? 0;
-  if (startSeq >= newestSeq) {
-    rememberEntry(loadedCache.latestCompletedStartSeq, name, startSeq);
-    const pendingUnversioned = loadedCache.inFlight.get(name);
-    if (pendingUnversioned !== undefined && pendingUnversioned.startSeq < startSeq) {
-      loadedCache.inFlight.delete(name);
-    }
-    if (requestedVersion === null) {
-      rememberEntry(loadedCache.unversioned, name, {
-        symbol,
-        expiresAt: performance.now() + UNVERSIONED_TTL_MS,
-      });
-    } else {
-      const cachedUnversioned = loadedCache.unversioned.get(name);
-      if (cachedUnversioned !== undefined && cachedUnversioned.symbol.version !== symbol.version) {
-        loadedCache.unversioned.delete(name);
-      }
-    }
-  }
   return symbolReply(request, symbol, requestedVersion === symbol.version);
 }

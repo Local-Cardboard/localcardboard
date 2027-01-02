@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -611,6 +612,156 @@ describe("set symbols", () => {
       expect(await freshUnversioned.text()).toBe(svg("new-v2"));
     } finally {
       deliverOld();
+    }
+  });
+
+  it("rechecks the cache before retrying a late waiter whose stalled versioned flight timed out", async () => {
+    await loadSets(database, setsWith(["m11"]));
+    const { run } = fakeSymbols();
+    expect(await run()).toMatchObject({ status: "succeeded", counts: { added: 1 } });
+
+    const [row] = await database.db.select({ version: setSymbol.version }).from(setSymbol);
+    const currentVersion = row!.version;
+
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+
+    // Call 1 (cold versioned flight) stalls; call 2 (unversioned) succeeds and populates
+    // cache.versioned; call 3+ simulates a saturated pool that would hang until 503 if queried.
+    let calls = 0;
+    const pendingReleases: (() => void)[] = [];
+    const twoSlotDb = {
+      $client: { options: { max: 2 } },
+      transaction: (work: Parameters<Db["transaction"]>[0], ...rest: unknown[]) => {
+        calls++;
+        if (calls === 2) {
+          return (database.db.transaction as (...args: unknown[]) => Promise<unknown>)(
+            work,
+            ...rest,
+          );
+        }
+        return new Promise((_resolve, reject) => {
+          pendingReleases.push(() => reject(new Error("stalled")));
+        });
+      },
+    } as unknown as Db;
+
+    try {
+      const versionedUrl = `http://localhost/api/set-symbols/m11.svg?v=${currentVersion}`;
+      const first = answerSetSymbol(twoSlotDb, new Request(versionedUrl), "m11.svg");
+      await vi.advanceTimersByTimeAsync(100);
+      const second = answerSetSymbol(twoSlotDb, new Request(versionedUrl), "m11.svg");
+
+      // While both versioned callers wait on the stalled flight, an unversioned read succeeds
+      // on connection #2 and populates cache.versioned with currentVersion.
+      const unversioned = await answerSetSymbol(
+        twoSlotDb,
+        new Request("http://localhost/api/set-symbols/m11.svg"),
+        "m11.svg",
+      );
+      expect(unversioned.response.status).toBe(200);
+      expect(calls).toBe(2);
+
+      // At t=1,000 ms the stalled flight expires and the late waiter retries; it must hit
+      // cache.versioned immediately instead of issuing call #3 against the busy pool.
+      await vi.advanceTimersByTimeAsync(900);
+      const [firstAnswer, secondAnswer] = await Promise.all([first, second]);
+      expect(firstAnswer.response.status).toBe(503);
+      expect(firstAnswer.late).toBe(true);
+      expect(secondAnswer.response.status).toBe(200);
+      expect(secondAnswer.late).toBe(false);
+      expect(secondAnswer.response.headers.get("ETag")).toBe(`"${currentVersion}"`);
+      expect(secondAnswer.response.headers.get("Cache-Control")).toContain("immutable");
+      expect(await secondAnswer.response.text()).toBe(svg("m11"));
+      expect(calls).toBe(2);
+    } finally {
+      for (const release of pendingReleases) release();
+    }
+  });
+
+  it("evicts a stale unversioned entry when a versioned flight started earlier takes a post-import snapshot", async () => {
+    await loadSets(database, setsWith(["m11"]));
+    const { run } = fakeSymbols();
+    expect(await run()).toMatchObject({ status: "succeeded", counts: { added: 1 } });
+
+    const [initialRow] = await database.db.select({ version: setSymbol.version }).from(setSymbol);
+    const oldEtag = `"${initialRow!.version}"`;
+    const v2Svg = svg("new-v2");
+    const expectedV2Version = createHash("md5").update(v2Svg).digest("hex").slice(0, 8);
+
+    // Call 1 (versioned) starts FIRST but waits before taking its database snapshot; call 2
+    // (unversioned) runs immediately and caches pre-import v1; call 1 then takes its snapshot
+    // after v2 commits and observes the conflicting version.
+    let versionedStarted!: () => void;
+    const versionedWaiting = new Promise<void>((resolve) => {
+      versionedStarted = resolve;
+    });
+    let allowVersionedSnapshot!: () => void;
+    const versionedSnapshotGate = new Promise<void>((resolve) => {
+      allowVersionedSnapshot = resolve;
+    });
+    const originalTx = database.db.transaction.bind(database.db);
+    let txCount = 0;
+    const twoSlotDb = {
+      $client: { options: { max: 2 } },
+      transaction: async (work: Parameters<Db["transaction"]>[0], ...rest: unknown[]) => {
+        const call = ++txCount;
+        if (call === 1) {
+          versionedStarted();
+          await versionedSnapshotGate;
+        }
+        return (originalTx as (...args: unknown[]) => Promise<unknown>)(work, ...rest);
+      },
+    } as unknown as Db;
+    const ask = async (path: string, init?: RequestInit) => {
+      const url = new URL(path, "http://localhost");
+      const file = url.pathname.split("/").at(-1)!;
+      return (await answerSetSymbol(twoSlotDb, new Request(url, init), file)).response;
+    };
+
+    try {
+      const versionedFirst = ask(`/api/set-symbols/m11.svg?v=${expectedV2Version}`);
+      await versionedWaiting;
+
+      // Started AFTER versionedFirst, reads pre-import v1 and warms cache.unversioned.
+      const preImportUnversioned = await ask("/api/set-symbols/m11.svg");
+      expect(preImportUnversioned.status).toBe(200);
+      expect(preImportUnversioned.headers.get("ETag")).toBe(oldEtag);
+      expect(await preImportUnversioned.text()).toBe(svg("m11"));
+      expect(txCount).toBe(2);
+
+      // External import commits v2 before versionedFirst takes its snapshot.
+      await database.rows(sql`UPDATE set_symbol SET svg = ${v2Svg} WHERE name = 'm11'`);
+      const [updated] = await database.db.select({ version: setSymbol.version }).from(setSymbol);
+      expect(updated!.version).toBe(expectedV2Version);
+
+      // Releasing versionedFirst lets it read v2; even though its flight started first, the
+      // conflicting version must evict the stale v1 entry from cache.unversioned.
+      allowVersionedSnapshot();
+      const versionedReply = await versionedFirst;
+      expect(versionedReply.status).toBe(200);
+      expect(versionedReply.headers.get("ETag")).toBe(`"${expectedV2Version}"`);
+      expect(versionedReply.headers.get("Cache-Control")).toContain("immutable");
+      expect(await versionedReply.text()).toBe(v2Svg);
+
+      // Revalidating the unversioned URL with v1's ETag must return 200 with v2 (not stale 304).
+      const revalidated = await ask("/api/set-symbols/m11.svg", {
+        headers: { "If-None-Match": oldEtag },
+      });
+      expect(revalidated.status).toBe(200);
+      expect(revalidated.headers.get("ETag")).toBe(`"${expectedV2Version}"`);
+      expect(await revalidated.text()).toBe(v2Svg);
+      expect(txCount).toBe(3);
+
+      // Subsequent revalidation with v2's ETag hits the refreshed unversioned cache (no new query).
+      const cachedV2 = await ask("/api/set-symbols/m11.svg", {
+        headers: { "If-None-Match": `"${expectedV2Version}"` },
+      });
+      expect(cachedV2.status).toBe(304);
+      expect(cachedV2.headers.get("ETag")).toBe(`"${expectedV2Version}"`);
+      expect(txCount).toBe(3);
+    } finally {
+      allowVersionedSnapshot();
     }
   });
 
