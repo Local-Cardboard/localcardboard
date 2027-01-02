@@ -12,8 +12,9 @@ import {
 } from "@/db/fold";
 import { METRES_PER_MILE, milesFromMetres, type Area } from "@/db/geography";
 import { isTimedOut, type Db } from "@/db/query";
-import { shownImages } from "@/db/shown-printings";
+import { CARD_IMAGE_BASE, isCardImage } from "@/db/shown-printings";
 import { stockCoverage } from "@/db/stock";
+import type { CardImage } from "@/lib/contract";
 import { readColours, readProducedMana, withoutMarks } from "@/lib/search/colours";
 import { readDate } from "@/lib/search/dates";
 import { ANY_LANGUAGE, readLanguage } from "@/lib/search/languages";
@@ -246,7 +247,9 @@ class Query {
       if (!Array.isArray(images) || images.length !== rows.length) {
         throw new Error("the search daemon sent a page without printing images");
       }
-      const cards = rows.map((row, i) => cardOf(row, images[i], slug, name, distance));
+      const cards = rows.map((row, i) =>
+        cardOf(row, images[i] as CompactImages, slug, name, distance),
+      );
       const total = reply.total as number;
       const leftOut = reply.leftOut as number;
       const names = reply.dym as string[] | null | undefined;
@@ -814,11 +817,109 @@ function aNumber(term: Term) {
   return readValue(readNumberValue(term.value), "number");
 }
 
+type CompactImageFace =
+  | [face: number, side: 0 | 1, ts: number, name?: string]
+  | { face: number; name: string; urls: { thumb: unknown; grid: unknown; display: unknown } };
+
+export type CompactImages = null | number | CompactImageFace[];
+
+function isCardImageUrl(url: unknown): url is string {
+  return typeof url === "string" && isCardImage(url);
+}
+
+function templateUrls(side: "front" | "back", scryfallId: string, ts: number) {
+  const tail = `/${side}/${scryfallId[0]}/${scryfallId[1]}/${scryfallId}.webp?${ts}`;
+  return {
+    thumb: `${CARD_IMAGE_BASE}thumb${tail}`,
+    grid: `${CARD_IMAGE_BASE}grid${tail}`,
+    display: `${CARD_IMAGE_BASE}display${tail}`,
+  };
+}
+
+// @internal
+export function hydrateImages(
+  picture: CompactImages,
+  printingName: string,
+  scryfallId: string,
+): CardImage[] {
+  if (picture === null) return [];
+  if (typeof picture === "number") {
+    if (picture >= 0) {
+      return [
+        {
+          face: 0,
+          name: printingName,
+          urls: templateUrls("front", scryfallId, picture),
+        },
+      ];
+    }
+    const ts = -picture - 1;
+    const sep = printingName.indexOf(" // ");
+    const suffix = `/${scryfallId[0]}/${scryfallId[1]}/${scryfallId}.webp?${ts}`;
+    const front = `/front${suffix}`;
+    const back = `/back${suffix}`;
+    return [
+      {
+        face: 0,
+        name: sep === -1 ? printingName : printingName.slice(0, sep),
+        urls: {
+          thumb: `${CARD_IMAGE_BASE}thumb${front}`,
+          grid: `${CARD_IMAGE_BASE}grid${front}`,
+          display: `${CARD_IMAGE_BASE}display${front}`,
+        },
+      },
+      {
+        face: 1,
+        name: sep === -1 ? printingName : printingName.slice(sep + 4),
+        urls: {
+          thumb: `${CARD_IMAGE_BASE}thumb${back}`,
+          grid: `${CARD_IMAGE_BASE}grid${back}`,
+          display: `${CARD_IMAGE_BASE}display${back}`,
+        },
+      },
+    ];
+  }
+  if (!Array.isArray(picture)) {
+    throw new Error("the search daemon sent malformed printing images");
+  }
+  const out: CardImage[] = [];
+  for (let i = 0; i < picture.length; i++) {
+    const entry = picture[i]!;
+    if (Array.isArray(entry)) {
+      const [face, side, ts, faceName] = entry;
+      out.push({
+        face,
+        name: faceName ?? printingName,
+        urls: templateUrls(side === 0 ? "front" : "back", scryfallId, ts),
+      });
+    } else if (
+      entry &&
+      typeof entry === "object" &&
+      entry.urls &&
+      typeof entry.urls === "object" &&
+      isCardImageUrl(entry.urls.thumb) &&
+      isCardImageUrl(entry.urls.grid) &&
+      isCardImageUrl(entry.urls.display)
+    ) {
+      out.push({
+        face: entry.face,
+        name: entry.name,
+        urls: {
+          thumb: entry.urls.thumb,
+          grid: entry.urls.grid,
+          display: entry.urls.display,
+        },
+      });
+    }
+  }
+  return out;
+}
+
 type Row = (string | number | null)[];
 
 function cardOf(
   row: Row,
-  picture: string | null,
+  picture: CompactImages,
   slug: string[],
   name: string[],
   distance: Float64Array,
@@ -836,16 +937,18 @@ function cardOf(
     );
   }
   const cardKey = row[0] as string;
+  const cardName = row[2] as string;
+  const scryfallId = row[3] as string;
   return {
     cardKey,
     oracleId: row[1] ? cardKey : null,
-    name: row[2] as string,
+    name: cardName,
     printing: {
-      scryfallId: row[3] as string,
+      scryfallId,
       setCode: row[4] as string,
       collectorNumber: row[5] as string,
       releasedAt: row[6] as string,
-      images: shownImages(picture === null ? null : JSON.parse(picture)),
+      images: hydrateImages(picture, cardName, scryfallId),
     },
     inStock: row[7] === 1,
     shops,

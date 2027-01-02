@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result, bail};
 
-pub const MAGIC: &[u8; 8] = b"LCBNAT07";
-pub const VERSION: u32 = 7;
+pub const MAGIC: &[u8; 8] = b"LCBNAT08";
+pub const VERSION: u32 = 8;
 pub const DATA_START: u64 = 64 * 1024;
 const HEADER_LEN: usize = 16;
 pub(crate) const ALIGN: u64 = 64;
@@ -424,7 +424,7 @@ fn verify_copied_card_part(written: &Path, directory: &Directory) -> Result<()> 
 
 pub fn parse_directory(head: &[u8]) -> Result<Directory> {
     if head.len() < HEADER_LEN || &head[..8] != MAGIC {
-        bail!("not an LCBNAT07 snapshot");
+        bail!("not an LCBNAT08 snapshot");
     }
     let len = u32::from_le_bytes(head[8..12].try_into().unwrap()) as usize;
     let crc = u32::from_le_bytes(head[12..16].try_into().unwrap());
@@ -723,11 +723,11 @@ mod tests {
             Snapshot::open(&out).is_err(),
             "a damaged directory was read"
         );
-        file.write_all_at(b"LCBNAT06", 0).unwrap();
+        file.write_all_at(b"LCBNAT07", 0).unwrap();
         let error = Snapshot::open(&out)
             .err()
-            .expect("a version 6 snapshot was read");
-        assert_eq!(error.0, "not an LCBNAT07 snapshot");
+            .expect("a version 7 snapshot was read");
+        assert_eq!(error.0, "not an LCBNAT08 snapshot");
     }
 
     fn header(directory: &Value) -> Vec<u8> {

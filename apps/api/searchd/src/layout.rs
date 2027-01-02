@@ -104,7 +104,10 @@ sections! {
         /// Each printing's row as a reply holds it, up to whether it's in stock.
         row_off: u32 = "row.off",
         row_json: u8 = "row.json",
-        /// Each printing's images as a reply holds them: a quoted, escaped string, or null.
+        /// Compact per-printing image code (top 2 bits select none, single-face template ts,
+        /// standard DFC shared template ts, or an index into `image.off` / `image.json`).
+        image_code: u64 = "image.code",
+        /// Offsets and compact JSON arrays for printings whose `image.code` has `IMAGE_TAG_EXTRA`.
         image_off: u32 = "image.off",
         image_json: u8 = "image.json",
         p_name_rank: u32 = "p.name_rank",
@@ -446,3 +449,23 @@ pub const FINISH_ETCHED: u8 = 4;
 pub const TRI_FALSE: u8 = 0;
 pub const TRI_TRUE: u8 = 1;
 pub const TRI_NULL: u8 = 2;
+
+/// Bit shift for the 2-bit tag in `image.code`.
+pub const IMAGE_TAG_SHIFT: u32 = 62;
+/// Mask for the 62-bit payload in `image.code`.
+pub const IMAGE_PAYLOAD_MASK: u64 = (1u64 << IMAGE_TAG_SHIFT) - 1;
+/// No images (`null` on wire -> `[]`). Payload must be 0.
+pub const IMAGE_TAG_NONE: u64 = 0;
+/// Single front Scryfall template face with `face = 0`, `name == printing.name`, and
+/// timestamp `payload` (`0..=IMAGE_MAX_TEMPLATE_TS`). Emitted on wire as JSON integer `ts`.
+pub const IMAGE_TAG_SINGLE: u64 = 1;
+/// Standard 2-face DFC (`face 0 = front`, `face 1 = back`) with shared timestamp `payload`
+/// (`0..=IMAGE_MAX_TEMPLATE_TS`) and face names equal to `printing.name.split_once(" // ")`.
+/// Emitted on wire as JSON negative integer `-(ts + 1)`.
+pub const IMAGE_TAG_DFC: u64 = 2;
+/// Index into `image.off` / `image.json`, holding a compact JSON array of template tuples
+/// and/or verbatim fallback image objects.
+pub const IMAGE_TAG_EXTRA: u64 = 3;
+/// Maximum timestamp `ts` such that both `ts` and `-(ts + 1)` are exact JS safe integers
+/// (`Number.MIN_SAFE_INTEGER..=Number.MAX_SAFE_INTEGER`).
+pub const IMAGE_MAX_TEMPLATE_TS: u64 = (1u64 << 53) - 2;

@@ -174,11 +174,8 @@ pub fn blank_sections(printings: usize) -> (CardSections, StockSections) {
     card.p_sid = (0..printings as u128).map(u128::to_be_bytes).collect();
     card.rank_tail = (0..printings as u32).collect();
     card.fill_empty(is_printing_column, printings);
-    for off in [
-        &mut card.p_illus_off,
-        &mut card.row_off,
-        &mut card.image_off,
-    ] {
+    card.image_code = vec![0; printings];
+    for off in [&mut card.p_illus_off, &mut card.row_off] {
         *off = vec![0; printings + 1];
     }
     card.bits_shown = ones_below(printings);

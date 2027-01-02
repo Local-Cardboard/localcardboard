@@ -6,7 +6,9 @@ use serde_json::Value;
 
 use crate::format::{Counts, Directory, Snapshot};
 use crate::layout::{
-    COLOUR_MASKS, CardView, FINISH_ETCHED, META_JSON, PRICE_STEPS, StockView, is_printing_column,
+    COLOUR_MASKS, CardView, FINISH_ETCHED, IMAGE_MAX_TEMPLATE_TS, IMAGE_PAYLOAD_MASK,
+    IMAGE_TAG_DFC, IMAGE_TAG_EXTRA, IMAGE_TAG_NONE, IMAGE_TAG_SHIFT, IMAGE_TAG_SINGLE, META_JSON,
+    PRICE_STEPS, StockView, is_printing_column,
 };
 use crate::postings::{LISTED, Postings};
 use crate::query::{get, rows::TOO_LONG};
@@ -458,6 +460,17 @@ fn check_card_columns(counts: &Counts, card: &CardView, n: usize) -> Result<()> 
         true,
     )?;
     below("p.art_key", card.p_art_key, printings, true)?;
+    let image_extras = (card.image_off.len() - 1) as u64;
+    for &code in card.image_code {
+        let tag = code >> IMAGE_TAG_SHIFT;
+        let payload = code & IMAGE_PAYLOAD_MASK;
+        match tag {
+            IMAGE_TAG_NONE if payload == 0 => {}
+            IMAGE_TAG_SINGLE | IMAGE_TAG_DFC if payload <= IMAGE_MAX_TEMPLATE_TS => {}
+            IMAGE_TAG_EXTRA if payload < image_extras => {}
+            _ => bail!("image.code holds {code:#x}, which isn't a valid image code"),
+        }
+    }
     for (name, bits, rows, items) in [
         ("bits.shown", card.bits_shown, 1, n),
         ("bits.extra", card.bits_extra, 1, n),
@@ -492,6 +505,7 @@ fn check_card_part_with_jobs(counts: &Counts, card: &CardView, jobs: usize) -> R
     for (name, len) in card.lengths() {
         let want = match name {
             "p.illus_off" => Some(n + 1),
+            "image.code" => Some(n),
             _ if is_printing_column(name) => Some(n),
             _ if name.starts_with("bits.") => Some(words),
             "card.key" | "card.rank" | "card.prints" | "card.paper_prints" | "card.sets"
@@ -556,7 +570,6 @@ fn check_card_part_with_jobs(counts: &Counts, card: &CardView, jobs: usize) -> R
         ),
         ("cn.off", card.cn_off, card.cn_ids.len()),
         ("row.off", card.row_off, n),
-        ("image.off", card.image_off, n),
         ("tag.name_off", card.tag_name_off, card.tag_name_keys.len()),
         ("tag.child_off", card.tag_child_off, counts.tags as usize),
         ("tag.card_off", card.tag_card_off, counts.tags as usize),
@@ -1445,6 +1458,56 @@ mod tests {
             "bits.shown has stray bits past its 1 items"
         );
         assert!(zero_tail("bits.shown", &[u64::MAX], 1, 64).is_ok());
+    }
+
+    #[test]
+    fn refuses_invalid_image_codes() {
+        let with_code = |code: u64, extras: &[&[u8]]| {
+            let (mut card, _) = crate::testing::blank_sections(1);
+            card.image_code = vec![code];
+            card.image_off = vec![0];
+            card.image_json.clear();
+            for item in extras {
+                card.image_json.extend_from_slice(item);
+                card.image_off.push(card.image_json.len() as u32);
+            }
+            let counts = Counts {
+                printings: 1,
+                words: 1,
+                cards: 1,
+                ..Counts::default()
+            };
+            check_card_part_with_jobs(&counts, &card.view(), 1)
+        };
+        assert!(with_code(IMAGE_TAG_NONE << IMAGE_TAG_SHIFT, &[]).is_ok());
+        assert!(
+            with_code(
+                (IMAGE_TAG_SINGLE << IMAGE_TAG_SHIFT) | IMAGE_MAX_TEMPLATE_TS,
+                &[]
+            )
+            .is_ok()
+        );
+        assert!(
+            with_code(
+                (IMAGE_TAG_DFC << IMAGE_TAG_SHIFT) | IMAGE_MAX_TEMPLATE_TS,
+                &[]
+            )
+            .is_ok()
+        );
+        assert!(with_code(IMAGE_TAG_EXTRA << IMAGE_TAG_SHIFT, &[b"[]"]).is_ok());
+        for bad in [
+            (IMAGE_TAG_NONE << IMAGE_TAG_SHIFT) | 1,
+            (IMAGE_TAG_SINGLE << IMAGE_TAG_SHIFT) | (IMAGE_MAX_TEMPLATE_TS + 1),
+            (IMAGE_TAG_DFC << IMAGE_TAG_SHIFT) | (IMAGE_MAX_TEMPLATE_TS + 1),
+            IMAGE_TAG_EXTRA << IMAGE_TAG_SHIFT,
+            (IMAGE_TAG_EXTRA << IMAGE_TAG_SHIFT) | 1,
+        ] {
+            let err = with_code(bad, &[]).unwrap_err();
+            assert!(
+                err.0.contains("isn't a valid image code"),
+                "{bad:#x}: {err}"
+            );
+        }
     }
 
     #[test]

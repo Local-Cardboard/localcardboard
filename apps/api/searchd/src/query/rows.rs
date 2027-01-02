@@ -5,10 +5,13 @@ use std::ops::Range;
 
 use super::get;
 use super::results::Area;
-use crate::layout::{CardView, StockView};
+use crate::layout::{
+    CardView, IMAGE_PAYLOAD_MASK, IMAGE_TAG_DFC, IMAGE_TAG_NONE, IMAGE_TAG_SHIFT, IMAGE_TAG_SINGLE,
+    StockView,
+};
 
-/// More than most rows take with their prices, and more than most rows' images take.
-const ROW_BYTES: usize = 320;
+/// More than most rows take with their prices and compact image codes.
+const ROW_BYTES: usize = 240;
 /// The most a price takes: a shop, a price in cents and their punctuation.
 const PRICE_BYTES: usize = 40;
 
@@ -67,7 +70,7 @@ pub fn write(
     prices: &[u32],
     between: &[u8],
 ) {
-    out.reserve(rows.len() * 2 * ROW_BYTES);
+    out.reserve(rows.len() * ROW_BYTES);
     let mut from = 0;
     for row in rows {
         let prices = &prices[from..row.prices_end as usize];
@@ -95,11 +98,40 @@ pub fn write(
     }
     out.extend_from_slice(between);
     for row in rows {
-        let images = item(c.image_off, c.image_json, row.printing);
-        add(out, images.len() + 1, |room| {
-            room.put(images);
-            room.put_some(b",", 1);
-        });
+        let code = c.image_code[row.printing as usize];
+        let tag = code >> IMAGE_TAG_SHIFT;
+        let payload = code & IMAGE_PAYLOAD_MASK;
+        match tag {
+            IMAGE_TAG_NONE => {
+                add(out, 5, |room| {
+                    room.put_some(b"null,", 5);
+                });
+            }
+            IMAGE_TAG_SINGLE => {
+                let mut buf = [0u8; 24];
+                let len = write_u64(&mut buf, payload);
+                buf[len] = b',';
+                add(out, len + 1, |room| {
+                    room.put(&buf[..len + 1]);
+                });
+            }
+            IMAGE_TAG_DFC => {
+                let mut buf = [0u8; 24];
+                buf[0] = b'-';
+                let len = 1 + write_u64(&mut buf[1..], payload + 1);
+                buf[len] = b',';
+                add(out, len + 1, |room| {
+                    room.put(&buf[..len + 1]);
+                });
+            }
+            _ => {
+                let images = item(c.image_off, c.image_json, payload as u32);
+                add(out, images.len() + 1, |room| {
+                    room.put(images);
+                    room.put_some(b",", 1);
+                });
+            }
+        }
     }
     if !rows.is_empty() {
         out.pop();
@@ -324,9 +356,15 @@ mod tests {
         };
         area.miles[11] = 1.5;
         index_lines(&mut stock, 1).unwrap();
-        card.row_off = vec![0, 2, 4];
-        card.row_json = b"<a<b".to_vec();
-        card.image_off = vec![0, 0, 1];
+        card.row_off = vec![0, 2, 4, 6, 8];
+        card.row_json = b"<a<b<c<d".to_vec();
+        card.image_code = vec![
+            IMAGE_TAG_NONE << IMAGE_TAG_SHIFT,
+            crate::layout::IMAGE_TAG_EXTRA << IMAGE_TAG_SHIFT,
+            (IMAGE_TAG_SINGLE << IMAGE_TAG_SHIFT) | 1783902767,
+            (IMAGE_TAG_DFC << IMAGE_TAG_SHIFT) | 1783909678,
+        ];
+        card.image_off = vec![0, 1];
         card.image_json = b"B".to_vec();
         let (c, s) = (&card.view(), &stock.view());
         let written = |rows: &[usize], lines_of: fn(usize) -> Range<usize>| {
@@ -344,11 +382,12 @@ mod tests {
             String::from_utf8(out).unwrap()
         };
         assert_eq!(
-            written(&[1, 0, 1], |row| if row == 0 { 0..0 } else { 0..7 }),
-            r#"<b1,0,"0.07",2,"2.50",3,"92233720368547758.07",5,"0.99"],<a0],"#.to_owned()
-                + r#"<b1,0,"0.07",2,"2.50",3,"92233720368547758.07",5,"0.99"]|B,,B"#
+            written(&[1, 0, 2, 3], |row| if row == 1 { 0..7 } else { 0..0 }),
+            r#"<b1,0,"0.07",2,"2.50",3,"92233720368547758.07",5,"0.99"],<a0],<c0],<d0]|"#
+                .to_owned()
+                + "B,null,1783902767,-1783909679"
         );
-        assert_eq!(written(&[0], |_| 2..4), "<a0,2,null]|");
+        assert_eq!(written(&[0], |_| 2..4), "<a0,2,null]|null");
         assert_eq!(written(&[], |_| 0..0), "|");
     }
 

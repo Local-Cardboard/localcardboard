@@ -7,7 +7,7 @@ const MAX_FRAME = 16 << 20;
 const SOCKET_HIGH_WATER_MARK = 256 << 10;
 
 // The version of the daemon's messages that this code reads, the same as MESSAGES in handle.rs.
-export const MESSAGES = 3;
+export const MESSAGES = 4;
 
 // The daemon reads each request with serde_json, which refuses JSON nested 128 levels deep.
 const MOST_NESTING = 127;
