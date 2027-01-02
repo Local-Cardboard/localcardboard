@@ -2,10 +2,10 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 import { postWebhook, validateAlertUrl, type WebhookNotice } from "@/lib/alert-webhook";
 import {
+  readStockAlertProgress,
   replaceFile,
   resolveStockHistory,
   STOCK_ALERT_DIRECTORY,
-  stockAlertProgress,
   StockHistoryError,
   type StockAlert,
   type StockAlertProgress,
@@ -104,7 +104,7 @@ function waitAfter(failures: number) {
 async function sendNext(slug: string, url: string, { directory, now, send }: Sender) {
   const progressFile = join(directory, slug + ".sent.json");
   const progress: StockAlertProgress = existsSync(progressFile)
-    ? stockAlertProgress.parse(JSON.parse(readFileSync(progressFile, "utf8")))
+    ? readStockAlertProgress(progressFile)
     : { sentThrough: null, triedAt: null, failures: 0 };
   const bytes = readFileSync(join(directory, slug + ".jsonl"));
   const history = resolveStockHistory(bytes, () => progress);

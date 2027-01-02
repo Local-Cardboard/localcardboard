@@ -11,9 +11,9 @@ import { KNOWN_NETWORK_CODES } from "@/lib/alert-webhook";
 import { getDatabaseUrl, InvalidSetting } from "@/lib/env";
 import { shopSlug } from "@/lib/shop-file";
 import {
+  readStockAlertProgress,
   resolveStockHistory,
   STOCK_ALERT_DIRECTORY,
-  stockAlertProgress,
   StockHistoryError,
   type StockAlert,
   type StockAlertProgress,
@@ -690,7 +690,7 @@ function checkStockFiles(
     let progress: StockAlertProgress | "unreadable" | undefined;
     if (existsSync(progressPath)) {
       try {
-        progress = stockAlertProgress.parse(JSON.parse(readFileSync(progressPath, "utf8")));
+        progress = readStockAlertProgress(progressPath);
       } catch {
         progress = "unreadable";
       }

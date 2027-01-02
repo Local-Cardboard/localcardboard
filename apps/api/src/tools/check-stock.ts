@@ -9,10 +9,10 @@ import { rows, type Db } from "@/db/query";
 import { errorMessage } from "@/lib/error-message";
 import { shopSlug } from "@/lib/shop-file";
 import {
+  readStockAlertProgress,
   replaceFile,
   resolveStockHistory,
   STOCK_ALERT_DIRECTORY,
-  stockAlertProgress,
 } from "@/lib/stock-alert-file";
 import { STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 
@@ -126,7 +126,7 @@ async function readDeliveryWithService(db: Db, source: string, window: StockChec
 function readProgress(path: string) {
   if (!existsSync(path)) return undefined;
   try {
-    return stockAlertProgress.parse(JSON.parse(readFileSync(path, "utf8")));
+    return readStockAlertProgress(path);
   } catch {
     return "unreadable";
   }

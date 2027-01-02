@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, openSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 
@@ -76,7 +76,7 @@ const stockAlertRecord = z
 type StoredRecord = z.infer<typeof stockAlertRecord>;
 
 // <slug>.sent.json, which only the sender writes.
-export const stockAlertProgress = z.object({
+const stockAlertProgress = z.object({
   // The ID of every record the receiver accepted.
   sent: z.array(z.string()).optional(),
   // The checkedAt of the last one. An older version kept only this, and still reads it if the
@@ -87,6 +87,13 @@ export const stockAlertProgress = z.object({
   legacyBasis: legacyBasis.refine(({ opening }) => opening === undefined).optional(),
 });
 export type StockAlertProgress = z.infer<typeof stockAlertProgress>;
+
+// Replacing invalid bytes can silently change an ID in either the history or a receipt.
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+export function readStockAlertProgress(path: string): StockAlertProgress {
+  return stockAlertProgress.parse(JSON.parse(utf8.decode(readFileSync(path))));
+}
 
 export interface StockAlert extends StoredRecord {
   id: string;
@@ -185,9 +192,7 @@ interface Line {
 }
 
 function readLines(history: Buffer) {
-  // Replacing invalid bytes inside a JSON string can silently change an alert's ID.
   // Decode one line at a time so a bad record doesn't hide the ones after it.
-  const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const lines: Line[] = [];
   let start = 0;
   for (let number = 1; start < history.length; number++) {
