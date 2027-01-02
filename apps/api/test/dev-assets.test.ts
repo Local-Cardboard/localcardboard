@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fsPromises, { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { connect, type AddressInfo } from "node:net";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -31,6 +32,7 @@ import {
   setKindLines,
 } from "./search-fixtures";
 import { webp } from "./webp";
+import { selfSigned } from "./self-signed";
 
 const MECHTITAN_NAME = "Mechtitan // Mechtitan";
 const MECHTITAN_LINE = layoutLines.find(
@@ -1337,8 +1339,8 @@ describe("dev card asset server", () => {
     }
   });
 
-  it("serves versioned ?v= image URLs with immutable caching, Content-Length, and backwards-compatible unversioned caching", async () => {
-    const imgBytes = webp("bolt-immutable");
+  it("serves versioned ?v= and unversioned image URLs with private, no-cache revalidation, ETag, and Content-Length", async () => {
+    const imgBytes = webp("bolt-revalidated");
     const handle = makeHandler(async () => webpResponse(imgBytes));
     const server = createDevAssetsServer(handle).listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -1351,13 +1353,24 @@ describe("dev card asset server", () => {
         new RegExp(`^/images/${BOLT_M11_ID}/0/grid\\.webp\\?v=[0-9a-f]{16}$`),
       );
 
-      // Matching ?v=<linkHash> gets immutable + explicit Content-Length (not chunked)
+      // Matching ?v=<linkHash> requires revalidation (so hidden printings take effect on next load)
+      // while setting ETag + explicit Content-Length (not chunked).
       const versioned = await fetch(`http://127.0.0.1:${port}${versionedPath}`);
       expect(versioned.status).toBe(200);
-      expect(versioned.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+      expect(versioned.headers.get("Cache-Control")).toBe("private, no-cache");
       expect(versioned.headers.get("Content-Length")).toBe(String(imgBytes.byteLength));
       expect(versioned.headers.get("Transfer-Encoding")).toBeNull();
+      const etag = versioned.headers.get("ETag")!;
+      expect(etag).toMatch(/^W\/"[0-9a-f]{16}"$/);
       expect(Buffer.from(await versioned.arrayBuffer())).toEqual(imgBytes);
+
+      // Conditional repeat revalidation returns fast 304 with private, no-cache
+      const revalidated = await fetch(`http://127.0.0.1:${port}${versionedPath}`, {
+        headers: { "If-None-Match": etag },
+      });
+      expect(revalidated.status).toBe(304);
+      expect(revalidated.headers.get("Cache-Control")).toBe("private, no-cache");
+      expect(await revalidated.text()).toBe("");
 
       // Unversioned path stays private, no-cache + ETag + Content-Length
       const unversioned = await fetch(`http://127.0.0.1:${port}/images/${BOLT_M11_ID}/0/grid.webp`);
@@ -1367,7 +1380,7 @@ describe("dev card asset server", () => {
       expect(unversioned.headers.get("X-Image-Cache")).toBe("hit");
       expect(Buffer.from(await unversioned.arrayBuffer())).toEqual(imgBytes);
 
-      // Stale/mismatched ?v= falls back to private, no-cache
+      // Stale/mismatched ?v= also serves private, no-cache
       const stale = await fetch(
         `http://127.0.0.1:${port}/images/${BOLT_M11_ID}/0/grid.webp?v=0000000000000000`,
       );
@@ -1841,17 +1854,24 @@ describe("dev card asset server", () => {
       expect((await fetch(`http://127.0.0.1:${port}${mechtitanPath}`)).status).toBe(404);
       expect((await fetch(`http://127.0.0.1:${port}${mechtitanPath}?v=${hash}`)).status).toBe(404);
       expect(
+        (
+          await fetch(`http://127.0.0.1:${port}${mechtitanPath}?v=${hash}`, {
+            headers: { "If-None-Match": tag },
+          })
+        ).status,
+      ).toBe(404);
+      expect(
         (await fetch(`http://127.0.0.1:${port}${mechtitanPath}`, { method: "HEAD" })).status,
       ).toBe(404);
 
-      // 2) Updated image URL immediately serves new bytes and immutable caching for ?v=<newHash>
+      // 2) Updated image URL immediately serves new bytes and private, no-cache for ?v=<newHash>
       const p1 = (await (
         await fetch(`http://127.0.0.1:${port}/printings?id=${VERSIONED_ID}`)
       ).json()) as { printings: DevPrinting[] };
       const v1Path = p1.printings[0]!.images[0]!.urls.display;
       const v1Res = await fetch(`http://127.0.0.1:${port}${v1Path}`);
       expect(v1Res.status).toBe(200);
-      expect(v1Res.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+      expect(v1Res.headers.get("Cache-Control")).toBe("private, no-cache");
       expect(Buffer.from(await v1Res.arrayBuffer())).toEqual(webp("v1-initial"));
       // Warm RAM hit on v1
       const v1Hit = await fetch(`http://127.0.0.1:${port}${v1Path}`);
@@ -1875,7 +1895,7 @@ describe("dev card asset server", () => {
       const v2Res = await fetch(`http://127.0.0.1:${port}${v2Path}`);
       expect(v2Res.status).toBe(200);
       expect(v2Res.headers.get("X-Image-Cache")).toBe("miss");
-      expect(v2Res.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+      expect(v2Res.headers.get("Cache-Control")).toBe("private, no-cache");
       expect(Buffer.from(await v2Res.arrayBuffer())).toEqual(webp("v2-fresh"));
 
       // Old ?v= serves fresh bytes with private, no-cache instead of stale v1
@@ -1966,20 +1986,22 @@ describe("dev card asset server", () => {
     }
     await vi.waitFor(() => expect(queuedCount).toBe(8));
 
-    // All 8 cold clients disconnect -> queued 2..8 are evicted immediately without touching pace
+    // All 8 cold clients disconnect -> request 1 aborts out of pace, queued 2..8 are evicted immediately
     for (const c of controllers) c.abort();
 
-    // 9th healthy client arrives and queues behind only the already-admitted 1st slot
+    // 9th healthy client arrives and succeeds immediately without waiting for aborted request 1's turn!
     const healthyPromise = handle(new Request(`http://127.0.0.1:3011${healthyPath}`));
-    openPace();
-
     const [healthyRes, ...droppedRes] = await Promise.all([healthyPromise, ...droppedPromises]);
+    // Release the detached pace wait afterwards to confirm aborted request 1 never calls upstream fetch
+    openPace();
+    await new Promise((resolve) => setImmediate(resolve));
+
     expect(healthyRes.status).toBe(200);
     expect(droppedRes.every((r) => r.status === 499)).toBe(true);
-    // Requests 2..8 were evicted from clientQueue and NEVER entered scryfallPace or upstream!
+    // Requests 2..8 never entered pace, and request 1 never fired upstream after aborting!
     expect(paceCalls).toBe(2);
-    expect(fetchedUrls).toHaveLength(2);
-    expect(fetchedUrls[1]).toContain("/display/");
+    expect(fetchedUrls).toHaveLength(1);
+    expect(fetchedUrls[0]).toContain("/display/");
   });
 
   it("keeps a shared download alive when only one coalesced subscriber aborts, and cancels on HTTP socket close", async () => {
@@ -2104,6 +2126,75 @@ describe("dev card asset server", () => {
     expect(fresh.status).toBe(200);
     expect(Buffer.from(await fresh.arrayBuffer())).toEqual(fullImage);
     expect(calls).toBe(2);
+  });
+
+  it("aborts an in-flight upstream request awaiting headers when the last subscriber disconnects, without retrying or blocking the next request", async () => {
+    const healthyBytes = webp("healthy-after-header-abort");
+    const { promise: firstArrived, resolve: notifyFirstArrived } = deferred<void>();
+    const { promise: firstClosed, resolve: notifyFirstClosed } = deferred<void>();
+    const arrivals: string[] = [];
+    const { key, cert } = selfSigned("dev-assets stand-in", ["*.scryfall.com", "*.scryfall.io"]);
+    const standInServer = createHttpsServer({ key, cert }, (req, res) => {
+      arrivals.push(req.url ?? "");
+      if (arrivals.length === 1) {
+        // Hold without writing response headers to simulate a stalled upstream
+        req.on("close", () => notifyFirstClosed());
+        notifyFirstArrived();
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": "image/webp",
+        "Content-Length": String(healthyBytes.byteLength),
+      });
+      res.end(healthyBytes);
+    }).listen(0, "127.0.0.1");
+    await once(standInServer, "listening");
+    const standInPort = (standInServer.address() as AddressInfo).port;
+    onTestFinished(async () => {
+      standInServer.closeAllConnections();
+      await new Promise((done) => standInServer.close(done));
+    });
+
+    const pace: ScryfallPace = {
+      send: (fn) => fn(),
+      pause: async () => {},
+    };
+    const handle = createDevAssetsHandler({
+      db: database.db,
+      createClient: (options) =>
+        createHttpClient({
+          beforeScryfallConnect: options.beforeScryfallConnect,
+          scryfallStandIn: { port: standInPort, ca: cert },
+          scryfallPace: pace,
+          allowUrl: isScryfall,
+          sleep: async () => {},
+        }),
+      cacheDir,
+      rulingsCacheDir: join(cacheDir, "rulings"),
+    });
+
+    const controller = new AbortController();
+    const stalled = handle(
+      new Request(`http://127.0.0.1:3011/images/${BOLT_M11_ID}/0/display.webp`, {
+        signal: controller.signal,
+      }),
+    );
+    await firstArrived;
+
+    // Disconnect last subscriber while client.getResponse() is waiting for upstream headers
+    controller.abort();
+    const aborted = await stalled;
+    expect(aborted.status).toBe(499);
+    await firstClosed;
+
+    // No retries were attempted for the aborted request, and a subsequent healthy request succeeds immediately
+    const healthy = await handle(
+      new Request(`http://127.0.0.1:3011/images/${SHOCK_ID}/0/display.webp`),
+    );
+    expect(healthy.status).toBe(200);
+    expect(Buffer.from(await healthy.arrayBuffer())).toEqual(healthyBytes);
+    expect(arrivals).toHaveLength(2);
+    expect(arrivals[0]).not.toBe(arrivals[1]);
   });
 });
 

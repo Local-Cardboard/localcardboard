@@ -37,7 +37,6 @@ const MAX_RULINGS_PAGES = 10;
 const IMAGE_DB_TIMEOUT_MS = 10_000;
 const MAX_LINK_HASH_ENTRIES = 8_192;
 const MAX_VALIDATED_DISK_ENTRIES = 4_096;
-const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const NO_CACHE_CONTROL = "private, no-cache";
 const INTERNAL_ORIGIN = "http://127.0.0.1";
 
@@ -393,11 +392,16 @@ function mediaType(response: Response): string | undefined {
   return response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
 }
 
-async function downloadRulings(client: HttpClient, firstUrl: string): Promise<DevRuling[]> {
+async function downloadRulings(
+  client: HttpClient,
+  firstUrl: string,
+  signal?: AbortSignal,
+): Promise<DevRuling[]> {
   const rulings: DevRuling[] = [];
   const pagesRead = new Set<string>();
   let pageUrl: string | null = firstUrl;
   while (pageUrl !== null) {
+    if (signal?.aborted) throw new AbortedError();
     if (pagesRead.has(pageUrl)) {
       throw new UpstreamError(`${pageUrl}: rulings pages loop back to this page`);
     }
@@ -411,7 +415,11 @@ async function downloadRulings(client: HttpClient, firstUrl: string): Promise<De
     let response: Response;
     let body: unknown;
     try {
-      response = await client.getResponse(pageUrl, "application/json");
+      response = await client.getResponse(pageUrl, "application/json", undefined, signal);
+      if (signal?.aborted) {
+        await response.body?.cancel();
+        throw new AbortedError();
+      }
       if (response.status !== 200) {
         await response.body?.cancel();
         throw new Error(`${pageUrl}: HTTP ${response.status}, expected 200`);
@@ -424,9 +432,10 @@ async function downloadRulings(client: HttpClient, firstUrl: string): Promise<De
         await response.body?.cancel();
         throw new Error(`${pageUrl}: answered with no JSON rulings list`);
       }
-      body = await response.json();
+      const bytes = await readBodyBytes(response, signal);
+      body = JSON.parse(bytes.toString("utf8")) as unknown;
     } catch (error) {
-      if (isAborted(error)) throw error;
+      if (isAborted(error) || signal?.aborted) throw new AbortedError();
       throw new UpstreamError(errorMessage(error));
     }
     const parsed = rulingsPageShape.safeParse(body);
@@ -513,7 +522,7 @@ async function downloadWebp(
   let response: Response;
   let bytes: Buffer;
   try {
-    response = await client.getResponse(url, "image/webp");
+    response = await client.getResponse(url, "image/webp", undefined, signal);
     if (signal?.aborted) {
       await response.body?.cancel();
       throw new AbortedError();
@@ -662,19 +671,6 @@ function createByteLru(maxBytes: number) {
       totalBytes += value.byteLength;
     },
   };
-}
-
-function parseVersionQuery(query: string): string | null {
-  if (!query) return null;
-  if (
-    query.startsWith("v=") &&
-    !query.includes("&") &&
-    !query.includes("%") &&
-    !query.includes("+")
-  ) {
-    return query.slice(2);
-  }
-  return new URLSearchParams(query).get("v");
 }
 
 function parseCachedRulings(bytes: Buffer): DevRuling[] | null {
@@ -1185,7 +1181,6 @@ export function createDevAssetsHandler({
 
   async function handleImage(
     pathname: string,
-    requestedVersion: string | null,
     ifNoneMatch: string | null,
     headOnly: boolean,
     signal?: AbortSignal,
@@ -1220,11 +1215,12 @@ export function createDevAssetsHandler({
     }
 
     // The link's hash too, as Scryfall changes the link's ?version when the image changes.
+    // Always require revalidation (private, no-cache + ETag) so newly hidden or content-warned
+    // printings stop serving on the very next load instead of staying cached in browsers.
     const { linkHash, tag, etag } = imageLinkMeta(url);
-    const cacheControl = requestedVersion === linkHash ? IMMUTABLE_CACHE_CONTROL : NO_CACHE_CONTROL;
     const headers: Record<string, string> = {
       ETag: etag,
-      "Cache-Control": cacheControl,
+      "Cache-Control": NO_CACHE_CONTROL,
     };
     if (matchesIfNoneMatch(ifNoneMatch, tag)) {
       return { status: 304, headers, body: null };
@@ -1306,7 +1302,7 @@ export function createDevAssetsHandler({
     const refresh = params.get("refresh") === "1";
     const { value: rulings, hit } = await cachedRulings.lookUp(
       `${row.card_key}.json`,
-      (dlSignal) => downloadRulings(rulingsClient(dlSignal), url),
+      (dlSignal) => downloadRulings(rulingsClient(dlSignal), url, dlSignal),
       refresh,
       signal,
     );
@@ -1334,10 +1330,8 @@ export function createDevAssetsHandler({
       ) {
         const q = request.path.indexOf("?");
         const pathname = q === -1 ? request.path : request.path.slice(0, q);
-        const version = q === -1 ? null : parseVersionQuery(request.path.slice(q + 1));
         reply = await handleImage(
           pathname,
-          version,
           request.ifNoneMatch,
           request.method === "HEAD",
           request.signal,
@@ -1381,7 +1375,6 @@ export function createDevAssetsHandler({
         } else if (url.pathname.startsWith("/images/")) {
           reply = await handleImage(
             url.pathname,
-            url.searchParams.get("v"),
             request.ifNoneMatch,
             request.method === "HEAD",
             request.signal,
