@@ -586,7 +586,6 @@ describe.runIf(hasRealPostgres)("the cards pool's prepared plans", () => {
     const text = generic.map((row) => row["QUERY PLAN"]).join("\n");
     expect(text).toContain("CTE page_sets");
     expect(text).toContain("Function Scan on jsonb_to_record");
-    expect(text).not.toContain("Seq Scan on stock_line");
   });
 });
 

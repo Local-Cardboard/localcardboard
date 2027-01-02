@@ -3,7 +3,7 @@ import postgres from "postgres";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { connectForImport } from "@/db/import-client";
-import type { Db } from "@/db/query";
+import { markPoolSettings, type Db } from "@/db/query";
 import { searchPublication, setSymbol } from "@/db/schema";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
 import { getDatabaseUrl } from "@/lib/env";
@@ -469,6 +469,136 @@ describe("set symbols", () => {
       expect(calls).toBe(2);
     } finally {
       releaseHung?.();
+    }
+  });
+
+  it("detaches a late waiter at the shared deadline without losing its retry budget to cancellation grace", async () => {
+    await loadSets(database, setsWith(["m11"]));
+    const { run } = fakeSymbols();
+    expect(await run()).toMatchObject({ status: "succeeded", counts: { added: 1 } });
+
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+
+    // Direct-read two-slot pool matching production "shops" (250 ms cancel grace after 1,000 ms).
+    // First read stalls past cancellation; second read succeeds immediately from Postgres.
+    let calls = 0;
+    let releaseStalled!: () => void;
+    const directDb = Object.assign(Object.create(database.db) as Db, {
+      $client: { options: { max: 2 } },
+      select(...args: Parameters<Db["select"]>) {
+        calls++;
+        if (calls === 1) {
+          return {
+            from: () => ({
+              where: () =>
+                new Promise<unknown[]>((_, reject) => {
+                  releaseStalled = () => reject(new Error("stalled"));
+                }),
+            }),
+          } as unknown as ReturnType<Db["select"]>;
+        }
+        return database.db.select(...args);
+      },
+    });
+    markPoolSettings(directDb, { jit: "off", statement_timeout: "1000" }, true);
+
+    try {
+      const first = answerSetSymbol(
+        directDb,
+        new Request("http://localhost/api/set-symbols/m11.svg"),
+        "m11.svg",
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      // Arrives 100 ms after the stalled first read: remaining budget is 100 ms at t=1,000 ms,
+      // which would be exhausted if it waited out the first read's 250 ms cancel grace (t=1,250 ms).
+      const second = answerSetSymbol(
+        directDb,
+        new Request("http://localhost/api/set-symbols/m11.svg"),
+        "m11.svg",
+      );
+      await vi.advanceTimersByTimeAsync(900);
+      const secondAnswer = await second;
+      expect(secondAnswer.response.status).toBe(200);
+      expect(secondAnswer.late).toBe(false);
+      expect(await secondAnswer.response.text()).toBe(svg("m11"));
+      expect(calls).toBe(2);
+
+      await vi.advanceTimersByTimeAsync(250);
+      const firstAnswer = await first;
+      expect(firstAnswer.response.status).toBe(503);
+      expect(firstAnswer.late).toBe(true);
+    } finally {
+      releaseStalled?.();
+    }
+  });
+
+  it("does not coalesce a new versioned request onto a delayed pre-commit flight for the same symbol", async () => {
+    await loadSets(database, setsWith(["m11"]));
+    const { run } = fakeSymbols();
+    expect(await run()).toMatchObject({ status: "succeeded", counts: { added: 1 } });
+
+    // Start an unversioned read on a two-slot pool that fetches the pre-commit row and pauses
+    // before returning, leaving the second connection available for concurrent requests.
+    let readOld!: () => void;
+    const oldReadDone = new Promise<void>((resolve) => {
+      readOld = resolve;
+    });
+    let deliverOld!: () => void;
+    const oldDeliveryGate = new Promise<void>((resolve) => {
+      deliverOld = resolve;
+    });
+    const originalTx = database.db.transaction.bind(database.db);
+    let txCount = 0;
+    const twoSlotDb = {
+      $client: { options: { max: 2 } },
+      transaction: async (work: Parameters<Db["transaction"]>[0], ...rest: unknown[]) => {
+        const call = ++txCount;
+        const result = await (originalTx as (...args: unknown[]) => Promise<unknown>)(
+          work,
+          ...rest,
+        );
+        if (call === 1) {
+          readOld();
+          await oldDeliveryGate;
+        }
+        return result;
+      },
+    } as unknown as Db;
+    const ask = async (path: string) => {
+      const url = new URL(path, "http://localhost");
+      const file = url.pathname.split("/").at(-1)!;
+      return (await answerSetSymbol(twoSlotDb, new Request(url), file)).response;
+    };
+
+    try {
+      const delayedOld = ask("/api/set-symbols/m11.svg");
+      await oldReadDone;
+
+      // External update commits a new SVG while the pre-commit read is still in flight.
+      await database.rows(sql`UPDATE set_symbol SET svg = ${svg("new-v2")} WHERE name = 'm11'`);
+      const [updated] = await database.db.select({ version: setSymbol.version }).from(setSymbol);
+      const newVersion = updated!.version;
+
+      // A concurrent request for the new versioned URL must run its own flight and return new-v2.
+      const versioned = await ask(`/api/set-symbols/m11.svg?v=${newVersion}`);
+      expect(versioned.status).toBe(200);
+      expect(versioned.headers.get("ETag")).toBe(`"${newVersion}"`);
+      expect(versioned.headers.get("Cache-Control")).toContain("immutable");
+      expect(await versioned.text()).toBe(svg("new-v2"));
+
+      // Completing the delayed pre-commit read afterward must not poison the unversioned cache.
+      deliverOld();
+      const oldReply = await delayedOld;
+      expect(oldReply.status).toBe(200);
+      expect(await oldReply.text()).toBe(svg("m11"));
+
+      const freshUnversioned = await ask("/api/set-symbols/m11.svg");
+      expect(freshUnversioned.status).toBe(200);
+      expect(freshUnversioned.headers.get("ETag")).toBe(`"${newVersion}"`);
+      expect(await freshUnversioned.text()).toBe(svg("new-v2"));
+    } finally {
+      deliverOld();
     }
   });
 
