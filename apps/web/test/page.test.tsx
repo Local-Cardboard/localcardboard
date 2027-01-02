@@ -359,3 +359,101 @@ it("connects to no picture host without a shared card's picture", async () => {
   expect(sample).not.toContain("preconnect");
   expect(await render({ q: "lightning" })).not.toContain("preconnect");
 });
+
+it("preconnects and preloads responsive grid images for live search results", async () => {
+  vi.stubEnv("API_BASE_URL", "https://example.test");
+  const cards = Array.from({ length: 14 }, (_, i) => ({
+    name: `Creature ${i}`,
+    cardKey: `card-${i}`,
+    printing: {
+      scryfallId: `print-${i}`,
+      setCode: "m11",
+      collectorNumber: String(i + 1),
+      images: [
+        {
+          face: 0,
+          name: `Creature ${i}`,
+          urls: {
+            thumb: `https://pictures.test/thumb/${i}.webp`,
+            grid: `https://pictures.test/grid/${i}.webp`,
+            display: `https://pictures.test/display/${i}.webp`,
+          },
+        },
+      ],
+    },
+    shops: [],
+  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(Response.json({ ok: true, total: 14, leftOut: 0, cards })),
+  );
+  const html = await render({ q: "t:creature" });
+  expect(html).toContain('<link rel="preconnect" href="https://pictures.test"/>');
+  expect(html).toContain('<link rel="dns-prefetch" href="https://pictures.test"/>');
+  expect(html).toContain(
+    'srcSet="https://pictures.test/thumb/0.webp 1x, https://pictures.test/grid/0.webp 1.5x"',
+  );
+  expect(html).toContain('width="146" height="204"');
+  // Tiles 2..11 get media-gated preloads for wider viewports; tiles 12+ stay purely lazy.
+  expect(html).toContain(
+    '<link rel="preload" as="image" media="(min-width: 30rem)" imageSrcSet="https://pictures.test/thumb/2.webp 1x, https://pictures.test/grid/2.webp 1.5x"/>',
+  );
+  expect(html).toContain(
+    '<link rel="preload" as="image" media="(min-width: 44rem)" imageSrcSet="https://pictures.test/thumb/4.webp 1x, https://pictures.test/grid/4.webp 1.5x"/>',
+  );
+  expect(html).toContain(
+    '<link rel="preload" as="image" media="(min-width: 58rem)" imageSrcSet="https://pictures.test/thumb/6.webp 1x, https://pictures.test/grid/6.webp 1.5x"/>',
+  );
+  expect(html).toContain(
+    '<link rel="preload" as="image" media="(min-width: 72rem)" imageSrcSet="https://pictures.test/thumb/8.webp 1x, https://pictures.test/grid/8.webp 1.5x"/>',
+  );
+  expect(html).toContain(
+    '<link rel="preload" as="image" media="(min-width: 86rem)" imageSrcSet="https://pictures.test/thumb/11.webp 1x, https://pictures.test/grid/11.webp 1.5x"/>',
+  );
+  expect(html).not.toContain('imageSrcSet="https://pictures.test/thumb/12.webp');
+});
+
+it("deprioritizes hidden background grid tiles and deduplicates preconnect when a shared card modal is open", async () => {
+  vi.stubEnv("API_BASE_URL", "https://example.test");
+  const urls = (id: string) => ({
+    thumb: `https://pictures.test/thumb/${id}.webp`,
+    grid: `https://pictures.test/grid/${id}.webp`,
+    display: `https://pictures.test/display/${id}.webp`,
+  });
+  const { details } = found("p0", [], {
+    setCode: "clu",
+    collectorNumber: "141",
+    images: [{ face: 0, name: "Bolt", urls: urls("p0") }],
+  });
+  const cards = Array.from({ length: 4 }, (_, i) => ({
+    name: `Bolt ${i}`,
+    cardKey: `bolt-${i}`,
+    printing: {
+      scryfallId: `p${i}`,
+      setCode: "clu",
+      collectorNumber: String(i + 1),
+      images: [{ face: 0, name: `Bolt ${i}`, urls: urls(`p${i}`) }],
+    },
+    shops: [],
+  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: URL) => {
+      if (url.pathname === "/api/search") {
+        return Response.json({ ok: true, total: 4, leftOut: 0, cards });
+      }
+      if (url.pathname === "/api/cards/bolt-0") return Response.json({ ok: true, ...details });
+      return Response.json({ ok: true, shops: [] });
+    }),
+  );
+  const html = await render({ q: "bolt", card: "bolt-0", printing: "p0" });
+  expect(html.match(/rel="preconnect" href="https:\/\/pictures\.test"/g)).toHaveLength(1);
+  // Only the visible modal card gets high priority; hidden background tiles stay lazy and low.
+  expect(html).toContain(
+    '<link rel="preload" href="https://pictures.test/display/p0.webp" as="image" fetchPriority="high"/>',
+  );
+  expect(html.match(/fetchPriority="high"/g)).toHaveLength(1);
+  expect(html).not.toContain('loading="eager"');
+  expect(html).not.toContain('media="(min-width:');
+  expect(html.match(/loading="lazy" decoding="async" fetchPriority="low"/g)).toHaveLength(4);
+});

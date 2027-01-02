@@ -4,6 +4,7 @@ import { headersForApi, isOnThisMachine } from "./uncompressed";
 type Result = Pick<SearchCard, "name" | "cardKey" | "shops"> & {
   printing?: undefined;
   image?: undefined;
+  thumb?: undefined;
 };
 
 const samples: Result[] = [
@@ -62,9 +63,11 @@ export async function search(query: string, origin?: string, visitor?: string) {
     }
     if (response.ok && reply.ok === true && Array.isArray(reply.cards)) {
       const { total, warnings, coverage, leftOut } = reply;
+      const base = response.url || url;
+      const resolve = (href: string | undefined) => (href ? new URL(href, base).href : undefined);
       const cards = reply.cards.map((card) => {
-        const picture = card.printing.images[0]?.urls.grid;
-        return { ...card, image: picture && new URL(picture, response.url || url).href };
+        const urls = card.printing.images[0]?.urls;
+        return { ...card, image: resolve(urls?.grid), thumb: resolve(urls?.thumb) };
       });
       return { cards, total, warnings, coverage, leftOut };
     }
