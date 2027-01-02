@@ -26,10 +26,13 @@
         "https://scryfall.com/docs/terms",
         "https://scryfall.com/docs/api",
         "https://scryfall.com/docs/api/rate-limits",
-        "https://scryfall.com/docs/api/images"
+        "https://scryfall.com/docs/api/images",
+        "https://scryfall.com/docs/api/bulk-data",
+        "https://scryfall.com/docs/api/sets",
+        "https://scryfall.com/blog/new-webp-images-jpeg-deprecations-237"
       ],
-      "lastRead": "2026-12-10",
-      "whatChanged": "Nothing that changes our rules. The terms page shows no date. It still says \"You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards\". The API page still forbids a paywall and asks for added value. It still forbids covering or cropping off the artist and copyright line, and forbids altering card images. It asks for an accurate User-Agent and an Accept header on every request to api.scryfall.com. The rate limits page lists 2 a second for card search, named, random and collection, 10 a minute for manifest, and 10 a second for the rest. Scryfall sets no limit on files from *.scryfall.io, but our own limit of one request a second from the machine covers them too. A 429 locks a client out for 30 seconds. The Card Imagery page lists the JPG and PNG sizes and, beside them, the WebP thumb, grid, display, crop and art images, each marked as replacing a JPG size. It gives no date for the switch."
+      "lastRead": "2027-01-02",
+      "whatChanged": "No rule changes on the core terms, API, rate-limits, and images pages since Dec 10, 2026. They still forbid selling, offering, advertising, or trading via Scryfall, forbid paywalls, forbid altering, distorting, blurring, or watermarking card images, and forbid covering or cropping artist and copyright credits. Hard rate limits stay 2 a second for card search, named, random, and collection, 10 a minute for manifest, and 10 a second for other API endpoints, with a 30-second lockout on 429. File origins on *.scryfall.io still have no rate limit, and our own 1.25-second machine-wide turn pace still covers them too. Both /docs/terms and /docs/api added a footer notice that Scryfall does not review or approve individual projects. The Oct 14, 2026 API blog post (new-webp-images-jpeg-deprecations-237) scheduled removal of small, large, border_crop, and art_crop JPEGs after Jan 1, 2027 (renaming normal to jpeg), banned hotlinking PNGs after Jan 1, 2027 (we already use only WebP thumb, grid, and display images), extended strict custom User-Agent enforcement to scripted image downloads from cards.scryfall.io alongside api.scryfall.com, and added a non-mandatory request for large or popular apps to self-host card images synced via /cards/manifest. The sets page (/docs/api/sets) advises downloading set SVGs (icon_svg_uri) locally rather than hotlinking them, which we already do via import:set-symbols and /api/set-symbols/. The bulk data page (/docs/api/bulk-data) notes that bulk data updates every 12 to 24 hours and should not be used to power live storefront prices; we use MTGJSON and shop feeds, not Scryfall bulk prices."
     },
     {
       "source": "MTGJSON",
