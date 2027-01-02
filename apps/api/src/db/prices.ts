@@ -173,6 +173,11 @@ export async function applyPrices(
       await markSearchFactsFresh(tx, ["prices"]);
     }
   }
+  // When only price_date changed, search_publication.revision is not bumped; flush pgstat on
+  // commit so card response caches see the updated price_date immediately.
+  if (redated > 0 && added === 0 && changed === 0) {
+    await tx.execute(sql`SELECT pg_stat_force_next_flush()`);
+  }
 
   return {
     ...options.reading,
@@ -414,6 +419,13 @@ export function joinableFinishMarketPrice(
 
 export const snapshotCardPricesQuery = sql`SELECT scryfall_id AS sid, finish, price::text AS price
   FROM card_price WHERE provider = ${PROVIDER}`;
+
+export const marketPriceStatsSql: SQL = sql`concat_ws(':',
+  (SELECT relfilenode FROM pg_class WHERE oid = 'public.card_price'::regclass),
+  pg_stat_get_tuples_inserted('public.card_price'::regclass),
+  pg_stat_get_tuples_updated('public.card_price'::regclass),
+  pg_stat_get_tuples_deleted('public.card_price'::regclass)
+)`;
 
 export interface PrintingMarketPrice {
   price: string;

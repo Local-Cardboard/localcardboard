@@ -22,6 +22,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { recordShopClick } from "@/db/clicks";
 import { recordSearchChange, searchPublicationStatus } from "@/db/import-run";
 import { causeWithCode } from "@/db/query";
+import { readCardFreshness, readSearchFreshness, readShopsFreshness } from "@/db/response-cache";
 import { searchPublication } from "@/db/schema";
 import { publishedGeneration } from "@/db/search/daemon-client";
 import { search } from "@/db/search/engine";
@@ -2016,6 +2017,20 @@ describe("deploy/live/grants.sql least-privilege enforcement", { timeout: 60_000
       const gen = await publishedGeneration(database.db, performance.now() + 5_000);
       expect(gen).toMatch(/^[0-9a-f]{64}$/);
 
+      // Response-cache freshness readers run on lcb_api (pg_class, pg_database, pg_stat_get_*,
+      // search_publication, shop, shop_weekly_event, stock_arrival, card_printing_image).
+      const deadline = performance.now() + 5_000;
+      const [searchFresh, cardFresh, shopsFresh] = await Promise.all([
+        readSearchFreshness(database.db, deadline),
+        readCardFreshness(database.db, deadline),
+        readShopsFreshness(database.db, deadline),
+      ]);
+      expect(searchFresh).toMatchObject({ generation: gen });
+      expect(cardFresh).toMatchObject({ generation: gen });
+      expect(cardFresh?.cardAux.length).toBeGreaterThan(0);
+      expect(shopsFresh).toMatchObject({ generation: gen });
+      expect(shopsFresh?.shopsFp.length).toBeGreaterThan(0);
+
       await expectRefused(
         () => database.rows(sql`CREATE TEMP TABLE lcb_api_temp_denied (id int)`),
         "api CREATE TEMP TABLE",
@@ -2170,6 +2185,8 @@ describe("deploy/live/grants.sql least-privilege enforcement", { timeout: 60_000
       await database.rows(
         sql`UPDATE card_printing SET updated_at = now() WHERE scryfall_id = ${syntheticId(1)}`,
       );
+      // Non-revision-bumping importers (rulings, set-symbols, redated prices) flush pgstat on commit.
+      await database.rows(sql`SELECT pg_stat_force_next_flush()`);
 
       // Post-import search publication ack (lcb-import@.service runs publishImports() on lcb_import):
       // Drizzle's `db.insert(searchPublication).values({ id: 1, revision: 0n, fullRevision: 0n }).onConflictDoNothing()`

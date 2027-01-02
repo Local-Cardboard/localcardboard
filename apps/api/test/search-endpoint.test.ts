@@ -2,6 +2,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AbortedError, type Db } from "@/db/query";
+import * as responseCache from "@/db/response-cache";
 import * as engine from "@/db/search/engine";
 import { timedOut } from "@/db/search/refusals";
 import { answerSearch } from "@/db/search/search-endpoint";
@@ -608,14 +609,25 @@ describe("players waiting for the same search", () => {
     warnings: [],
   };
   const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  let revision = 0n;
 
   beforeEach(() => {
+    responseCache.responseCacheFor(database.db, "search").clear();
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
     vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
     vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
+    revision += 1n;
+    const currentRevision = revision;
+    vi.spyOn(responseCache, "readSearchFreshness").mockResolvedValue({
+      filenode: "1001",
+      revision: currentRevision,
+      generation: "ab".repeat(32),
+      today: "2026-11-04",
+    });
   });
 
   afterEach(() => {
+    responseCache.responseCacheFor(database.db, "search").clear();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.useRealTimers();
@@ -629,7 +641,7 @@ describe("players waiting for the same search", () => {
     vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, asked, ms, admit) => {
       const full = admit?.();
       if (full !== undefined) return full;
-      if (asked.text !== "held") return read(ms);
+      if (!asked.text.startsWith("held")) return read(ms);
       await delay(400);
       return empty;
     });
@@ -639,7 +651,7 @@ describe("players waiting for the same search", () => {
         late,
         at: performance.now(),
       }));
-    const held = Array.from({ length: 4 }, () => ask("held"));
+    const held = Array.from({ length: 4 }, (_, i) => ask(`held-${i}`));
     const first = ask("bolt", firstSignal);
     await vi.advanceTimersByTimeAsync(300);
     const replies = Promise.allSettled([first, ask("bolt", secondSignal)]);
@@ -665,6 +677,10 @@ describe("players waiting for the same search", () => {
       { status: "fulfilled", value: { at: 1_000, late: true, body: { refusal: "too-slow" } } },
       { status: "fulfilled", value: { at: 1_100, late: false, body: { ok: true } } },
     ]);
+    // Result is now cached for subsequent callers at the same revision.
+    const cached = await get({ q: "bolt" }, database.db, 1_000);
+    expect(cached.status).toBe(200);
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   // With a search on Postgres, 4 searches may run. Without one, 24 may.
@@ -677,7 +693,7 @@ describe("players waiting for the same search", () => {
       return empty;
     });
     const inTurn = ["one", "two", "three", "postgres", "next", "last"];
-    const answers = inTurn.map((q) => get({ q }));
+    const answers = inTurn.map((q) => get({ q }, database.db));
     try {
       await vi.advanceTimersByTimeAsync(99);
       expect(started).toEqual(inTurn.slice(0, 4));
@@ -707,7 +723,7 @@ describe("players waiting for the same search", () => {
     const answers: Promise<unknown>[] = [];
     try {
       for (const page of pages) {
-        answers.push(get({ q: "bolt", page: String(page) }));
+        answers.push(get({ q: "bolt", page: String(page) }, database.db));
         // The first four take Postgres's places together, so they end together.
         if (page >= 4) await vi.advanceTimersByTimeAsync(1);
       }
@@ -729,7 +745,8 @@ describe("players waiting for the same search", () => {
       return empty;
     });
     const answers: ReturnType<typeof get>[] = [];
-    const arrive = () => answers.push(get({ q: "bolt", page: String(answers.length + 1) }));
+    const arrive = () =>
+      answers.push(get({ q: "bolt", page: String(answers.length + 1) }, database.db));
     try {
       // Four read from Postgres until 502 ms, and 480 wait.
       for (let k = 0; k < 24; k++) arrive();
@@ -824,7 +841,7 @@ describe("players waiting for the same search", () => {
       async (_, asked, _ms, admit, signal) => {
         const full = admit?.();
         if (full !== undefined) return full;
-        if (asked.text === "held") {
+        if (asked.text.startsWith("held")) {
           await delay(200);
           return empty;
         }
@@ -833,7 +850,7 @@ describe("players waiting for the same search", () => {
         return empty;
       },
     );
-    const held = Array.from({ length: 4 }, () => get({ q: "held" }));
+    const held = Array.from({ length: 4 }, (_, i) => get({ q: `held-${i}` }, database.db));
     const first = new AbortController();
     const second = new AbortController();
     const pendingFirst = get({ q: "bolt" }, database.db, 1_000, first.signal);
@@ -851,5 +868,122 @@ describe("players waiting for the same search", () => {
     await Promise.all(held);
     expect((await pendingFirst).status).toBe(499);
     expect((await pendingSecond).status).toBe(499);
+  });
+
+  it("does not let one visitor's admission queue block an unrelated visitor on the same uncached search", async () => {
+    vi.stubEnv("LCB_SEARCH_CLIENT_SOURCE", "cloudflare-tunnel");
+    const visitorA = "192.0.2.10";
+    const visitorB = "2001:db8::10";
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { text }) => {
+      await delay(text === "o:/busy/" ? 4_500 : 1_150);
+      return empty;
+    });
+    const askAs = (q: string, ip: string) =>
+      answerSearch(
+        database.db,
+        new Request(searchRequest({ q }), { headers: { "CF-Connecting-IP": ip } }),
+      ).then(({ response }) => ({ status: response.status, at: performance.now() }));
+
+    // Visitor A occupies its single long-search slot for 4.5 s.
+    const aBusy = askAs("o:/busy/", visitorA);
+    await vi.advanceTimersByTimeAsync(10);
+    // Visitor A queues behind its own long-search slot for o:/damage/, then Visitor B asks for the same search.
+    const aSame = askAs("o:/damage/", visitorA);
+    await vi.advanceTimersByTimeAsync(10);
+    const bSame = askAs("o:/damage/", visitorB);
+
+    await vi.advanceTimersByTimeAsync(1_200);
+    // Visitor B must succeed immediately in ~1.15 s without inheriting Visitor A's 4 s admission wait.
+    expect(await bSame).toMatchObject({ status: 200, at: 1_170 });
+
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect((await aBusy).status).toBe(200);
+    // Visitor A times out waiting for its own 4 s admission limit.
+    expect((await aSame).status).toBe(503);
+  });
+
+  it("preserves FIFO admission when an earlier request's freshness read finishes late (FullLineKeepsTheFirst)", async () => {
+    const currentRevision = revision;
+    let delayNextFreshness = false;
+    vi.spyOn(responseCache, "readSearchFreshness").mockImplementation(async () => {
+      if (delayNextFreshness) {
+        delayNextFreshness = false;
+        await delay(55);
+      }
+      return {
+        filenode: "1001",
+        revision: currentRevision,
+        generation: "ab".repeat(32),
+        today: "2026-11-04",
+      };
+    });
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { text }, _ms, admit) => {
+      const full = admit?.();
+      if (full !== undefined) return full;
+      await delay(text.startsWith("active-") ? 500 : 1);
+      return empty;
+    });
+
+    // Occupy 4 active Postgres slots and 479 waiting places (480 max waiting).
+    const active = Array.from({ length: 4 }, (_, i) => get({ q: `active-${i}` }, database.db));
+    await vi.advanceTimersByTimeAsync(1);
+    const queued = Array.from({ length: 479 }, (_, i) => get({ q: `queued-${i}` }, database.db));
+    await vi.advanceTimersByTimeAsync(1);
+
+    // Earlier request's freshness read is delayed by 55 ms; later request finishes freshness immediately.
+    delayNextFreshness = true;
+    const earlier = get({ q: "earlier-last-place" }, database.db);
+    await vi.advanceTimersByTimeAsync(1);
+    const later = get({ q: "later-overflow" }, database.db);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect((await earlier).status).toBe(200);
+    expect((await later).status).toBe(503);
+    expect((await Promise.all(active)).every((r) => r.status === 200)).toBe(true);
+    expect((await Promise.all(queued)).every((r) => r.status === 200)).toBe(true);
+  });
+
+  it("does not share an in-flight search across a publication filenode reset", async () => {
+    let filenode = "1001";
+    const currentRevision = revision;
+    vi.spyOn(responseCache, "readSearchFreshness").mockImplementation(async () => ({
+      filenode,
+      revision: currentRevision,
+      generation: "ab".repeat(32),
+      today: "2026-11-04",
+    }));
+
+    let releaseFirst!: () => void;
+    let calls = 0;
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async () => {
+      const call = ++calls;
+      if (call === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+        return { ...empty, total: 11 };
+      }
+      return { ...empty, total: 22 };
+    });
+
+    // Request 1 starts on filenode 1001 and stays in flight.
+    const first = get({ q: "reset-target" }, database.db);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calls).toBe(1);
+
+    // Publication table is truncated: new filenode 2002 with the SAME revision and generation.
+    filenode = "2002";
+    const second = await get({ q: "reset-target" }, database.db);
+    expect(calls).toBe(2);
+    expect(second.body).toMatchObject({ ok: true, total: 22 });
+
+    // Completing the pre-reset flight must not overwrite filenode 2002's cache entry.
+    releaseFirst();
+    expect((await first).body).toMatchObject({ ok: true, total: 11 });
+
+    // Subsequent lookup on filenode 2002 still sees post-reset cached result (total: 22).
+    const third = await get({ q: "reset-target" }, database.db);
+    expect(calls).toBe(2);
+    expect(third.body).toMatchObject({ ok: true, total: 22 });
   });
 });

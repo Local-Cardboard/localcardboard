@@ -1060,3 +1060,15 @@ export const stockArrivals = {
     return shops.map((found) => ({ ...found, noStockYet: !arrived.has(found.slug) }));
   },
 };
+
+export const stockArrivalsFingerprint: SQL = sql`(
+  SELECT count(*)::text || ':' || coalesce(bit_xor(hashtextextended(ctid::text || ':' || xmin::text, 0)), 0)::text
+  FROM ${stockArrival}
+)`;
+
+export const listingsStatsSql: SQL = sql`concat_ws(':',
+  (SELECT relfilenode FROM pg_class WHERE oid = 'public.stock_line'::regclass),
+  pg_stat_get_tuples_inserted('public.stock_line'::regclass),
+  pg_stat_get_tuples_updated('public.stock_line'::regclass),
+  pg_stat_get_tuples_deleted('public.stock_line'::regclass)
+)`;

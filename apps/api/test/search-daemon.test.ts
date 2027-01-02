@@ -1293,8 +1293,15 @@ describe.skipIf(daemonAvailability.skip)(
     });
 
     it("allows a larger burst on the daemon than on Postgres", async () => {
-      const ask = () =>
-        answerSearch(database.db, new Request("http://127.0.0.1/api/search?q=sol+ring"));
+      // Use distinct uncached queries so this verifies the 24-vs-4 active slot limits rather
+      // than singleflight/response-cache coalescing of identical queries.
+      const ask = (_: unknown, i: number) =>
+        answerSearch(
+          database.db,
+          new Request(
+            `http://127.0.0.1/api/search?q=${encodeURIComponent(`sol ring mv<=${i + 1}`)}`,
+          ),
+        );
       const burst = () => Promise.all(Array.from({ length: 25 }, ask));
       const onDaemon = await burst();
       const onPostgres = await fromPostgres(burst);

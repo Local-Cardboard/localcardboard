@@ -112,6 +112,9 @@ export async function saveSetSymbols(tx: Db): Promise<{ added: number; changed: 
   // Inside a transaction, callers invalidate after commit (see importSetSymbols) so concurrent
   // readers seeing pre-commit rows cannot populate the new generation with stale SVGs.
   if (!is(tx, PgAsyncTransaction) && (added > 0 || changed > 0)) invalidateSetSymbolCache();
+  if (added > 0 || changed > 0) {
+    await tx.execute(sql`SELECT pg_stat_force_next_flush()`);
+  }
   return { added, changed };
 }
 

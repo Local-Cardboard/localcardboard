@@ -14,6 +14,10 @@ export class RequestLine {
     return this.active === 0 && this.waiting.size === 0;
   }
 
+  get waitingCount() {
+    return this.waiting.size;
+  }
+
   full(limit: number) {
     return this.active >= limit;
   }

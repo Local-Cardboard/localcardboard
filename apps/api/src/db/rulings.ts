@@ -97,5 +97,8 @@ export async function applyRulings(
         ON CONFLICT (oracle_id) DO NOTHING
         RETURNING 1`,
   );
+  if (cardsAdded > 0 || cardsChanged > 0 || cardsRemoved > 0) {
+    await tx.execute(sql`SELECT pg_stat_force_next_flush()`);
+  }
   return { cards, cardsAdded, cardsChanged, cardsRemoved, ...letThroughCounts(brakeOverridden) };
 }
