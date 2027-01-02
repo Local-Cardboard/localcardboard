@@ -1811,6 +1811,229 @@ describe("dev card asset server", () => {
     }
   });
 
+  it("enforces per-caller DB lookup deadlines from queue entry without doubling wait time or canceling fresher callers", async () => {
+    const imgBytes = webp("deadline-budget");
+    const url = `http://127.0.0.1:3011/images/${MECHTITAN_ID}/0/grid.webp`;
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const realTransaction = database.db.transaction.bind(database.db);
+
+    try {
+      // Scenario 1: queued caller expires independently while active batch is stalled;
+      // a later queued caller with remaining budget succeeds once active completes.
+      {
+        const handle = makeHandler(async () => webpResponse(imgBytes), undefined, {
+          imageDbTimeoutMs: 150,
+        });
+        const warm = await handle(new Request(url));
+        expect(warm.status).toBe(200);
+        const etag = warm.headers.get("ETag")!;
+
+        const { promise: activeStarted, resolve: notifyActiveStarted } = deferred<void>();
+        const { promise: releaseActive, resolve: finishActive } = deferred<void>();
+        let txCalls = 0;
+        const txSpy = vi.spyOn(database.db, "transaction").mockImplementation((async (
+          ...args: Parameters<Db["transaction"]>
+        ) => {
+          const callNum = ++txCalls;
+          if (callNum === 1) {
+            notifyActiveStarted();
+            await releaseActive;
+          }
+          return realTransaction(...args);
+        }) as never);
+
+        try {
+          // Active caller (budget 150ms) stalls in DB
+          const req1 = handle(new Request(url, { headers: { "If-None-Match": etag } }));
+          await activeStarted;
+
+          // Queued caller 2 arrives at t≈10ms (expires at ~160ms while req1 is still held)
+          await new Promise((r) => setTimeout(r, 10));
+          const req2Started = performance.now();
+          const req2 = handle(new Request(url, { headers: { "If-None-Match": etag } }));
+
+          // Queued caller 3 arrives later at t≈120ms (deadline ~270ms -> ~110ms left after req2 expires)
+          await new Promise((r) => setTimeout(r, 110));
+          const req3 = handle(new Request(url, { headers: { "If-None-Match": etag } }));
+
+          // Both req1 and req2 expire at their own ~150ms budgets while req1's DB call is still stuck
+          const [res1, res2] = await Promise.all([req1, req2]);
+          expect(res1.status).toBe(500);
+          expect(res2.status).toBe(500);
+          expect(performance.now() - req2Started).toBeLessThan(240);
+
+          // Now release stalled DB call #1 -> req3 (still within budget) dispatches batch #2 and succeeds!
+          finishActive();
+          const res3 = await req3;
+          expect(res3.status).toBe(304);
+          expect(txCalls).toBe(2);
+        } finally {
+          finishActive();
+          txSpy.mockRestore();
+        }
+      }
+
+      // Scenario 2: two queued callers dispatch in the same batch with different remaining budgets;
+      // earlier caller expires with 500 without aborting the active query for the later caller.
+      {
+        const handle = makeHandler(async () => webpResponse(imgBytes), undefined, {
+          imageDbTimeoutMs: 260,
+        });
+        const warm = await handle(new Request(url));
+        expect(warm.status).toBe(200);
+        const etag = warm.headers.get("ETag")!;
+
+        const { promise: batch1Started, resolve: notifyBatch1 } = deferred<void>();
+        const { promise: releaseBatch1, resolve: finishBatch1 } = deferred<void>();
+        const { promise: batch2Started, resolve: notifyBatch2 } = deferred<void>();
+        const { promise: releaseBatch2, resolve: finishBatch2 } = deferred<void>();
+        let txCalls = 0;
+        const txSpy = vi.spyOn(database.db, "transaction").mockImplementation((async (
+          ...args: Parameters<Db["transaction"]>
+        ) => {
+          const callNum = ++txCalls;
+          if (callNum === 1) {
+            notifyBatch1();
+            await releaseBatch1;
+          } else if (callNum === 2) {
+            notifyBatch2();
+            await releaseBatch2;
+          }
+          return realTransaction(...args);
+        }) as never);
+
+        try {
+          const req1 = handle(new Request(url, { headers: { "If-None-Match": etag } }));
+          await batch1Started;
+
+          // reqA enters queue early (t≈10ms -> deadline ≈270ms)
+          await new Promise((r) => setTimeout(r, 10));
+          const reqA = handle(new Request(url, { headers: { "If-None-Match": etag } }));
+
+          // reqB enters queue 120ms later (t≈130ms -> deadline ≈390ms)
+          await new Promise((r) => setTimeout(r, 120));
+          const reqB = handle(new Request(url, { headers: { "If-None-Match": etag } }));
+
+          // Release batch 1 at t≈135ms -> reqA (~135ms left) and reqB (~255ms left) dispatch together in batch 2
+          finishBatch1();
+          expect((await req1).status).toBe(304);
+          await batch2Started;
+
+          // Let reqA expire while batch 2 is still in flight; reqB still has ~120ms left
+          const resA = await reqA;
+          expect(resA.status).toBe(500);
+
+          // Now release batch 2 -> reqB must still succeed (batch 2 was NOT aborted by reqA's timeout!)
+          finishBatch2();
+          const resB = await reqB;
+          expect(resB.status).toBe(304);
+          expect(txCalls).toBe(2);
+        } finally {
+          finishBatch1();
+          finishBatch2();
+          txSpy.mockRestore();
+        }
+      }
+
+      // Scenario 3: all queued waiters expire before active settles -> zero wasted 2nd DB query!
+      {
+        const handle = makeHandler(async () => webpResponse(imgBytes), undefined, {
+          imageDbTimeoutMs: 80,
+        });
+        const warm = await handle(new Request(url));
+        expect(warm.status).toBe(200);
+        const etag = warm.headers.get("ETag")!;
+
+        const { promise: batch1Started, resolve: notifyBatch1 } = deferred<void>();
+        const { promise: releaseBatch1, resolve: finishBatch1 } = deferred<void>();
+        let txCalls = 0;
+        const txSpy = vi.spyOn(database.db, "transaction").mockImplementation((async (
+          ...args: Parameters<Db["transaction"]>
+        ) => {
+          if (++txCalls === 1) {
+            notifyBatch1();
+            await releaseBatch1;
+          }
+          return realTransaction(...args);
+        }) as never);
+
+        try {
+          const req1 = handle(new Request(url, { headers: { "If-None-Match": etag } }));
+          await batch1Started;
+          const req2 = handle(new Request(url, { headers: { "If-None-Match": etag } }));
+
+          const [res1, res2] = await Promise.all([req1, req2]);
+          expect(res1.status).toBe(500);
+          expect(res2.status).toBe(500);
+
+          // Release stalled batch 1 -> no 2nd DB query is dispatched for expired req2
+          finishBatch1();
+          await new Promise((r) => setTimeout(r, 20));
+          expect(txCalls).toBe(1);
+        } finally {
+          finishBatch1();
+          txSpy.mockRestore();
+        }
+      }
+
+      // Scenario 4: queued caller that dispatches after waiting gets only its remaining budget,
+      // not a fresh full imageDbTimeoutMs clock.
+      {
+        const handle = makeHandler(async () => webpResponse(imgBytes), undefined, {
+          imageDbTimeoutMs: 180,
+        });
+        const warm = await handle(new Request(url));
+        expect(warm.status).toBe(200);
+        const etag = warm.headers.get("ETag")!;
+
+        const { promise: batch1Started, resolve: notifyBatch1 } = deferred<void>();
+        const { promise: releaseBatch1, resolve: finishBatch1 } = deferred<void>();
+        const { promise: batch2Started, resolve: notifyBatch2 } = deferred<void>();
+        const { promise: releaseBatch2, resolve: finishBatch2 } = deferred<void>();
+        let txCalls = 0;
+        const txSpy = vi.spyOn(database.db, "transaction").mockImplementation((async (
+          ...args: Parameters<Db["transaction"]>
+        ) => {
+          const callNum = ++txCalls;
+          if (callNum === 1) {
+            notifyBatch1();
+            await releaseBatch1;
+          } else if (callNum === 2) {
+            notifyBatch2();
+            await releaseBatch2;
+          }
+          return realTransaction(...args);
+        }) as never);
+
+        try {
+          const req1 = handle(new Request(url, { headers: { "If-None-Match": etag } }));
+          await batch1Started;
+
+          const req2EnteredAt = performance.now();
+          const req2 = handle(new Request(url, { headers: { "If-None-Match": etag } }));
+
+          // Hold batch 1 for 100ms, then release so batch 2 dispatches with ~80ms remaining
+          await new Promise((r) => setTimeout(r, 100));
+          finishBatch1();
+          expect((await req1).status).toBe(304);
+          await batch2Started;
+
+          // Batch 2 stays stalled -> req2 must time out at ~180ms total (NOT 100 + 180 = 280ms!)
+          const res2 = await req2;
+          expect(res2.status).toBe(500);
+          expect(performance.now() - req2EnteredAt).toBeLessThan(250);
+          expect(txCalls).toBe(2);
+        } finally {
+          finishBatch1();
+          finishBatch2();
+          txSpy.mockRestore();
+        }
+      }
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
   it("serves RAM hits from byte-capped WebP LRU and evicts entries when the byte cap is exceeded", async () => {
     const boltBytes = webp("bolt-ram");
     const shockBytes = webp("shock-ram");

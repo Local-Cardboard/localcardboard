@@ -12,7 +12,7 @@ import {
   type StoredPrinting,
 } from "@/db/card-details";
 import { nameLettersAsRead, straightQuoteMarks } from "@/db/fold";
-import { AbortedError, isAborted, readsBefore, rows, type Db } from "@/db/query";
+import { AbortedError, DeadlineExceeded, isAborted, readsBefore, rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import { search } from "@/db/search/engine";
 import { extraPrinting } from "@/db/search/extras";
@@ -35,6 +35,7 @@ const DEFAULT_NAME_LIMIT = 1;
 const RULINGS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_RULINGS_PAGES = 10;
 const IMAGE_DB_TIMEOUT_MS = 10_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const MAX_LINK_HASH_ENTRIES = 8_192;
 const MAX_VALIDATED_DISK_ENTRIES = 4_096;
 const NO_CACHE_CONTROL = "private, no-cache";
@@ -57,6 +58,8 @@ export interface DevAssetsOptions {
   rulingsCacheDir?: string;
   /** Optional byte cap for bounded in-memory validated WebP LRU cache. Defaults to 0 (disabled). */
   imageMemoryCacheBytes?: number;
+  /** Optional per-request DB lookup deadline budget in ms. Defaults to 10_000 ms. */
+  imageDbTimeoutMs?: number;
 }
 
 export interface DirectRequest {
@@ -605,12 +608,15 @@ function extractPrintingImageMap(imageUris: unknown, faceImageUris: unknown): Pr
 async function readPrintingImageMap(
   db: Db,
   scryfallId: string,
+  deadline: number,
   signal?: AbortSignal,
 ): Promise<PrintingImageMap | null> {
   if (signal?.aborted) throw new AbortedError();
+  if (performance.now() >= deadline) throw new DeadlineExceeded();
   if (typeof (db as { select?: unknown }).select !== "function") {
     const [row] = await readPrintingRowsByIds(db, [scryfallId]);
     if (signal?.aborted) throw new AbortedError();
+    if (performance.now() >= deadline) throw new DeadlineExceeded();
     if (!row) return null;
     const map = new Map<number, FaceUrls>();
     for (const entry of printingImages(row.data)) {
@@ -618,7 +624,7 @@ async function readPrintingImageMap(
     }
     return map;
   }
-  const read = readsBefore(db, performance.now() + IMAGE_DB_TIMEOUT_MS, undefined, signal);
+  const read = readsBefore(db, deadline, undefined, signal);
   const found = await read(
     (tx) =>
       tx
@@ -1003,6 +1009,7 @@ export function createDevAssetsHandler({
   cacheDir,
   rulingsCacheDir,
   imageMemoryCacheBytes = 0,
+  imageDbTimeoutMs = IMAGE_DB_TIMEOUT_MS,
 }: DevAssetsOptions): DevAssetsHandler {
   const health = createHealth({ checks: [postgresCheck(() => db)] });
   function clientQueue() {
@@ -1084,11 +1091,13 @@ export function createDevAssetsHandler({
     imageMemoryCacheBytes > 0 ? createByteLru(imageMemoryCacheBytes) : undefined;
 
   // Strictly linearizable per-printing DB coalescer: callers never join a SELECT whose
-  // dispatch began before they arrived. Callers queued before dispatch (microtask batch
-  // or waiting behind an active query) share one fresh SELECT started after all of them arrived.
+  // dispatch began before they arrived. Each caller's deadline starts when it enters the queue
+  // and expires independently without canceling callers that still have budget left.
   interface ImageMetaWaiter {
+    deadline: number;
     resolve: (value: PrintingImageMap | null) => void;
     reject: (error: unknown) => void;
+    timer: NodeJS.Timeout | undefined;
     settled: boolean;
     signal?: AbortSignal;
     onAbort?: () => void;
@@ -1112,6 +1121,8 @@ export function createDevAssetsHandler({
   function settleMetaWaiter(waiter: ImageMetaWaiter, settle: () => void): void {
     if (waiter.settled) return;
     waiter.settled = true;
+    clearTimeout(waiter.timer);
+    waiter.timer = undefined;
     if (waiter.onAbort) waiter.signal?.removeEventListener("abort", waiter.onAbort);
     settle();
   }
@@ -1122,31 +1133,71 @@ export function createDevAssetsHandler({
     }
   }
 
+  // A caller that aborts or hits its deadline leaves immediately. Other callers keep waiting.
+  function leaveMetaBatch(
+    scryfallId: string,
+    slot: ImageMetaSlot,
+    waiter: ImageMetaWaiter,
+    error: Error,
+  ): void {
+    if (waiter.settled) return;
+    slot.waiting.delete(waiter);
+    settleMetaWaiter(waiter, () => waiter.reject(error));
+    const { batch } = waiter;
+    if (batch) {
+      if (--batch.remaining === 0) batch.controller.abort();
+    } else {
+      pruneMetaSlot(scryfallId, slot);
+    }
+  }
+
   function dispatchMetaSlot(scryfallId: string, slot: ImageMetaSlot): void {
     if (slot.active || slot.waiting.size === 0) {
       pruneMetaSlot(scryfallId, slot);
       return;
     }
-    const waiters = Array.from(slot.waiting);
-    slot.waiting.clear();
+    const now = performance.now();
+    const live: ImageMetaWaiter[] = [];
+    let maxDeadline = -Infinity;
+    for (const waiter of slot.waiting) {
+      slot.waiting.delete(waiter);
+      if (waiter.settled) continue;
+      if (now >= waiter.deadline) {
+        settleMetaWaiter(waiter, () => waiter.reject(new DeadlineExceeded()));
+      } else {
+        live.push(waiter);
+        if (waiter.deadline > maxDeadline) maxDeadline = waiter.deadline;
+      }
+    }
+    if (live.length === 0) {
+      pruneMetaSlot(scryfallId, slot);
+      return;
+    }
     const controller = new AbortController();
     const batch: ImageMetaBatch = {
       controller,
-      remaining: waiters.length,
-      waiters,
+      remaining: live.length,
+      waiters: live,
     };
-    for (const waiter of waiters) waiter.batch = batch;
+    for (const waiter of live) waiter.batch = batch;
     slot.active = batch;
 
-    void readPrintingImageMap(db, scryfallId, controller.signal)
+    void readPrintingImageMap(db, scryfallId, maxDeadline, controller.signal)
       .then(
         (value) => {
+          const finishedAt = performance.now();
           for (const waiter of batch.waiters) {
-            settleMetaWaiter(waiter, () => waiter.resolve(value));
+            if (waiter.settled) continue;
+            if (finishedAt >= waiter.deadline) {
+              settleMetaWaiter(waiter, () => waiter.reject(new DeadlineExceeded()));
+            } else {
+              settleMetaWaiter(waiter, () => waiter.resolve(value));
+            }
           }
         },
         (error: unknown) => {
           for (const waiter of batch.waiters) {
+            if (waiter.settled) continue;
             settleMetaWaiter(waiter, () => waiter.reject(error));
           }
         },
@@ -1170,6 +1221,10 @@ export function createDevAssetsHandler({
     signal?: AbortSignal,
   ): Promise<PrintingImageMap | null> {
     if (signal?.aborted) return Promise.reject(new AbortedError());
+    const now = performance.now();
+    const deadline = now + imageDbTimeoutMs;
+    const leftMs = deadline - now;
+    if (!(leftMs > 0)) return Promise.reject(new DeadlineExceeded());
 
     let slot = pendingImageMeta.get(scryfallId);
     if (!slot) {
@@ -1180,25 +1235,21 @@ export function createDevAssetsHandler({
 
     return new Promise<PrintingImageMap | null>((resolve, reject) => {
       const waiter: ImageMetaWaiter = {
+        deadline,
         resolve,
         reject,
+        timer: undefined,
         settled: false,
         signal,
       };
+      if (Number.isFinite(leftMs)) {
+        waiter.timer = setTimeout(
+          () => leaveMetaBatch(scryfallId, activeSlot, waiter, new DeadlineExceeded()),
+          Math.min(Math.ceil(leftMs), MAX_TIMEOUT_MS),
+        );
+      }
       if (signal) {
-        const onAbort = () => {
-          if (waiter.settled) return;
-          if (waiter.batch) {
-            waiter.batch.remaining--;
-            if (waiter.batch.remaining === 0) {
-              waiter.batch.controller.abort();
-            }
-          } else {
-            activeSlot.waiting.delete(waiter);
-            pruneMetaSlot(scryfallId, activeSlot);
-          }
-          settleMetaWaiter(waiter, () => waiter.reject(new AbortedError()));
-        };
+        const onAbort = () => leaveMetaBatch(scryfallId, activeSlot, waiter, new AbortedError());
         waiter.onAbort = onAbort;
         signal.addEventListener("abort", onAbort, { once: true });
       }
