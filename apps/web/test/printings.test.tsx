@@ -32,7 +32,8 @@ vi.mock("@base-ui/react/popover", async () => {
   };
   const Portal = ({ children }: Props) => use(PopoverState).open && children;
   const Plain = ({ children }: Props) => children;
-  return { Popover: { Root, Trigger, Portal, Positioner: Plain, Popup: Plain } };
+  const Popup = (props: Props & Record<string, unknown>) => createElement("div", props);
+  return { Popover: { Root, Trigger, Portal, Positioner: Plain, Popup } };
 });
 
 const printing = (id: string, changed: Partial<ModalPrinting> = {}): ModalPrinting => ({
@@ -312,9 +313,15 @@ it("virtualizes an 881-printing grid and supports scroll, arrow keys, filtering,
   listbox().scrollTop = 600 * 152;
   listbox().props.onScroll!();
   await view.wait();
-  expect(options().length).toBeGreaterThan(0);
-  expect(options().length).toBeLessThan(60);
-  expect(Number(options()[0]!.getAttribute("aria-posinset"))).toBeGreaterThan(500);
+  const visualOptions = () =>
+    options().filter((one) => !one.getAttribute("class")?.includes("sr-only"));
+  expect(visualOptions().length).toBeGreaterThan(0);
+  expect(visualOptions().length).toBeLessThan(60);
+  expect(thumbImgs().length).toBe(visualOptions().length);
+  expect(Number(visualOptions()[0]!.getAttribute("aria-posinset"))).toBeGreaterThan(500);
+  // The off-window active option stays announced in the accessibility tree to match Enter.
+  expect(input().getAttribute("aria-activedescendant")).toBe(afterRight);
+  expect(options().filter((one) => one.getAttribute("id") === afterRight)).toHaveLength(1);
 
   // Filtering finds the distant item and resets scroll; clearing stays bounded instead of mounting 881.
   const setSearch = async (value: string) => {
@@ -369,4 +376,199 @@ it("preserves scroll position in None reported when late-arriving in-stock print
     .filter((one) => one.getAttribute("role") === "option")
     .map((one) => one.getAttribute("aria-label") ?? "");
   expect(labels.some((text) => text.includes("None reported"))).toBe(true);
+});
+
+it("keeps the virtual window synced at the scrolled offset when a short list grows past WINDOW_MIN", async () => {
+  // Start with 20 printings (<= WINDOW_MIN, unwindowed) while more pages are still loading.
+  const initial = many(20);
+  const view = await mount(initial, { more: true });
+  await view.open();
+
+  const listbox = () => view.page.all().find((one) => one.getAttribute("role") === "listbox")!;
+  const visualOptions = () =>
+    view.page
+      .all()
+      .filter(
+        (one) =>
+          one.getAttribute("role") === "option" && !one.getAttribute("class")?.includes("sr-only"),
+      );
+
+  // Unwindowed initially: all 20 options are mounted without aria-setsize.
+  expect(visualOptions()).toHaveLength(20);
+  expect(visualOptions()[0]!.getAttribute("aria-setsize")).toBeNull();
+
+  // Scroll near the bottom of the 20-item list (1 col in tiny-browser, rowHeight 152 -> ~2700px).
+  listbox().scrollTop = 18 * 152;
+  listbox().props.onScroll!();
+  await view.wait();
+
+  // A later page pushes the match count past 24, turning virtualization on while scrolled down.
+  await view.update({ printings: many(60), more: false, moreFailed: false });
+
+  const positions = visualOptions().map((one) => Number(one.getAttribute("aria-posinset")));
+  expect(visualOptions().length).toBeLessThan(30);
+  expect(visualOptions()[0]!.getAttribute("aria-setsize")).toBe("60");
+  // The rendered window must cover the player's scrolled row (18-19), not reset to row 1.
+  expect(positions).toContain(19);
+  expect(positions[0]!).toBeGreaterThan(10);
+});
+
+it("keeps aria-activedescendant mounted accessibly and aligned with Enter when scrolled past overscan", async () => {
+  const list = Array.from({ length: 120 }, (_, at) =>
+    printing(`p-${at + 1}`, {
+      shopCount: at < 60 ? 1 : 0,
+      setName: `Set ${at + 1}`,
+      thumbnail: `https://img.test/thumb/p-${at + 1}.webp`,
+    }),
+  );
+  const view = await mount(list);
+  await view.open();
+
+  const listbox = () => view.page.all().find((one) => one.getAttribute("role") === "listbox")!;
+  const input = () => view.page.all().find(({ tagName }) => tagName === "INPUT")!;
+  const allOptions = () => view.page.all().filter((one) => one.getAttribute("role") === "option");
+  const key = async (name: string) => {
+    const event = {
+      key: name,
+      nativeEvent: { isComposing: false },
+      target: input(),
+      currentTarget: input(),
+      preventDefault: vi.fn(),
+    };
+    (input().props.onKeyDown as unknown as (e: typeof event) => void)(event);
+    await view.wait();
+  };
+
+  // Highlight p-2 via ArrowDown.
+  await key("ArrowDown");
+  const activeId = input().getAttribute("aria-activedescendant");
+  expect(activeId).toBeTruthy();
+
+  // Wheel/touch-scroll far past overscan so p-2's visual tile unmounts.
+  listbox().scrollTop = 80 * 152;
+  listbox().props.onScroll!();
+  await view.wait();
+
+  // aria-activedescendant stays set and points to a unique accessible option matching p-2.
+  expect(input().getAttribute("aria-activedescendant")).toBe(activeId);
+  const matching = allOptions().filter((one) => one.getAttribute("id") === activeId);
+  expect(matching).toHaveLength(1);
+  expect(matching[0]!.getAttribute("class")).toContain("sr-only");
+  expect(matching[0]!.getAttribute("aria-label")).toBe("Set 2, number p-2, 1993 · 1 shop");
+  expect(matching[0]!.getAttribute("aria-posinset")).toBe("2");
+  expect(matching[0]!.getAttribute("aria-setsize")).toBe("120");
+
+  // Pressing Enter selects the exact printing announced by aria-activedescendant.
+  await key("Enter");
+  expect(view.choose).toHaveBeenCalledWith("p-2");
+});
+
+it("reveals keyboard targets (and their labels on short viewports) through an overflowing outer popup", async () => {
+  const view = await mount(many(60));
+  await view.open();
+
+  const popup = view.page.all().find((one) => one.getAttribute("data-printings") !== null)!;
+  const listbox = view.page.all().find((one) => one.getAttribute("role") === "listbox")!;
+  const input = view.page.all().find(({ tagName }) => tagName === "INPUT")!;
+
+  // Simulate a short viewport where [data-printings] itself overflows and clips the 6rem listbox.
+  Object.assign(popup, { clientHeight: 140, scrollHeight: 260 });
+  listbox.clientHeight = 96;
+
+  const revealed: { attr: string; block: string }[] = [];
+  const attachDomHelpers = () => {
+    const all = view.page.all();
+    (listbox as unknown as { closest: (s: string) => unknown }).closest = (sel: string) =>
+      sel === "[data-printings]" ? popup : null;
+    (listbox as unknown as { contains: (node: unknown) => boolean }).contains = (node: unknown) =>
+      all.includes(node as (typeof all)[number]);
+    (document as unknown as { getElementById: (id: string) => unknown }).getElementById = (
+      id: string,
+    ) => all.find((one) => one.getAttribute("id") === id) ?? null;
+
+    for (const opt of all.filter((one) => one.getAttribute("role") === "option")) {
+      const parent = opt.parentNode;
+      const inGrid = parent?.getAttribute("data-options") !== null;
+      (opt as unknown as { closest: (s: string) => unknown }).closest = (sel: string) =>
+        sel === "[data-options]" && inGrid ? parent : null;
+      const labelEl = opt.all().find((one) => one.getAttribute("data-printing-label") !== null);
+      (opt as unknown as { querySelector: (s: string) => unknown }).querySelector = (sel: string) =>
+        sel === "[data-printing-label]" ? (labelEl ?? null) : null;
+      (
+        opt as unknown as { getBoundingClientRect: () => { height: number } }
+      ).getBoundingClientRect = () => ({ height: 152 });
+      (opt as unknown as { scrollIntoView: (opts: { block: string }) => void }).scrollIntoView = ({
+        block,
+      }) => revealed.push({ attr: `option:${opt.getAttribute("aria-posinset")}`, block });
+      if (labelEl) {
+        (
+          labelEl as unknown as { scrollIntoView: (opts: { block: string }) => void }
+        ).scrollIntoView = ({ block }) =>
+          revealed.push({ attr: `label:${opt.getAttribute("aria-posinset")}`, block });
+      }
+    }
+  };
+
+  attachDomHelpers();
+  const pressDown = async () => {
+    const event = {
+      key: "ArrowDown",
+      nativeEvent: { isComposing: false },
+      target: input,
+      currentTarget: input,
+      preventDefault: vi.fn(),
+    };
+    (input.props.onKeyDown as unknown as (e: typeof event) => void)(event);
+    await view.wait();
+    attachDomHelpers();
+  };
+
+  // Case 1: Tile (152px) is taller than the 96px listbox -> reveals its label through the popup.
+  await pressDown();
+  expect(revealed).toEqual([{ attr: "label:2", block: "nearest" }]);
+
+  // Case 2: Scroll far away so the next keyboard target must first mount via virtual window shift.
+  revealed.length = 0;
+  listbox.scrollTop = 45 * 152;
+  listbox.props.onScroll!();
+  await view.wait();
+  // Wire document.getElementById dynamically so the post-commit useLayoutEffect finds newly mounted tiles.
+  (document as unknown as { getElementById: (id: string) => unknown }).getElementById = (
+    id: string,
+  ) => {
+    const node = view.page.all().find((one) => one.getAttribute("id") === id) ?? null;
+    if (node) {
+      const parent = node.parentNode;
+      const inGrid = parent?.getAttribute("data-options") !== null;
+      (node as unknown as { closest: (s: string) => unknown }).closest = (sel: string) =>
+        sel === "[data-options]" && inGrid ? parent : null;
+      const labelEl = node.all().find((one) => one.getAttribute("data-printing-label") !== null);
+      (node as unknown as { querySelector: (s: string) => unknown }).querySelector = (
+        sel: string,
+      ) => (sel === "[data-printing-label]" ? (labelEl ?? null) : null);
+      (
+        node as unknown as { getBoundingClientRect: () => { height: number } }
+      ).getBoundingClientRect = () => ({ height: 152 });
+      if (labelEl) {
+        (
+          labelEl as unknown as { scrollIntoView: (opts: { block: string }) => void }
+        ).scrollIntoView = ({ block }) =>
+          revealed.push({ attr: `label:${node.getAttribute("aria-posinset")}`, block });
+      }
+    }
+    return node;
+  };
+  (listbox as unknown as { contains: (node: unknown) => boolean }).contains = (node: unknown) =>
+    view.page.all().includes(node as ReturnType<typeof view.page.all>[number]);
+
+  await pressDown();
+  expect(revealed).toEqual([{ attr: "label:3", block: "nearest" }]);
+
+  // Case 3: When tile (152px) fits in available space (180px) inside an overflowing popup, reveal the tile itself.
+  revealed.length = 0;
+  listbox.clientHeight = 200;
+  Object.assign(popup, { clientHeight: 180, scrollHeight: 320 });
+  attachDomHelpers();
+  await pressDown();
+  expect(revealed).toEqual([{ attr: "option:4", block: "nearest" }]);
 });

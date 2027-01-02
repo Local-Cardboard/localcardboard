@@ -163,6 +163,21 @@ function measureHeight(element: HTMLElement | null | undefined) {
   return rect > 0 ? rect : element.offsetHeight;
 }
 
+function findVisualOption(box: HTMLElement, id: string): HTMLElement | null {
+  if (typeof document !== "undefined" && typeof document.getElementById === "function") {
+    const element = document.getElementById(id);
+    if (element && box.contains(element) && element.closest("[data-options]")) {
+      return element;
+    }
+  }
+  if (typeof box.querySelectorAll === "function") {
+    for (const one of box.querySelectorAll<HTMLElement>('[data-options] > [role="option"]')) {
+      if (one.id === id) return one;
+    }
+  }
+  return null;
+}
+
 function itemBounds(
   sections: SectionLayout[],
   index: number,
@@ -283,7 +298,9 @@ function Choices({
       columns = Math.max(1, Math.floor(width / (MIN_COLUMN_REM * rootFont)));
     }
     const viewportHeight = height > 0 ? height : DEFAULT_VIEWPORT_HEIGHT;
-    const tileHeight = measureHeight(box.querySelector<HTMLElement>('[role="option"]'));
+    const tileHeight = measureHeight(
+      box.querySelector<HTMLElement>('[data-options] > [role="option"]'),
+    );
     const headingHeight = measureHeight(box.querySelector<HTMLElement>('[role="group"] > p'));
     setMetrics((old) => {
       const nextRow = tileHeight > 0 ? tileHeight : old.rowHeight;
@@ -322,12 +339,36 @@ function Choices({
     return () => resized.disconnect();
   }, [measure]);
 
+  const pendingReveal = useRef<{ id: string; block: "center" | "nearest" } | null>(null);
+
+  const revealInPopup = useCallback(
+    (box: HTMLElement, id: string, block: "center" | "nearest") => {
+      const popup = box.closest<HTMLElement>("[data-printings]");
+      if (!popup || !(popup.scrollHeight > popup.clientHeight)) return;
+      const option = findVisualOption(box, `${listId}-${id}`);
+      if (!option) return;
+      const available = Math.min(box.clientHeight || Infinity, popup.clientHeight || Infinity);
+      const measuredHeight = measureHeight(option);
+      const optionHeight = measuredHeight > 0 ? measuredHeight : metrics.rowHeight;
+      const target =
+        optionHeight <= available
+          ? option
+          : (option.querySelector<HTMLElement>("[data-printing-label]") ?? option);
+      if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ block });
+        scrollTopRef.current = box.scrollTop;
+      }
+    },
+    [listId, metrics.rowHeight],
+  );
+
   const scrollToIndex = useCallback(
     (index: number, block: "center" | "nearest") => {
       const box = list.current;
       if (!box) return;
       const bounds = itemBounds(layout.sections, index, metrics.columns, metrics.rowHeight);
       if (!bounds) return;
+      const targetId = shown[index]?.scryfallId;
       const viewHeight = metrics.measured
         ? metrics.viewportHeight
         : box.clientHeight || metrics.viewportHeight;
@@ -351,6 +392,7 @@ function Choices({
         box.scrollTop = nextTop;
       }
       scrollTopRef.current = nextTop;
+      let shiftedWindow = false;
       if (windowed) {
         // Only shift the virtual window if the target approaches the edge of the mounted overscan
         // buffer, avoiding DOM churn on single-row ArrowDown/ArrowUp steps.
@@ -363,18 +405,60 @@ function Choices({
         if (outOfSafeBand && nextTop !== windowScrollTopRef.current) {
           windowScrollTopRef.current = nextTop;
           setWindowScrollTop(nextTop);
+          shiftedWindow = true;
+        }
+      }
+      // On short viewports [data-printings] itself scrolls and can clip the listbox; reveal the
+      // target (or its label when taller than the viewport) through the outer popup too.
+      if (targetId) {
+        const popup = box.closest<HTMLElement>("[data-printings]");
+        if (popup && popup.scrollHeight > popup.clientHeight) {
+          if (!shiftedWindow && findVisualOption(box, `${listId}-${targetId}`)) {
+            revealInPopup(box, targetId, block);
+          } else {
+            pendingReveal.current = { id: targetId, block };
+          }
         }
       }
     },
     [
       layout,
+      listId,
       metrics.columns,
       metrics.measured,
       metrics.rowHeight,
       metrics.viewportHeight,
+      revealInPopup,
+      shown,
       windowed,
     ],
   );
+
+  // Flush any deferred outer-popup reveal once React mounts the shifted target row.
+  useLayoutEffect(() => {
+    const pending = pendingReveal.current;
+    const box = list.current;
+    if (!pending || !box) return;
+    pendingReveal.current = null;
+    revealInPopup(box, pending.id, pending.block);
+  }, [windowScrollTop, highlightedId, revealInPopup]);
+
+  // Seed the virtual window from the real scrollTop if virtualization turns on after scrolling
+  // an initially short filtered list past the top.
+  const wasWindowed = useRef(windowed);
+  useLayoutEffect(() => {
+    const enteredWindow = windowed && !wasWindowed.current;
+    wasWindowed.current = windowed;
+    if (!enteredWindow) return;
+    const box = list.current;
+    if (!box) return;
+    const top = box.scrollTop;
+    scrollTopRef.current = top;
+    if (top !== windowScrollTopRef.current) {
+      windowScrollTopRef.current = top;
+      setWindowScrollTop(top);
+    }
+  }, [windowed]);
 
   // Center the selected printing once when the list opens (and refine once layout is measured).
   const centeredAt = useRef<"none" | "fallback" | "measured">("none");
@@ -439,11 +523,11 @@ function Choices({
     if (!box) return;
     const nextTop = box.scrollTop;
     scrollTopRef.current = nextTop;
-    if (!windowed) return;
     const viewHeight = box.clientHeight || metrics.viewportHeight;
     const atEdge = nextTop === 0 || nextTop + viewHeight >= layout.totalHeight - 1;
     // Wait until scrolled past 1.25 rows before shifting the window so OVERSCAN_ROWS (2 rows)
     // absorbs single-row steps without re-mounting tiles while still keeping >= 0.75 row buffer.
+    // Keep syncing even before virtualization turns on so growing past WINDOW_MIN starts in place.
     if (
       (atEdge && nextTop !== windowScrollTopRef.current) ||
       Math.abs(nextTop - windowScrollTopRef.current) >= metrics.rowHeight * 1.25
@@ -505,7 +589,6 @@ function Choices({
   const bandTop = effectiveScrollTop - OVERSCAN_ROWS * metrics.rowHeight;
   const bandBottom =
     effectiveScrollTop + metrics.viewportHeight + OVERSCAN_ROWS * metrics.rowHeight;
-  let highlightedMounted = false;
   const renderedSections = layout.sections.map((section) => {
     let startRow = 0;
     let endRow = section.rows;
@@ -525,13 +608,12 @@ function Choices({
     const sliceStart = startRow * metrics.columns;
     const sliceEnd = Math.min(section.items.length, endRow * metrics.columns);
     const visibleItems = windowed ? section.items.slice(sliceStart, sliceEnd) : section.items;
-    if (
-      highlighted &&
-      at >= section.startIndex + sliceStart &&
-      at < section.startIndex + sliceEnd
-    ) {
-      highlightedMounted = true;
-    }
+    const highlightedInSection = Boolean(
+      highlighted && at >= section.startIndex && at < section.startIndex + section.items.length,
+    );
+    const highlightedInSlice = Boolean(
+      highlighted && at >= section.startIndex + sliceStart && at < section.startIndex + sliceEnd,
+    );
     const gridStyle: CSSProperties = {
       ...(metrics.measured && {
         gridTemplateColumns: `repeat(${metrics.columns}, minmax(0, 1fr))`,
@@ -541,11 +623,16 @@ function Choices({
         paddingBottom: (section.rows - endRow) * metrics.rowHeight,
       }),
     };
-    return { section, sliceStart, visibleItems, gridStyle };
+    return {
+      section,
+      sliceStart,
+      visibleItems,
+      gridStyle,
+      offscreenHighlight: highlightedInSection && !highlightedInSlice,
+    };
   });
 
-  const activeDescendant =
-    highlighted && highlightedMounted ? optionId(highlighted.scryfallId) : undefined;
+  const activeDescendant = highlighted ? optionId(highlighted.scryfallId) : undefined;
 
   return (
     <div data-choices="">
@@ -579,37 +666,52 @@ function Choices({
         tabIndex={searchable ? -1 : 0}
         aria-activedescendant={searchable ? undefined : activeDescendant}
       >
-        {renderedSections.map(({ section, sliceStart, visibleItems, gridStyle }) => (
-          <div
-            key={section.title}
-            role="group"
-            aria-label={section.title}
-            data-rest={section.isRest || undefined}
-          >
-            <p>
-              {section.title} ({section.items.length})
-            </p>
-            <div data-options="" style={gridStyle}>
-              {visibleItems.map((one, offset) => {
-                const index = section.startIndex + sliceStart + offset;
-                return (
-                  <Tile
-                    key={one.scryfallId}
-                    printing={one}
-                    id={optionId(one.scryfallId)}
-                    highlighted={one === highlighted}
-                    selected={one.scryfallId === printing}
-                    posInSet={windowed ? index + 1 : undefined}
-                    setSize={windowed ? (more ? -1 : shown.length) : undefined}
-                    onHighlight={setMarked}
-                    onPress={press}
-                    onReach={reach}
-                  />
-                );
-              })}
+        {renderedSections.map(
+          ({ section, sliceStart, visibleItems, gridStyle, offscreenHighlight }) => (
+            <div
+              key={section.title}
+              role="group"
+              aria-label={section.title}
+              data-rest={section.isRest || undefined}
+            >
+              <p>
+                {section.title} ({section.items.length})
+              </p>
+              <div data-options="" style={gridStyle}>
+                {visibleItems.map((one, offset) => {
+                  const index = section.startIndex + sliceStart + offset;
+                  return (
+                    <Tile
+                      key={one.scryfallId}
+                      printing={one}
+                      id={optionId(one.scryfallId)}
+                      highlighted={one === highlighted}
+                      selected={one.scryfallId === printing}
+                      posInSet={windowed ? index + 1 : undefined}
+                      setSize={windowed ? (more ? -1 : shown.length) : undefined}
+                      onHighlight={setMarked}
+                      onPress={press}
+                      onReach={reach}
+                    />
+                  );
+                })}
+              </div>
+              {offscreenHighlight && highlighted && (
+                <div
+                  id={optionId(highlighted.scryfallId)}
+                  role="option"
+                  className="sr-only"
+                  style={{ top: 0, left: 0, padding: 0, pointerEvents: "none" }}
+                  aria-selected={highlighted.scryfallId === printing}
+                  aria-posinset={windowed ? at + 1 : undefined}
+                  aria-setsize={windowed ? (more ? -1 : shown.length) : undefined}
+                  aria-label={spoken(highlighted)}
+                  tabIndex={-1}
+                />
+              )}
             </div>
-          </div>
-        ))}
+          ),
+        )}
       </div>
       {highlighted && (
         <Caption of={highlighted} onChoose={() => onChoose(highlighted.scryfallId)} />
