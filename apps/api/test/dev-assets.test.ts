@@ -1396,13 +1396,19 @@ describe("dev card asset server", () => {
     expect(await coldHead.text()).toBe("");
     expect(fetches).toBe(1);
 
-    // Warm HEAD uses stat() only: zero readFile calls
+    // Warm HEAD uses stat() only: zero readFile or open calls
     const realReadFile = fsPromises.readFile;
+    const realOpen = fsPromises.open;
     let reads = 0;
+    let opens = 0;
     Object.assign(fsPromises, {
       readFile: (...args: Parameters<typeof realReadFile>) => {
         reads++;
         return realReadFile(...args);
+      },
+      open: (...args: Parameters<typeof realOpen>) => {
+        opens++;
+        return realOpen(...args);
       },
     });
     syncBuiltinESMExports();
@@ -1414,6 +1420,7 @@ describe("dev card asset server", () => {
       expect(warmHead.headers.get("X-Image-Cache")).toBe("hit");
       expect(await warmHead.text()).toBe("");
       expect(reads).toBe(0);
+      expect(opens).toBe(0);
       expect(fetches).toBe(1);
 
       // Conditional HEAD returns 304 without reading file
@@ -1426,8 +1433,9 @@ describe("dev card asset server", () => {
       expect(condHead.status).toBe(304);
       expect(await condHead.text()).toBe("");
       expect(reads).toBe(0);
+      expect(opens).toBe(0);
     } finally {
-      Object.assign(fsPromises, { readFile: realReadFile });
+      Object.assign(fsPromises, { readFile: realReadFile, open: realOpen });
       syncBuiltinESMExports();
     }
   });
@@ -1471,6 +1479,134 @@ describe("dev card asset server", () => {
     expect(head2.headers.get("X-Image-Cache")).toBe("miss");
     expect(await head2.text()).toBe("");
     expect(fetches).toBe(2);
+    expect(await fsPromises.readFile(cacheFile)).toEqual(fullImage);
+  });
+
+  it("does not trust a same-size corrupt replacement swapped during disk read or atomic write on HEAD", async () => {
+    const fullImage = webp("valid-webp");
+    const boltImage = webp("other-webp");
+    expect(fullImage.byteLength).toBe(48);
+    expect(boltImage.byteLength).toBe(48);
+    const corruptSameSize = Buffer.alloc(48, 0x58);
+
+    const probe = makeHandler();
+    const printingRes = await probe(new Request(`http://127.0.0.1:3011/printings?id=${SHOCK_ID}`));
+    const { printings } = (await printingRes.json()) as { printings: DevPrinting[] };
+    const hash = new URL(printings[0]!.images[0]!.urls.thumb, "http://127.0.0.1").searchParams.get(
+      "v",
+    )!;
+    const cacheFile = join(cacheDir, `${SHOCK_ID}-0-thumb-${hash}.webp`);
+    const shockUrl = `http://127.0.0.1:3011/images/${SHOCK_ID}/0/thumb.webp`;
+    const boltUrl = `http://127.0.0.1:3011/images/${BOLT_M11_ID}/0/thumb.webp`;
+
+    const swapWithCorruptSameSize = async () => {
+      const tmp = `${cacheFile}.corrupt`;
+      await writeFile(tmp, corruptSameSize);
+      await fsPromises.rename(tmp, cacheFile);
+    };
+
+    // Attack A: swap cacheFile with same-size corrupt file (new inode) right after fd.readFile() finishes
+    await writeFile(cacheFile, fullImage);
+    let fetches = 0;
+    const handle = makeHandler(
+      async (input) => {
+        fetches++;
+        return webpResponse(requestedUrl(input).includes(BOLT_M11_ID) ? boltImage : fullImage);
+      },
+      undefined,
+      { imageMemoryCacheBytes: fullImage.byteLength },
+    );
+
+    const realOpen = fsPromises.open;
+    const realRename = fsPromises.rename;
+    let swappedOnRead = false;
+    Object.assign(fsPromises, {
+      open: async (...args: Parameters<typeof realOpen>) => {
+        const fh = await realOpen(...args);
+        if (args[0] === cacheFile && args[1] === "r" && !swappedOnRead) {
+          const origRead = fh.readFile.bind(fh);
+          return new Proxy(fh, {
+            get(target, prop, receiver) {
+              if (prop === "readFile") {
+                return async (...readArgs: Parameters<typeof origRead>) => {
+                  const data = await origRead(...readArgs);
+                  swappedOnRead = true;
+                  await swapWithCorruptSameSize();
+                  return data;
+                };
+              }
+              const value = Reflect.get(target, prop, receiver) as unknown;
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+        }
+        return fh;
+      },
+    });
+    syncBuiltinESMExports();
+    try {
+      // GET reads the original valid inode and populates RAM LRU, while disk is swapped to corruptSameSize
+      const firstGet = await handle(new Request(shockUrl));
+      expect(firstGet.status).toBe(200);
+      expect(firstGet.headers.get("X-Image-Cache")).toBe("hit");
+      expect(Buffer.from(await firstGet.arrayBuffer())).toEqual(fullImage);
+      expect(swappedOnRead).toBe(true);
+      expect(fetches).toBe(0);
+    } finally {
+      Object.assign(fsPromises, { open: realOpen });
+      syncBuiltinESMExports();
+    }
+
+    // Evict SHOCK from RAM LRU by fetching BOLT
+    const boltRes = await handle(new Request(boltUrl));
+    expect(boltRes.status).toBe(200);
+    expect(fetches).toBe(1);
+
+    // HEAD must detect the swapped inode, refuse stat-only 200 hit, re-download, and repair disk!
+    const headAfterReadSwap = await handle(new Request(shockUrl, { method: "HEAD" }));
+    expect(headAfterReadSwap.status).toBe(200);
+    expect(headAfterReadSwap.headers.get("X-Image-Cache")).toBe("miss");
+    expect(headAfterReadSwap.headers.get("Content-Length")).toBe("48");
+    expect(fetches).toBe(2);
+    expect(await fsPromises.readFile(cacheFile)).toEqual(fullImage);
+
+    // Attack B: swap cacheFile with same-size corrupt file right after writeAtomically's rename()
+    await rm(cacheFile);
+    // Evict SHOCK from RAM again so next GET triggers a cold download + writeAtomically
+    const boltRes2 = await handle(new Request(boltUrl));
+    expect(boltRes2.status).toBe(200);
+
+    let swappedOnWrite = false;
+    Object.assign(fsPromises, {
+      rename: async (...args: Parameters<typeof realRename>) => {
+        await realRename(...args);
+        if (args[1] === cacheFile && !swappedOnWrite) {
+          swappedOnWrite = true;
+          const tmp = `${cacheFile}.corrupt2`;
+          await writeFile(tmp, corruptSameSize);
+          await realRename(tmp, cacheFile);
+        }
+      },
+    });
+    syncBuiltinESMExports();
+    try {
+      const coldGet = await handle(new Request(shockUrl));
+      expect(coldGet.status).toBe(200);
+      expect(coldGet.headers.get("X-Image-Cache")).toBe("miss");
+      expect(swappedOnWrite).toBe(true);
+      expect(fetches).toBe(3);
+    } finally {
+      Object.assign(fsPromises, { rename: realRename });
+      syncBuiltinESMExports();
+    }
+
+    // Evict SHOCK from RAM LRU again -> HEAD must NOT trust the post-rename corrupt replacement
+    expect((await handle(new Request(boltUrl))).status).toBe(200);
+    const headAfterWriteSwap = await handle(new Request(shockUrl, { method: "HEAD" }));
+    expect(headAfterWriteSwap.status).toBe(200);
+    expect(headAfterWriteSwap.headers.get("X-Image-Cache")).toBe("miss");
+    expect(headAfterWriteSwap.headers.get("Content-Length")).toBe("48");
+    expect(fetches).toBe(4);
     expect(await fsPromises.readFile(cacheFile)).toEqual(fullImage);
   });
 

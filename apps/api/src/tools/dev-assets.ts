@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
@@ -686,14 +686,93 @@ function parseCachedRulings(bytes: Buffer): DevRuling[] | null {
   }
 }
 
-async function writeAtomically(dir: string, name: string, content: Buffer | string) {
+interface ValidatedDiskStat {
+  dev: bigint;
+  ino: bigint;
+  size: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+}
+
+function sameDiskStat(a: ValidatedDiskStat, b: ValidatedDiskStat): boolean {
+  return (
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs
+  );
+}
+
+function readBigIntStat(info: unknown): ValidatedDiskStat | null {
+  if (!info || typeof info !== "object") return null;
+  const s = info as {
+    isFile?: () => boolean;
+    dev?: unknown;
+    ino?: unknown;
+    size?: unknown;
+    mtimeNs?: unknown;
+    ctimeNs?: unknown;
+  };
+  if (
+    typeof s.isFile !== "function" ||
+    !s.isFile() ||
+    typeof s.dev !== "bigint" ||
+    typeof s.ino !== "bigint" ||
+    typeof s.size !== "bigint" ||
+    typeof s.mtimeNs !== "bigint" ||
+    typeof s.ctimeNs !== "bigint"
+  ) {
+    return null;
+  }
+  return { dev: s.dev, ino: s.ino, size: s.size, mtimeNs: s.mtimeNs, ctimeNs: s.ctimeNs };
+}
+
+async function writeAtomically(
+  dir: string,
+  name: string,
+  content: Buffer | string,
+  captureStat = false,
+): Promise<ValidatedDiskStat | null> {
   await mkdir(dir, { recursive: true });
   const tempPath = join(dir, `.${name}.${randomUUID()}.tmp`);
+  const targetPath = join(dir, name);
+  const expectedSize = BigInt(
+    typeof content === "string" ? Buffer.byteLength(content) : content.byteLength,
+  );
   try {
-    await writeFile(tempPath, content);
-    await rename(tempPath, join(dir, name));
+    if (!captureStat) {
+      await writeFile(tempPath, content);
+      await rename(tempPath, targetPath);
+      return null;
+    }
+    const handle = await open(tempPath, "wx", 0o600);
+    let written: ValidatedDiskStat | null = null;
+    try {
+      await handle.writeFile(content);
+      written = readBigIntStat(await handle.stat({ bigint: true }));
+    } finally {
+      await handle.close().catch(() => {});
+    }
+    await rename(tempPath, targetPath);
+    if (!written || written.size !== expectedSize) return null;
+    try {
+      const after = readBigIntStat(await stat(targetPath, { bigint: true }));
+      if (
+        after &&
+        after.dev === written.dev &&
+        after.ino === written.ino &&
+        after.size === expectedSize &&
+        after.mtimeNs === written.mtimeNs
+      ) {
+        return after;
+      }
+    } catch {
+      // Best-effort stat capture for HEAD fast path; never fail the download.
+    }
+    return null;
   } catch (error) {
-    await rm(tempPath, { force: true });
+    await rm(tempPath, { force: true }).catch(() => {});
     throw error;
   }
 }
@@ -704,35 +783,6 @@ interface FileCacheOptions<T> {
   parse: (bytes: Buffer) => T | null;
   serialize: (value: T) => Buffer | string;
   trackValidatedStat?: boolean;
-}
-
-interface ValidatedDiskStat {
-  size: bigint;
-  ino: bigint;
-  mtimeNs: bigint;
-  ctimeNs: bigint;
-}
-
-function readBigIntStat(info: unknown): ValidatedDiskStat | null {
-  if (!info || typeof info !== "object") return null;
-  const s = info as {
-    isFile?: () => boolean;
-    size?: unknown;
-    ino?: unknown;
-    mtimeNs?: unknown;
-    ctimeNs?: unknown;
-  };
-  if (
-    typeof s.isFile !== "function" ||
-    !s.isFile() ||
-    typeof s.size !== "bigint" ||
-    typeof s.ino !== "bigint" ||
-    typeof s.mtimeNs !== "bigint" ||
-    typeof s.ctimeNs !== "bigint"
-  ) {
-    return null;
-  }
-  return { size: s.size, ino: s.ino, mtimeNs: s.mtimeNs, ctimeNs: s.ctimeNs };
 }
 
 interface SharedOp<T> {
@@ -766,15 +816,41 @@ function fileCache<T>({
     validatedDisk.set(name, verified);
   }
 
-  async function recordValidatedDiskFile(name: string, expectedSize: number) {
-    if (!trackValidatedStat) return;
+  async function readValidatedFile(
+    name: string,
+    filePath: string,
+    signal: AbortSignal,
+  ): Promise<T | null> {
+    const handle = await open(filePath, "r");
     try {
-      const verified = readBigIntStat(await stat(join(dir, name), { bigint: true }));
-      if (verified && Number(verified.size) === expectedSize) {
-        rememberValidatedStat(name, verified);
+      if (signal.aborted) throw new AbortedError();
+      const before = readBigIntStat(await handle.stat({ bigint: true }));
+      if (signal.aborted) throw new AbortedError();
+      if (maxAgeMs !== undefined && before) {
+        if (Date.now() - Number(before.mtimeNs / 1_000_000n) >= maxAgeMs) return null;
       }
-    } catch {
-      // Stat recording is best-effort for HEAD fast path; never fail the request.
+      const bytes = await handle.readFile({ signal });
+      if (signal.aborted) throw new AbortedError();
+      const parsed = parse(bytes);
+      if (parsed === null) {
+        validatedDisk.delete(name);
+        return null;
+      }
+      const after = readBigIntStat(await handle.stat({ bigint: true }));
+      if (signal.aborted) throw new AbortedError();
+      if (
+        before &&
+        after &&
+        sameDiskStat(before, after) &&
+        before.size === BigInt(bytes.byteLength)
+      ) {
+        rememberValidatedStat(name, after);
+      } else {
+        validatedDisk.delete(name);
+      }
+      return parsed;
+    } finally {
+      await handle.close().catch(() => {});
     }
   }
 
@@ -782,6 +858,9 @@ function fileCache<T>({
     if (signal.aborted) throw new AbortedError();
     const filePath = join(dir, name);
     try {
+      if (trackValidatedStat) {
+        return await readValidatedFile(name, filePath, signal);
+      }
       if (maxAgeMs !== undefined) {
         const { mtimeMs } = await stat(filePath);
         if (signal.aborted) throw new AbortedError();
@@ -789,13 +868,7 @@ function fileCache<T>({
       }
       const bytes = await readFile(filePath, { signal });
       if (signal.aborted) throw new AbortedError();
-      const parsed = parse(bytes);
-      if (parsed !== null) {
-        await recordValidatedDiskFile(name, bytes.byteLength);
-      } else {
-        validatedDisk.delete(name);
-      }
-      return parsed;
+      return parse(bytes);
     } catch (error) {
       if (signal.aborted || isAborted(error)) throw new AbortedError();
       validatedDisk.delete(name);
@@ -815,10 +888,9 @@ function fileCache<T>({
     if (signal.aborted) throw new AbortedError();
     const serialized = serialize(value);
     try {
-      await writeAtomically(dir, name, serialized);
-      const expectedSize =
-        typeof serialized === "string" ? Buffer.byteLength(serialized) : serialized.byteLength;
-      await recordValidatedDiskFile(name, expectedSize);
+      const verified = await writeAtomically(dir, name, serialized, trackValidatedStat);
+      if (verified) rememberValidatedStat(name, verified);
+      else validatedDisk.delete(name);
     } catch (error) {
       validatedDisk.delete(name);
       console.warn(
@@ -837,13 +909,7 @@ function fileCache<T>({
     try {
       const current = readBigIntStat(await stat(filePath, { bigint: true }));
       if (signal?.aborted) throw new AbortedError();
-      if (
-        !current ||
-        current.size !== expected.size ||
-        current.ino !== expected.ino ||
-        current.mtimeNs !== expected.mtimeNs ||
-        current.ctimeNs !== expected.ctimeNs
-      ) {
+      if (!current || !sameDiskStat(current, expected)) {
         validatedDisk.delete(name);
         return null;
       }
