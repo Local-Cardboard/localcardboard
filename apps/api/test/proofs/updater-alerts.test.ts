@@ -177,11 +177,11 @@ describe.runIf(hasRealPostgres)("a run of the migrations", () => {
   it.runIf(full)(
     "is one transaction, with the history and every table in it",
     async () => {
-      // Start from the run's base: DATABASE_URL already has a worker suffix and may
-      // have no room for another. Workers use slots 1–8.
+      // Start from the run's base so the suffix fits. Vitest pool IDs are numeric,
+      // so no worker can open the migration database, even with --maxWorkers=9.
       const run = inject("testDatabase");
       if (run.kind === "pglite") throw new Error("This proof needs Postgres");
-      const url = workerDatabaseUrl(run.url, "9");
+      const url = workerDatabaseUrl(run.url, "m");
       const name = databaseName(new URL(url));
       const server = postgres(base, { max: 1, onnotice: () => {} });
       let created = false;
