@@ -136,8 +136,10 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       rateLimit.previousScryfallRequest = turn.catch(() => undefined);
       return turn;
     }
+    let started = false;
     const run = rateLimit.previousScryfallRequest.then(async () => {
       if (signal.aborted) return undefined;
+      started = true;
       const response = await send(url, headers, answers, 0, signal);
       if (signal.aborted) {
         await response.body?.cancel().catch(() => {});
@@ -146,7 +148,22 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       return response;
     });
     rateLimit.previousScryfallRequest = run.catch(() => undefined);
-    const response = await awaitWithAbort(run, signal);
+    const response = await new Promise<Response | undefined>((resolve, reject) => {
+      const onAbort = () => {
+        if (!started) reject(abortError(signal));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      run.then(
+        (value) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        },
+        (error: unknown) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      );
+    });
     if (signal.aborted) {
       await response?.body?.cancel().catch(() => {});
       throw abortError(signal);
@@ -289,8 +306,11 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         return sent;
       }
       try {
-        const pacedAttempt = paced.send(inTurn);
-        const sent = signal ? await awaitWithAbort(pacedAttempt, signal) : await pacedAttempt;
+        const pacedAttempt = paced.send(inTurn, signal);
+        const sent =
+          signal && paced.send.length < 2
+            ? await awaitWithAbort(pacedAttempt, signal)
+            : await pacedAttempt;
         if (signal?.aborted) {
           release();
           unsent.abort();

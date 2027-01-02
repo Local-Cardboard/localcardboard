@@ -1,7 +1,7 @@
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { isScryfall, SCRYFALL_GAP_MS } from "@/lib/http-client/scryfall-pace";
+import { createScryfallPace, isScryfall, SCRYFALL_GAP_MS } from "@/lib/http-client/scryfall-pace";
 import { fakeMachine, gaps, paceFolder, paceOn } from "./fake-machine";
 
 // Each send records when its request was called, on the machine's clock.
@@ -241,5 +241,114 @@ describe("the machine's turns for Scryfall", () => {
     await expect(machine.run(() => paceOn(machine, file).send(request))).rejects.toThrow();
 
     expect(sent).toEqual([]);
+  });
+
+  it("releases an unused turn file when aborted before dispatch, so a healthy caller reuses that turn with no extra 1.25s delay", async () => {
+    const dir = await paceFolder();
+    let clock = 0;
+    const wakeSleepers: (() => void)[] = [];
+    const sleep = (_ms: number) =>
+      new Promise<void>((resolve) => {
+        wakeSleepers.push(resolve);
+      });
+    const pace = createScryfallPace({ dir, now: () => clock, sleep });
+
+    // Occupy turn-0 at t=0 so the next open turn is turn-1 (starts at 1250 ms)
+    const sent: { who: string; at: number }[] = [];
+    await pace.send(async () => {
+      sent.push({ who: "initial", at: clock });
+    });
+    expect(await readdir(dir)).toEqual(["turn-0"]);
+
+    // 4 consecutive callers claim turn-1, wait on it, and abort before dispatch
+    for (let i = 0; i < 4; i++) {
+      const controller = new AbortController();
+      const pending = pace.send(async () => {
+        sent.push({ who: `aborted-${i}`, at: clock });
+      }, controller.signal);
+      // Wait until turn-1 is claimed and sleeping
+      while (!(await readdir(dir)).includes("turn-1")) {
+        await new Promise((r) => setImmediate(r));
+      }
+      expect((await readdir(dir)).sort()).toEqual(["turn-0", "turn-1"]);
+
+      controller.abort();
+      await expect(pending).rejects.toThrow();
+      // Unused turn-1 file must be removed immediately before send() rejects
+      expect(await readdir(dir)).toEqual(["turn-0"]);
+    }
+
+    // Healthy caller claims the exact same turn-1 (not turn-5!) and dispatches at t=1250
+    const healthy = pace.send(async () => {
+      sent.push({ who: "healthy", at: clock });
+    });
+    while (!(await readdir(dir)).includes("turn-1")) {
+      await new Promise((r) => setImmediate(r));
+    }
+    expect((await readdir(dir)).sort()).toEqual(["turn-0", "turn-1"]);
+    clock = 1250;
+    for (const wake of wakeSleepers.splice(0)) wake();
+    await healthy;
+
+    expect(sent).toEqual([
+      { who: "initial", at: 0 },
+      { who: "healthy", at: 1250 },
+    ]);
+  });
+
+  it("cancels real timer waits immediately on abort and keeps turn files once request() has been dispatched", async () => {
+    // Part 1: real default delay() sleep aborts immediately without waiting 1.25s and unlinks the unused turn
+    const realDir = await paceFolder();
+    const realPace = createScryfallPace({ dir: realDir });
+    await realPace.send(async () => {});
+    const initialFiles = await readdir(realDir);
+    expect(initialFiles).toHaveLength(1);
+
+    const cReal = new AbortController();
+    let ran = false;
+    const startedAt = performance.now();
+    const pendingReal = realPace.send(async () => {
+      ran = true;
+    }, cReal.signal);
+    while ((await readdir(realDir)).length < 2) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    cReal.abort();
+    await expect(pendingReal).rejects.toThrow();
+    expect(performance.now() - startedAt).toBeLessThan(500);
+    expect(ran).toBe(false);
+    expect(await readdir(realDir)).toEqual(initialFiles);
+
+    // Part 2: once request() is invoked, aborting mid-request must NOT delete the turn file
+    const dir = await paceFolder();
+    let clock = 0;
+    const pace = createScryfallPace({
+      dir,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    });
+    const { promise: dispatched, resolve: notifyDispatched } = Promise.withResolvers<void>();
+    const { promise: finishFirst, resolve: releaseFirst } = Promise.withResolvers<void>();
+    const cMid = new AbortController();
+    const first = pace.send(async () => {
+      notifyDispatched();
+      await finishFirst;
+      throw new Error("aborted mid-request");
+    }, cMid.signal);
+
+    await dispatched;
+    cMid.abort();
+    releaseFirst();
+    await expect(first).rejects.toThrow("aborted mid-request");
+
+    // turn-0 MUST remain on disk so the next caller waits >= 1000ms (turn-1 at 1250ms)
+    expect(await readdir(dir)).toEqual(["turn-0"]);
+    let secondAt = -1;
+    await pace.send(async () => {
+      secondAt = clock;
+    });
+    expect(secondAt).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
   });
 });

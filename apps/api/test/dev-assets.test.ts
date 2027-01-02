@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 import type { Db } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { createHttpClient } from "@/lib/http-client";
-import { isScryfall, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
+import { createScryfallPace, isScryfall, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
 import { createDevAssetsHandler, type DevPrinting, type DevRuling } from "@/tools/dev-assets";
 import { createDevAssetsServer } from "@/tools/dev-assets-server";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
@@ -2195,6 +2195,89 @@ describe("dev card asset server", () => {
     expect(Buffer.from(await healthy.arrayBuffer())).toEqual(healthyBytes);
     expect(arrivals).toHaveLength(2);
     expect(arrivals[0]).not.toBe(arrivals[1]);
+  });
+
+  it("releases unused turn files in real createScryfallPace when consecutive cold requests disconnect while waiting for their turns", async () => {
+    const paceDir = await mkdtemp(join(tmpdir(), "lcb-dev-assets-pace-"));
+    onTestFinished(() => rm(paceDir, { recursive: true, force: true }));
+    let clock = 0;
+    const sleepers: (() => void)[] = [];
+    const pace = createScryfallPace({
+      dir: paceDir,
+      now: () => clock,
+      sleep: (_ms) =>
+        new Promise<void>((resolve) => {
+          sleepers.push(resolve);
+        }),
+    });
+
+    const fetchedAt: { url: string; at: number }[] = [];
+    const handle = createDevAssetsHandler({
+      db: database.db,
+      createClient: (options) =>
+        createHttpClient({
+          beforeScryfallConnect: options.beforeScryfallConnect,
+          fetch: async (input) => {
+            const url = requestedUrl(input);
+            fetchedAt.push({ url, at: clock });
+            return webpResponse(webp(url));
+          },
+          sleep: async () => {},
+          scryfallPace: pace,
+          allowUrl: isScryfall,
+        }),
+      cacheDir,
+      rulingsCacheDir: join(cacheDir, "rulings"),
+    });
+
+    // Warm turn-0 at t=0 with one real cold download so subsequent cold requests wait for turn-1 (t=1250)
+    const first = await handle(
+      new Request(`http://127.0.0.1:3011/images/${BOLT_M11_ID}/0/thumb.webp`),
+    );
+    expect(first.status).toBe(200);
+    expect(await readdir(paceDir)).toEqual(["turn-0"]);
+
+    // 4 consecutive cold requests each claim turn-1, wait in createScryfallPace, and disconnect before dispatch
+    const droppedPaths = [
+      `/images/${BOLT_M11_ID}/0/grid.webp`,
+      `/images/${BOLT_M11_ID}/0/display.webp`,
+      `/images/${BOLT_LEA_ID}/0/thumb.webp`,
+      `/images/${BOLT_LEA_ID}/0/grid.webp`,
+    ];
+    for (const [idx, path] of droppedPaths.entries()) {
+      const controller = new AbortController();
+      const pending = handle(
+        new Request(`http://127.0.0.1:3011${path}`, { signal: controller.signal }),
+      );
+      await vi.waitFor(async () => {
+        expect(await readdir(paceDir)).toContain("turn-1");
+      });
+      controller.abort();
+      const reply = await pending;
+      expect(reply.status).toBe(499);
+      // On the first 3 drops, assert turn-1 is unlinked immediately; on the 4th drop, skip waiting
+      // and send the healthy request immediately to prove clientQueue waits for unlink before admitting it.
+      if (idx < droppedPaths.length - 1) {
+        await vi.waitFor(async () => {
+          expect(await readdir(paceDir)).toEqual(["turn-0"]);
+        });
+      }
+    }
+
+    // Healthy 5th cold request arrives immediately after drop #4 and still claims turn-1 (t=1250, NOT t=6250!)
+    const healthyPending = handle(
+      new Request(`http://127.0.0.1:3011/images/${SHOCK_ID}/0/display.webp`),
+    );
+    await vi.waitFor(() => expect(sleepers.length).toBeGreaterThanOrEqual(5));
+    expect((await readdir(paceDir)).sort()).toEqual(["turn-0", "turn-1"]);
+    clock = 1250;
+    for (const wake of sleepers.splice(0)) wake();
+    const healthy = await healthyPending;
+    expect(healthy.status).toBe(200);
+
+    // Zero wasted upstream fetches from the 4 dropped cold requests, and healthy sent on turn-1 (1250ms)
+    expect(fetchedAt).toHaveLength(2);
+    expect(fetchedAt[1]!.at).toBe(1250);
   });
 });
 
