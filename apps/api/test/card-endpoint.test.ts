@@ -155,6 +155,37 @@ describe("opening a card without shop stock", () => {
     );
   });
 
+  it("keeps printings[] setName matching selected even if card_set.name is renamed independently", async () => {
+    const printingId = syntheticId(1);
+    const setId = "485d2468-18c8-42a4-9482-ca1c51e0470e";
+    await database.db.transaction(async (tx) => {
+      await tx.execute(sql`
+        INSERT INTO card_set (data)
+        VALUES (${JSON.stringify({
+          id: setId,
+          code: "m11",
+          name: "Renamed Set",
+          set_type: "core",
+          icon_svg_uri: "https://svgs.scryfall.io/sets/m11.svg?1",
+        })}::text::jsonb)
+      `);
+      await tx.execute(sql`
+        INSERT INTO set_symbol (name, svg) VALUES ('m11', '<svg></svg>')
+      `);
+      const { response } = await answerCard(tx, new Request("http://localhost"), { printingId });
+      const body = (await response.json()) as CardResponse;
+      if (!body.ok) throw new Error(body.refusal);
+      expect(body.printing.setName).toBe("Magic 2011");
+      expect(body.printing.setSymbol).toMatch(/^\/api\/set-symbols\/m11\.svg\?v=[0-9a-f]{8}$/);
+      expect(body.printings.find((p) => p.scryfallId === printingId)).toMatchObject({
+        setName: "Magic 2011",
+        setSymbol: body.printing.setSymbol,
+      });
+      await tx.execute(sql`DELETE FROM set_symbol WHERE name = 'm11'`);
+      await tx.execute(sql`DELETE FROM card_set WHERE scryfall_id = ${setId}::uuid`);
+    });
+  });
+
   it("falls back to printing JSON set_name when set_id is null or absent from card_set", async () => {
     const printingId = syntheticId(1);
     await database.db.transaction(async (tx) => {

@@ -1,4 +1,5 @@
-import { sql, type SQL } from "drizzle-orm";
+import { is, sql, type SQL } from "drizzle-orm";
+import { PgAsyncTransaction } from "drizzle-orm/pg-core";
 import { rows, type Db } from "./query";
 import { cardSet, setSymbol } from "./schema";
 import type { StagingTable } from "./staging";
@@ -85,12 +86,16 @@ export function readWantedSymbols(db: Db, { force }: { force: boolean }): Promis
   );
 }
 
-// Bumped whenever an in-process import updates existing symbols so any cached versioned SVG
-// in this process re-reads Postgres and returns no-cache for superseded ?v= addresses.
+// Bumped after an in-process import commits symbol changes so cached versioned and
+// unversioned SVGs re-read Postgres without a concurrent reader repopulating pre-commit data.
 let symbolCacheGeneration = 0;
 
 export function setSymbolCacheGeneration(): number {
   return symbolCacheGeneration;
+}
+
+export function invalidateSetSymbolCache(): void {
+  symbolCacheGeneration++;
 }
 
 export async function saveSetSymbols(tx: Db): Promise<{ added: number; changed: number }> {
@@ -104,7 +109,9 @@ export async function saveSetSymbols(tx: Db): Promise<{ added: number; changed: 
   );
   const added = saved.filter((row) => row.added).length;
   const changed = saved.length - added;
-  if (added > 0 || changed > 0) symbolCacheGeneration++;
+  // Inside a transaction, callers invalidate after commit (see importSetSymbols) so concurrent
+  // readers seeing pre-commit rows cannot populate the new generation with stale SVGs.
+  if (!is(tx, PgAsyncTransaction) && (added > 0 || changed > 0)) invalidateSetSymbolCache();
   return { added, changed };
 }
 

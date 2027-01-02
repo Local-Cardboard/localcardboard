@@ -1,9 +1,12 @@
 import { sql } from "drizzle-orm";
+import postgres from "postgres";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { connectForImport } from "@/db/import-client";
+import type { Db } from "@/db/query";
 import { searchPublication, setSymbol } from "@/db/schema";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
+import { getDatabaseUrl } from "@/lib/env";
 import { createHttpClient } from "@/lib/http-client";
 import { importSetSymbols, type SetSymbolCounts } from "@/lib/scryfall/set-symbols";
 import type { CardFound } from "@localcardboard/contracts";
@@ -322,6 +325,150 @@ describe("set symbols", () => {
     } finally {
       releaseZen();
       zenSpy.mockRestore();
+    }
+  });
+
+  it("evicts a stale unversioned cache entry once a versioned read observes a newer version", async () => {
+    await loadSets(database, setsWith(["m11"]));
+    const { run } = fakeSymbols();
+    expect(await run()).toMatchObject({ status: "succeeded", counts: { added: 1 } });
+
+    const initial = await openSymbol("/api/set-symbols/m11.svg");
+    expect(initial.status).toBe(200);
+    const oldEtag = initial.headers.get("ETag")!;
+    expect(await initial.text()).toBe(svg("m11"));
+
+    // Out-of-process update changes the symbol without bumping symbolCacheGeneration.
+    await database.rows(
+      sql`UPDATE set_symbol SET svg = ${svg("out-of-proc-v2")} WHERE name = 'm11'`,
+    );
+    const [updatedRow] = await database.db.select({ version: setSymbol.version }).from(setSymbol);
+    const newVersion = updatedRow!.version;
+
+    // A versioned read for the new version must evict the stale unversioned entry.
+    const versioned = await openSymbol(`/api/set-symbols/m11.svg?v=${newVersion}`);
+    expect(versioned.status).toBe(200);
+    expect(await versioned.text()).toBe(svg("out-of-proc-v2"));
+
+    // Subsequent unversioned request with the old ETag must return 200 (not stale 304).
+    const unversioned = await openSymbol("/api/set-symbols/m11.svg", {
+      headers: { "If-None-Match": oldEtag },
+    });
+    expect(unversioned.status).toBe(200);
+    expect(unversioned.headers.get("ETag")).toBe(`"${newVersion}"`);
+    expect(await unversioned.text()).toBe(svg("out-of-proc-v2"));
+  });
+
+  it.runIf(hasRealPostgres)(
+    "invalidates cached unversioned symbols after commit even when read during an uncommitted import",
+    async () => {
+      await loadSets(database, setsWith(["m11"]));
+      const answers: Record<string, () => Response> = {};
+      const { run } = fakeSymbols(answers);
+      expect(await run()).toMatchObject({ status: "succeeded", counts: { added: 1 } });
+
+      const initial = await openSymbol("/api/set-symbols/m11.svg");
+      const oldEtag = initial.headers.get("ETag")!;
+      expect(await initial.text()).toBe(svg("m11"));
+
+      // Hold an EXCLUSIVE lock on import_run so importSetSymbols runs saveSetSymbols(tx)
+      // inside its transaction and pauses on logRun(tx) right before COMMIT.
+      const locker = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
+      let pendingImport!: Promise<Awaited<ReturnType<typeof importSetSymbols>>>;
+      try {
+        await locker.begin(async (lockTx) => {
+          await lockTx`LOCK TABLE import_run IN EXCLUSIVE MODE`;
+          const client = createHttpClient({
+            fetch: async () => symbolReply(svg("committed-v2")),
+            sleep: async () => {},
+          });
+          pendingImport = importSetSymbols({
+            db: connectForImport(),
+            client,
+            force: true,
+          });
+          await vi.waitFor(
+            async () => {
+              const [waiting] = await database.rows<{ n: number }>(sql`
+                SELECT count(*)::int AS n FROM pg_locks
+                WHERE relation = 'import_run'::regclass AND NOT granted
+                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`);
+              expect(waiting!.n).toBe(1);
+            },
+            { timeout: 5_000 },
+          );
+          // Concurrent unversioned read while the import transaction is uncommitted sees old v1.
+          const during = await openSymbol("/api/set-symbols/m11.svg");
+          expect(during.status).toBe(200);
+          expect(await during.text()).toBe(svg("m11"));
+        });
+
+        expect(await pendingImport).toMatchObject({ status: "succeeded", counts: { changed: 1 } });
+      } finally {
+        await locker.end();
+      }
+
+      // After commit, an unversioned request with the old ETag must return 200 with the new SVG.
+      const after = await openSymbol("/api/set-symbols/m11.svg", {
+        headers: { "If-None-Match": oldEtag },
+      });
+      expect(after.status).toBe(200);
+      expect(after.headers.get("ETag")).not.toBe(oldEtag);
+      expect(await after.text()).toBe(svg("committed-v2"));
+    },
+  );
+
+  it("lets a late singleflight waiter retry within its own deadline when an earlier caller's flight times out", async () => {
+    await loadSets(database, setsWith(["m11"]));
+    const { run } = fakeSymbols();
+    expect(await run()).toMatchObject({ status: "succeeded", counts: { added: 1 } });
+
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+
+    // Two-slot stand-in Db whose first transaction hangs forever (timing out at 1,000 ms)
+    // while the second transaction succeeds immediately from Postgres.
+    let calls = 0;
+    let releaseHung!: () => void;
+    const hung = new Promise<never>(() => {});
+    const twoSlotDb = {
+      $client: { options: { max: 2 } },
+      transaction: (work: Parameters<Db["transaction"]>[0], ...rest: unknown[]) => {
+        calls++;
+        if (calls === 1) {
+          return new Promise((resolve, reject) => {
+            releaseHung = () => reject(new Error("aborted"));
+            void hung.then(resolve, reject);
+          });
+        }
+        return (database.db.transaction as (...args: unknown[]) => Promise<unknown>)(work, ...rest);
+      },
+    } as unknown as Db;
+
+    try {
+      const first = answerSetSymbol(
+        twoSlotDb,
+        new Request("http://localhost/api/set-symbols/m11.svg"),
+        "m11.svg",
+      );
+      await vi.advanceTimersByTimeAsync(900);
+      // Arrives 900 ms after the blocked first caller; shares its flight briefly, then retries
+      // cleanly with its remaining ~900 ms budget once the first flight times out at 1,000 ms.
+      const second = answerSetSymbol(
+        twoSlotDb,
+        new Request("http://localhost/api/set-symbols/m11.svg"),
+        "m11.svg",
+      );
+      await vi.advanceTimersByTimeAsync(101);
+      const [firstAnswer, secondAnswer] = await Promise.all([first, second]);
+      expect(firstAnswer.response.status).toBe(503);
+      expect(firstAnswer.late).toBe(true);
+      expect(secondAnswer.response.status).toBe(200);
+      expect(secondAnswer.late).toBe(false);
+      expect(await secondAnswer.response.text()).toBe(svg("m11"));
+      expect(calls).toBe(2);
+    } finally {
+      releaseHung?.();
     }
   });
 

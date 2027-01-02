@@ -1,4 +1,11 @@
-import { AbortedError, isAborted, isTimedOut, readsBefore, type Db } from "@/db/query";
+import {
+  AbortedError,
+  DeadlineExceeded,
+  isAborted,
+  isTimedOut,
+  readsBefore,
+  type Db,
+} from "@/db/query";
 import { readSetSymbol, setSymbolCacheGeneration } from "@/db/set-symbols";
 import { BUSY_SECONDS, clientLeft, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
@@ -42,6 +49,7 @@ interface UnversionedEntry {
 interface InFlightRead {
   promise: Promise<EncodedSymbol | undefined>;
   controller: AbortController;
+  deadline: number;
   waiters: number;
 }
 
@@ -90,70 +98,121 @@ function encodeSymbol(version: string, svg: string): EncodedSymbol {
   };
 }
 
-// Coalesces concurrent cold reads for the same symbol name into one Postgres query while
-// keeping per-request abort isolation: dropping one caller does not cancel others, and
-// dropping the last waiter cancels the shared query cleanly.
-async function loadSymbolShared(
-  db: Db,
+function waitOnFlight(
   cache: SymbolCache,
   name: string,
+  active: InFlightRead,
   signal: AbortSignal,
+  deadline: number,
 ): Promise<EncodedSymbol | undefined> {
-  if (signal.aborted) throw new AbortedError();
-  let entry = cache.inFlight.get(name);
-  if (!entry) {
-    const controller = new AbortController();
-    const read = readsBefore(db, performance.now() + TIME_LIMIT_MS, undefined, controller.signal);
-    const created: InFlightRead = {
-      controller,
-      waiters: 0,
-      promise: read((tx) => readSetSymbol(tx, name))
-        .then((found) => (found ? encodeSymbol(found.version, found.svg) : undefined))
-        .finally(() => {
-          if (cache.inFlight.get(name) === created) cache.inFlight.delete(name);
-        }),
-    };
-    // Prevent unhandled rejection if all waiters leave before Postgres finishes cancelling.
-    created.promise.catch(() => {});
-    cache.inFlight.set(name, created);
-    entry = created;
-  }
-  entry.waiters++;
-  const active = entry;
+  active.waiters++;
   return new Promise<EncodedSymbol | undefined>((resolve, reject) => {
     let settled = false;
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
+    let timer: NodeJS.Timeout | undefined;
+    const detach = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
       active.waiters--;
+    };
+    const releaseIfLast = () => {
       if (active.waiters === 0) {
         if (cache.inFlight.get(name) === active) cache.inFlight.delete(name);
         active.controller.abort();
       }
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      detach();
+      releaseIfLast();
       reject(new AbortedError());
+    };
+    const onTimeout = () => {
+      if (settled) return;
+      settled = true;
+      detach();
+      releaseIfLast();
+      reject(new DeadlineExceeded());
     };
     if (signal.aborted) {
       onAbort();
       return;
     }
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) {
+      onTimeout();
+      return;
+    }
     signal.addEventListener("abort", onAbort, { once: true });
+    if (deadline < active.deadline) {
+      timer = setTimeout(onTimeout, Math.ceil(remaining));
+    }
     active.promise.then(
       (value) => {
         if (settled) return;
         settled = true;
-        signal.removeEventListener("abort", onAbort);
-        active.waiters--;
+        detach();
         resolve(value);
       },
       (error: unknown) => {
         if (settled) return;
         settled = true;
-        signal.removeEventListener("abort", onAbort);
-        active.waiters--;
+        detach();
         reject(error);
       },
     );
   });
+}
+
+// Coalesces concurrent cold reads for the same symbol name into one Postgres query while
+// keeping per-request abort and deadline isolation: dropping one caller does not cancel
+// others, dropping the last waiter cancels the shared query cleanly, and a late waiter
+// whose own deadline still has budget retries if an earlier caller's flight times out.
+async function loadSymbolShared(
+  db: Db,
+  name: string,
+  signal: AbortSignal,
+  deadline: number,
+): Promise<{ cache: SymbolCache; symbol: EncodedSymbol | undefined }> {
+  for (;;) {
+    if (signal.aborted) throw new AbortedError();
+    if (performance.now() >= deadline) throw new DeadlineExceeded();
+    const cache = cacheFor(db);
+    let entry = cache.inFlight.get(name);
+    if (!entry) {
+      const controller = new AbortController();
+      const read = readsBefore(db, deadline, undefined, controller.signal);
+      const created: InFlightRead = {
+        controller,
+        deadline,
+        waiters: 0,
+        promise: read((tx) => readSetSymbol(tx, name))
+          .then((found) => (found ? encodeSymbol(found.version, found.svg) : undefined))
+          .finally(() => {
+            if (cache.inFlight.get(name) === created) cache.inFlight.delete(name);
+          }),
+      };
+      // Prevent unhandled rejection if all waiters leave before Postgres finishes cancelling.
+      created.promise.catch(() => {});
+      cache.inFlight.set(name, created);
+      entry = created;
+    }
+    try {
+      const symbol = await waitOnFlight(cache, name, entry, signal, deadline);
+      return { cache, symbol };
+    } catch (error) {
+      if (
+        isTimedOut(error) &&
+        entry.deadline < deadline &&
+        !signal.aborted &&
+        performance.now() < deadline
+      ) {
+        if (cache.inFlight.get(name) === entry) cache.inFlight.delete(name);
+        continue;
+      }
+      throw error;
+    }
+  }
 }
 
 // RFC 9110 §13.1.2: If-None-Match compares entity-tags weakly against "*" or a
@@ -236,9 +295,10 @@ export async function answerSetSymbol(db: Db, request: Request, file: string): P
       cache.unversioned.delete(name);
     }
   }
-  let symbol: EncodedSymbol | undefined;
+  const deadline = performance.now() + TIME_LIMIT_MS;
+  let loaded: { cache: SymbolCache; symbol: EncodedSymbol | undefined };
   try {
-    symbol = await loadSymbolShared(db, cache, name, request.signal);
+    loaded = await loadSymbolShared(db, name, request.signal, deadline);
   } catch (error) {
     if (isAborted(error)) return clientLeft();
     if (!isTimedOut(error)) throw error;
@@ -251,13 +311,19 @@ export async function answerSetSymbol(db: Db, request: Request, file: string): P
       true,
     );
   }
+  const { cache: loadedCache, symbol } = loaded;
   if (!symbol) return refuse({ refusal: "not-found", message: "We have no such set symbol." });
-  rememberEntry(cache.versioned, `${name}\0${symbol.version}`, symbol);
+  rememberEntry(loadedCache.versioned, `${name}\0${symbol.version}`, symbol);
   if (requestedVersion === null) {
-    rememberEntry(cache.unversioned, name, {
+    rememberEntry(loadedCache.unversioned, name, {
       symbol,
       expiresAt: performance.now() + UNVERSIONED_TTL_MS,
     });
+  } else {
+    const cachedUnversioned = loadedCache.unversioned.get(name);
+    if (cachedUnversioned !== undefined && cachedUnversioned.symbol.version !== symbol.version) {
+      loadedCache.unversioned.delete(name);
+    }
   }
   return symbolReply(request, symbol, requestedVersion === symbol.version);
 }

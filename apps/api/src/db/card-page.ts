@@ -221,10 +221,11 @@ export async function readCardPage(
       page_listings AS MATERIALIZED (${printingListingsByPrinting(sql`SELECT scryfall_id FROM page_rows`, listed)})`
     : sql``;
   const joinListings = withListings ? sql`LEFT JOIN page_listings pl USING (scryfall_id)` : sql``;
-  // Resolve card_set.name and set_symbol once per distinct set_id on the page (plus the
-  // chosen printing), avoiding both per-row TOAST detoasts for set_name and 48 regex subqueries.
+  // Resolve set_symbol once per distinct set_id on the page (plus the chosen printing),
+  // avoiding 48+ correlated regex subqueries. setName still comes from p.data->>'set_name'
+  // (via jsonb_to_record) so printings[] stays consistent with selected if card_set is renamed.
   const pageSetsCte = sql`page_sets AS MATERIALIZED (
-        SELECT cs.scryfall_id AS set_id, cs.name AS set_name,
+        SELECT cs.scryfall_id AS set_id,
           ${setSymbolPathForUri(sql`cs.icon_svg_uri`)} AS set_symbol
         FROM ${cardSet} cs
         WHERE cs.scryfall_id = ANY(ARRAY(
@@ -257,7 +258,7 @@ export async function readCardPage(
         (SELECT COALESCE(json_agg(json_build_object(
           ${printingStock},
           'scryfallId', p.scryfall_id, 'setCode', p.set_code,
-          'setName', COALESCE(ps.set_name, d.set_name),
+          'setName', d.set_name,
           'setSymbol', ps.set_symbol,
           'collectorNumber', p.collector_number,
           'releasedAt', p.released_at, 'language', p.lang,
