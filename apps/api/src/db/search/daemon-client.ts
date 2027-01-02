@@ -13,7 +13,7 @@ import {
 import { searchPublication } from "@/db/schema";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
-import { DaemonConnection, MESSAGES, within, type Reply } from "./daemon-connection";
+import { DaemonConnection, isSupportedMessages, within, type Reply } from "./daemon-connection";
 import type { Meta } from "./daemon-ops";
 import type { Suggestion } from "@/lib/search/suggest-types";
 import type { Ranker } from "./suggest";
@@ -425,9 +425,9 @@ export class SearchDaemon {
     const answer = this.connection.call(request, waitMs);
     const reply = await (reserveFallback ? answer : this.orOutOfTime(answer, timeLimitMs, waitMs));
     if (reply.ok) {
-      // A release restarts the website before the daemon. Until then rows from the old daemon
-      // could be read as this release's, with a set code shown as a name.
-      if (reply.messages !== MESSAGES) {
+      // A release restarts the website before the daemon. Accept supported wire versions
+      // (MIN_MESSAGES..=MESSAGES) seamlessly and reject older/newer incompatible ones.
+      if (!isSupportedMessages(reply.messages)) {
         throw new Error("the search daemon comes from another release");
       }
       return reply;

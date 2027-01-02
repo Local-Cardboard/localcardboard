@@ -6,7 +6,8 @@ use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::db::Uuid;
-use crate::layout::{FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL};
+use crate::json_out;
+use crate::layout::{FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, IMAGE_MAX_TEMPLATE_TS};
 use crate::regex_engine::lower;
 use crate::{Error, Result};
 
@@ -312,17 +313,82 @@ pub fn flavor_fields(
     (flavor_folded, flavor_whole_matched, flavor_front_phrase)
 }
 
-/// Writes a JSON string escaped identically to Postgres `escape_json` / `serde_json`.
-fn push_pg_json_str(out: &mut Vec<u8>, s: &str) {
-    serde_json::to_writer(&mut *out, s).expect("writing JSON string to Vec<u8> cannot fail");
+/// Compact encoding produced for one printing's images.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EncodedImages {
+    /// No images (`null` on wire -> `[]`).
+    None,
+    /// One front template face (`face = 0`, `name == printing_name`) with timestamp `ts`.
+    Single(u64),
+    /// Two template faces (`face 0 = front`, `face 1 = back`) sharing timestamp `ts`, whose
+    /// names equal `printing_name.split_once(" // ")`.
+    Dfc(u64),
+    /// Compact JSON array written to the caller's scratch buffer (non-empty).
+    Extra,
 }
 
-/// Writes a JSON value as Postgres `json_build_object` formats a `jsonb` value (`uris->key`).
-/// For `thumb`/`grid`/`display` this is almost always a JSON string or `null`.
-fn push_pg_json_value(out: &mut Vec<u8>, v: Option<&Value>) {
+/// Formats `sid` into a 36-byte lowercase ASCII UUID (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
+fn format_uuid_hex(sid: &[u8; 16]) -> [u8; 36] {
+    let digit = |n: u8| n + if n < 10 { b'0' } else { b'a' - 10 };
+    let mut hex = [0u8; 32];
+    for (pair, &b) in hex.as_chunks_mut::<2>().0.iter_mut().zip(sid) {
+        *pair = [digit(b >> 4), digit(b & 15)];
+    }
+    let mut text = *b"........-....-....-....-............";
+    text[0..8].copy_from_slice(&hex[..8]);
+    text[9..13].copy_from_slice(&hex[8..12]);
+    text[14..18].copy_from_slice(&hex[12..16]);
+    text[19..23].copy_from_slice(&hex[16..20]);
+    text[24..36].copy_from_slice(&hex[20..]);
+    text
+}
+
+/// Matches a face's `image_uris` against the canonical Scryfall WebP template:
+/// `https://cards.scryfall.io/{thumb|grid|display}/{front|back}/{sid[0]}/{sid[1]}/{sid}.webp?{ts}`
+/// where `ts` is a canonical decimal integer in `0..=IMAGE_MAX_TEMPLATE_TS`.
+/// Returns `Some((side_bit, ts))` (`0` = `"front"`, `1` = `"back"`), or `None` for any deviation.
+fn match_scryfall_template(
+    sid_hex: &[u8; 36],
+    uris: &serde_json::Map<String, Value>,
+) -> Option<(u8, u64)> {
+    let thumb = uris.get("thumb")?.as_str()?;
+    let grid = uris.get("grid")?.as_str()?;
+    let display = uris.get("display")?.as_str()?;
+    let t_rest = thumb.strip_prefix("https://cards.scryfall.io/thumb/")?;
+    let g_rest = grid.strip_prefix("https://cards.scryfall.io/grid/")?;
+    let d_rest = display.strip_prefix("https://cards.scryfall.io/display/")?;
+    if t_rest != g_rest || d_rest != g_rest {
+        return None;
+    }
+    let (side_bit, after_side) = if let Some(rest) = g_rest.strip_prefix("front/") {
+        (0u8, rest)
+    } else {
+        (1u8, g_rest.strip_prefix("back/")?)
+    };
+    let bytes = after_side.as_bytes();
+    // `{s0}/{s1}/{36-byte sid}.webp?` = 46 bytes, followed by >= 1 decimal digit.
+    if bytes.len() <= 46
+        || bytes[0] != sid_hex[0]
+        || bytes[1] != b'/'
+        || bytes[2] != sid_hex[1]
+        || bytes[3] != b'/'
+        || &bytes[4..40] != sid_hex
+        || &bytes[40..46] != b".webp?"
+    {
+        return None;
+    }
+    let ts_bytes = &bytes[46..];
+    if (ts_bytes.len() > 1 && ts_bytes[0] == b'0') || !ts_bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let ts: u64 = std::str::from_utf8(ts_bytes).ok()?.parse().ok()?;
+    (ts <= IMAGE_MAX_TEMPLATE_TS).then_some((side_bit, ts))
+}
+
+fn push_json_value(out: &mut Vec<u8>, v: Option<&Value>) {
     match v {
         None | Some(Value::Null) => out.extend_from_slice(b"null"),
-        Some(Value::String(s)) => push_pg_json_str(out, s),
+        Some(Value::String(s)) => json_out::str(out, s.as_bytes()),
         Some(other) => {
             serde_json::to_writer(&mut *out, other)
                 .expect("writing JSON value to Vec<u8> cannot fail");
@@ -330,91 +396,176 @@ fn push_pg_json_value(out: &mut Vec<u8>, v: Option<&Value>) {
     }
 }
 
-fn push_image_entry(
+fn push_fallback_face(
     out: &mut Vec<u8>,
     face: usize,
     name: &str,
     uris: &serde_json::Map<String, Value>,
 ) {
-    use std::io::Write;
-    out.extend_from_slice(b"{\"face\" : ");
-    write!(out, "{face}").unwrap();
-    out.extend_from_slice(b", \"name\" : ");
-    push_pg_json_str(out, name);
-    out.extend_from_slice(b", \"urls\" : {\"thumb\" : ");
-    push_pg_json_value(out, uris.get("thumb"));
-    out.extend_from_slice(b", \"grid\" : ");
-    push_pg_json_value(out, uris.get("grid"));
-    out.extend_from_slice(b", \"display\" : ");
-    push_pg_json_value(out, uris.get("display"));
+    out.extend_from_slice(b"{\"face\":");
+    json_out::integer(out, face as u64);
+    out.extend_from_slice(b",\"name\":");
+    json_out::str(out, name.as_bytes());
+    out.extend_from_slice(b",\"urls\":{\"thumb\":");
+    push_json_value(out, uris.get("thumb"));
+    out.extend_from_slice(b",\"grid\":");
+    push_json_value(out, uris.get("grid"));
+    out.extend_from_slice(b",\"display\":");
+    push_json_value(out, uris.get("display"));
     out.extend_from_slice(b"}}");
 }
 
-/// Mirrors `printingImagesJson::text` in `apps/api/src/db/shown-printings.ts`, including
-/// Postgres `json_agg(json_build_object(...))` formatting (`" : "` and `", "`).
-///
-/// Writes into `out` and returns `Ok(true)` if at least one image entry was emitted, or
-/// `Ok(false)` (leaving `out` empty) when Postgres returns SQL `NULL`.
-pub fn render_printing_images(
+fn push_template_face(
     out: &mut Vec<u8>,
-    printing_name: &str,
+    face: usize,
+    side_bit: u8,
+    ts: u64,
+    face_name: &str,
+    printing_name: Option<&str>,
+) {
+    out.push(b'[');
+    json_out::integer(out, face as u64);
+    out.push(b',');
+    out.push(b'0' + side_bit);
+    out.push(b',');
+    json_out::integer(out, ts);
+    if printing_name != Some(face_name) {
+        out.push(b',');
+        json_out::str(out, face_name.as_bytes());
+    }
+    out.push(b']');
+}
+
+/// Losslessly encodes `printingImagesJson` (`apps/api/src/db/shown-printings.ts`) into a
+/// compact `EncodedImages` representation. Any face matching the canonical Scryfall WebP URL
+/// template stores only its timestamp (and face index/side/name when non-default); any
+/// non-template face is stored verbatim in `out` so zero edge cases are lost.
+pub fn encode_printing_images(
+    out: &mut Vec<u8>,
+    sid: &[u8; 16],
+    printing_name: Option<&str>,
     img_is_card: bool,
     img_or_faces: Option<&str>,
-) -> Result<bool> {
+) -> Result<EncodedImages> {
     out.clear();
     let Some(raw) = img_or_faces else {
-        return Ok(false);
+        return Ok(EncodedImages::None);
     };
     let parsed: Value = serde_json::from_str(raw)
         .map_err(|e| Error(format!("parsing printing image JSON: {e}")))?;
+    let sid_hex = format_uuid_hex(sid);
+    let fallback_name = printing_name.unwrap_or("");
+
     if img_is_card {
         let Some(uris) = parsed.as_object() else {
-            return Ok(false);
+            return Ok(EncodedImages::None);
         };
         if uris.get("grid").is_none_or(Value::is_null) {
-            return Ok(false);
+            return Ok(EncodedImages::None);
+        }
+        if let Some((side_bit, ts)) = match_scryfall_template(&sid_hex, uris) {
+            if side_bit == 0 && printing_name.is_some() {
+                return Ok(EncodedImages::Single(ts));
+            }
+            out.push(b'[');
+            push_template_face(out, 0, side_bit, ts, fallback_name, printing_name);
+            out.push(b']');
+            return Ok(EncodedImages::Extra);
         }
         out.push(b'[');
-        push_image_entry(out, 0, printing_name, uris);
+        push_fallback_face(out, 0, fallback_name, uris);
         out.push(b']');
-        return Ok(true);
+        return Ok(EncodedImages::Extra);
     }
-    let Some(faces) = parsed.as_array() else {
-        return Ok(false);
+
+    let Some(raw_faces) = parsed.as_array() else {
+        return Ok(EncodedImages::None);
     };
-    let mut emitted = false;
-    for (position, part) in faces.iter().enumerate() {
+
+    struct Face<'a> {
+        position: usize,
+        name: std::borrow::Cow<'a, str>,
+        uris: &'a serde_json::Map<String, Value>,
+        template: Option<(u8, u64)>,
+    }
+
+    let mut faces: Vec<Face<'_>> = Vec::with_capacity(raw_faces.len());
+    for (position, part) in raw_faces.iter().enumerate() {
         let Some(uris) = part.get("image_uris").and_then(Value::as_object) else {
             continue;
         };
         if uris.get("grid").is_none_or(Value::is_null) {
             continue;
         }
-        let owned_name;
         let face_name = match part.get("name") {
-            Some(Value::String(s)) if !s.is_empty() => s.as_str(),
-            Some(Value::Null) | Some(Value::String(_)) | None => printing_name,
+            Some(Value::String(s)) if !s.is_empty() => std::borrow::Cow::Borrowed(s.as_str()),
+            Some(Value::Null) | Some(Value::String(_)) | None => {
+                std::borrow::Cow::Borrowed(fallback_name)
+            }
             Some(other) => {
-                owned_name = value_as_pg_text(other);
-                if owned_name.is_empty() {
-                    printing_name
+                let text = value_as_pg_text(other);
+                if text.is_empty() {
+                    std::borrow::Cow::Borrowed(fallback_name)
                 } else {
-                    owned_name.as_str()
+                    std::borrow::Cow::Owned(text)
                 }
             }
         };
-        if !emitted {
-            out.push(b'[');
-            emitted = true;
-        } else {
-            out.extend_from_slice(b", ");
+        let template = match_scryfall_template(&sid_hex, uris);
+        faces.push(Face {
+            position,
+            name: face_name,
+            uris,
+            template,
+        });
+    }
+
+    if faces.is_empty() {
+        return Ok(EncodedImages::None);
+    }
+
+    if let Some(pname) = printing_name {
+        if faces.len() == 1
+            && faces[0].position == 0
+            && faces[0].name == pname
+            && let Some((0, ts)) = faces[0].template
+        {
+            return Ok(EncodedImages::Single(ts));
         }
-        push_image_entry(out, position, face_name, uris);
+        if faces.len() == 2
+            && faces[0].position == 0
+            && faces[1].position == 1
+            && let (Some((0, ts0)), Some((1, ts1))) = (faces[0].template, faces[1].template)
+            && ts0 == ts1
+            && pname.split_once(" // ") == Some((faces[0].name.as_ref(), faces[1].name.as_ref()))
+        {
+            return Ok(EncodedImages::Dfc(ts0));
+        }
     }
-    if emitted {
-        out.push(b']');
+
+    out.push(b'[');
+    for (idx, face) in faces.iter().enumerate() {
+        if idx > 0 {
+            out.push(b',');
+        }
+        match face.template {
+            Some((side_bit, ts)) => {
+                push_template_face(
+                    out,
+                    face.position,
+                    side_bit,
+                    ts,
+                    face.name.as_ref(),
+                    printing_name,
+                );
+            }
+            None => {
+                push_fallback_face(out, face.position, face.name.as_ref(), face.uris);
+            }
+        }
     }
-    Ok(emitted)
+    out.push(b']');
+    Ok(EncodedImages::Extra)
 }
 
 fn value_as_pg_text(value: &Value) -> String {
@@ -634,42 +785,227 @@ mod tests {
     }
 
     #[test]
-    fn renders_printing_images_with_postgres_spacing() {
-        let mut out = Vec::new();
-        assert!(
-            render_printing_images(
-                &mut out,
-                "Forest",
-                true,
-                Some(r#"{"thumb":"https://t","grid":"https://g","display":"https://d"}"#),
+    fn encodes_printing_images_compactly_with_lossless_fallback() {
+        let sid = [
+            0x0f, 0xe5, 0x4b, 0x2c, 0x8b, 0x99, 0x48, 0x37, 0xa8, 0x5c, 0x58, 0x17, 0xb5, 0x03,
+            0xc6, 0xb7,
+        ];
+        let sid_str = "0fe54b2c-8b99-4837-a85c-5817b503c6b7";
+        let uris_json = |side: &str, ts: &str| {
+            format!(
+                r#"{{"thumb":"https://cards.scryfall.io/thumb/{side}/0/f/{sid_str}.webp?{ts}","grid":"https://cards.scryfall.io/grid/{side}/0/f/{sid_str}.webp?{ts}","display":"https://cards.scryfall.io/display/{side}/0/f/{sid_str}.webp?{ts}"}}"#
             )
-            .unwrap()
+        };
+        let mut out = Vec::new();
+
+        // Standard single-face template -> EncodedImages::Single(ts) with empty out buffer.
+        assert_eq!(
+            encode_printing_images(
+                &mut out,
+                &sid,
+                Some("Forest"),
+                true,
+                Some(&uris_json("front", "1783909678")),
+            )
+            .unwrap(),
+            EncodedImages::Single(1783909678)
+        );
+        assert!(out.is_empty());
+
+        // Split/adventure card sharing one image_uris -> EncodedImages::Single(ts).
+        assert_eq!(
+            encode_printing_images(
+                &mut out,
+                &sid,
+                Some("Fire // Ice"),
+                true,
+                Some(&uris_json("front", "0")),
+            )
+            .unwrap(),
+            EncodedImages::Single(0)
+        );
+        assert!(out.is_empty());
+
+        // Standard DFC with matching " // " face names and shared ts -> EncodedImages::Dfc(ts).
+        let dfc_same = format!(
+            r#"[{{"name":"Delver of Secrets","image_uris":{}}},{{"name":"Insectile Aberration","image_uris":{}}}]"#,
+            uris_json("front", "1783909678"),
+            uris_json("back", "1783909678"),
+        );
+        assert_eq!(
+            encode_printing_images(
+                &mut out,
+                &sid,
+                Some("Delver of Secrets // Insectile Aberration"),
+                false,
+                Some(&dfc_same),
+            )
+            .unwrap(),
+            EncodedImages::Dfc(1783909678)
+        );
+        assert!(out.is_empty());
+
+        // DFC with different timestamps -> Extra compact template tuples.
+        let dfc_diff_ts = format!(
+            r#"[{{"name":"Front","image_uris":{}}},{{"name":"Back","image_uris":{}}}]"#,
+            uris_json("front", "1783909678"),
+            uris_json("back", "1783909999"),
+        );
+        assert_eq!(
+            encode_printing_images(
+                &mut out,
+                &sid,
+                Some("Front // Back"),
+                false,
+                Some(&dfc_diff_ts),
+            )
+            .unwrap(),
+            EncodedImages::Extra
         );
         assert_eq!(
             String::from_utf8(out.clone()).unwrap(),
-            r#"[{"face" : 0, "name" : "Forest", "urls" : {"thumb" : "https://t", "grid" : "https://g", "display" : "https://d"}}]"#
+            r#"[[0,0,1783909678,"Front"],[1,1,1783909999,"Back"]]"#
         );
 
-        assert!(
-            render_printing_images(
+        // DFC with custom face names (e.g., reversible room card) -> Extra compact tuples.
+        let double_room = format!(
+            r#"[{{"name":"A // B","image_uris":{}}},{{"name":"A // B","image_uris":{}}}]"#,
+            uris_json("front", "1783909678"),
+            uris_json("back", "1783909678"),
+        );
+        assert_eq!(
+            encode_printing_images(
                 &mut out,
-                "Front // Back",
+                &sid,
+                Some("A // B // A // B"),
+                false,
+                Some(&double_room),
+            )
+            .unwrap(),
+            EncodedImages::Extra
+        );
+        assert_eq!(
+            String::from_utf8(out.clone()).unwrap(),
+            r#"[[0,0,1783909678,"A // B"],[1,1,1783909678,"A // B"]]"#
+        );
+
+        // Single-face card with back side omits duplicate printing name in template tuple.
+        assert_eq!(
+            encode_printing_images(
+                &mut out,
+                &sid,
+                Some("BackOnly"),
+                true,
+                Some(&uris_json("back", "42")),
+            )
+            .unwrap(),
+            EncodedImages::Extra
+        );
+        assert_eq!(String::from_utf8(out.clone()).unwrap(), "[[0,1,42]]");
+
+        // Boundary timestamps: IMAGE_MAX_TEMPLATE_TS fits, +1 or leading zero falls back verbatim.
+        let max_ts = IMAGE_MAX_TEMPLATE_TS.to_string();
+        assert_eq!(
+            encode_printing_images(
+                &mut out,
+                &sid,
+                Some("Max"),
+                true,
+                Some(&uris_json("front", &max_ts)),
+            )
+            .unwrap(),
+            EncodedImages::Single(IMAGE_MAX_TEMPLATE_TS)
+        );
+        let over_ts = (IMAGE_MAX_TEMPLATE_TS + 1).to_string();
+        assert_eq!(
+            encode_printing_images(
+                &mut out,
+                &sid,
+                Some("Over"),
+                true,
+                Some(&uris_json("front", &over_ts)),
+            )
+            .unwrap(),
+            EncodedImages::Extra
+        );
+        assert!(
+            String::from_utf8(out.clone())
+                .unwrap()
+                .contains("\"urls\":")
+        );
+        assert_eq!(
+            encode_printing_images(
+                &mut out,
+                &sid,
+                Some("LeadZero"),
+                true,
+                Some(&uris_json("front", "0123")),
+            )
+            .unwrap(),
+            EncodedImages::Extra
+        );
+        assert!(String::from_utf8(out.clone()).unwrap().contains("?0123"));
+
+        // Non-template URL and missing thumb -> verbatim fallback objects.
+        assert_eq!(
+            encode_printing_images(
+                &mut out,
+                &sid,
+                Some("Forest"),
+                true,
+                Some(r#"{"thumb":"https://t","grid":"https://g","display":"https://d"}"#),
+            )
+            .unwrap(),
+            EncodedImages::Extra
+        );
+        assert_eq!(
+            String::from_utf8(out.clone()).unwrap(),
+            r#"[{"face":0,"name":"Forest","urls":{"thumb":"https://t","grid":"https://g","display":"https://d"}}]"#
+        );
+
+        assert_eq!(
+            encode_printing_images(
+                &mut out,
+                &sid,
+                Some("Front // Back"),
                 false,
                 Some(
                     r#"[{"name":"Front"},{"name":"Back","image_uris":{"grid":"https://g2","display":"https://d2"}}]"#
                 ),
             )
-            .unwrap()
+            .unwrap(),
+            EncodedImages::Extra
         );
         assert_eq!(
             String::from_utf8(out.clone()).unwrap(),
-            r#"[{"face" : 1, "name" : "Back", "urls" : {"thumb" : null, "grid" : "https://g2", "display" : "https://d2"}}]"#
+            r#"[{"face":1,"name":"Back","urls":{"thumb":null,"grid":"https://g2","display":"https://d2"}}]"#
         );
 
-        assert!(
-            !render_printing_images(&mut out, "None", false, Some(r#"[{"name":"A"}]"#)).unwrap()
+        // Missing images -> EncodedImages::None.
+        assert_eq!(
+            encode_printing_images(
+                &mut out,
+                &sid,
+                Some("None"),
+                false,
+                Some(r#"[{"name":"A"}]"#)
+            )
+            .unwrap(),
+            EncodedImages::None
         );
         assert!(out.is_empty());
+        assert_eq!(
+            encode_printing_images(&mut out, &sid, Some("None"), true, None).unwrap(),
+            EncodedImages::None
+        );
+
+        // Missing printing_name (`None`) never uses Single/Dfc (which rely on `row[2]`).
+        assert_eq!(
+            encode_printing_images(&mut out, &sid, None, true, Some(&uris_json("front", "123")),)
+                .unwrap(),
+            EncodedImages::Extra
+        );
+        assert_eq!(String::from_utf8(out.clone()).unwrap(), r#"[[0,0,123,""]]"#);
     }
 
     #[test]

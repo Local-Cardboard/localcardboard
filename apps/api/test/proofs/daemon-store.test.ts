@@ -420,7 +420,50 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
       const artKeys = new Map<number, unknown>();
       let alsoTypes = 0;
       const row = built.texts("row.off", "row.json");
-      const images = built.texts("image.off", "image.json");
+      const imageCodes = built.wide("image.code");
+      const imageExtras = built.texts("image.off", "image.json");
+      const templateUrls = (side: "front" | "back", sid: string, ts: number | bigint) => {
+        const tail = `/${side}/${sid[0]}/${sid[1]}/${sid}.webp?${ts}`;
+        return {
+          thumb: `https://cards.scryfall.io/thumb${tail}`,
+          grid: `https://cards.scryfall.io/grid${tail}`,
+          display: `https://cards.scryfall.io/display${tail}`,
+        };
+      };
+      const decodeRawImages = (i: number, printingName: string, sid: string): unknown => {
+        const code = imageCodes[i]!;
+        const tag = Number(code >> 62n);
+        const payload = code & ((1n << 62n) - 1n);
+        if (tag === 0) return null;
+        if (tag === 1) {
+          return [{ face: 0, name: printingName, urls: templateUrls("front", sid, payload) }];
+        }
+        if (tag === 2) {
+          const sep = printingName.indexOf(" // ");
+          return [
+            {
+              face: 0,
+              name: printingName.slice(0, sep),
+              urls: templateUrls("front", sid, payload),
+            },
+            {
+              face: 1,
+              name: printingName.slice(sep + 4),
+              urls: templateUrls("back", sid, payload),
+            },
+          ];
+        }
+        const entries = JSON.parse(imageExtras[Number(payload)]!) as unknown[];
+        return entries.map((entry) => {
+          if (!Array.isArray(entry)) return entry;
+          const [face, side, ts, faceName] = entry as [number, 0 | 1, number, string?];
+          return {
+            face,
+            name: faceName ?? printingName,
+            urls: templateUrls(side === 0 ? "front" : "back", sid, ts),
+          };
+        });
+      };
       for (const r of stored) {
         const i = place.get(r.sid as string)!;
         const got: Record<string, unknown> = {};
@@ -453,7 +496,10 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
         );
         alsoTypes += Number(alsoA ?? false);
         [got.alsoA, want.alsoA] = [built.bit("bits.also_a", words, 0, i), alsoA ?? false];
-        [got.images, want.images] = [JSON.parse(images[i]!), r.printing_images || null];
+        [got.images, want.images] = [
+          decodeRawImages(i, r.name as string, r.sid as string),
+          r.printing_images ? (JSON.parse(r.printing_images as string) as unknown) : null,
+        ];
         got.row = JSON.parse(`${row[i]}0]`) as unknown;
         const day = new Date((r.released_day as number) * 86_400_000).toISOString().slice(0, 10);
         want.row = [r.card, r.oracle_null ? 0 : 1, r.name, r.sid, r.set_code, r.collector_number];

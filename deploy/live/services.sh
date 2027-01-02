@@ -21,7 +21,6 @@ case ${1:-} in
     # validation with the candidate lcb-search binary. Healthy reinstalls reuse the
     # existing snapshot and let lcb-search-publish.service formally confirm or update it
     # under its advisory lock after lcb-searchd starts.
-    rebuilt_snapshot=0
     if [[ ! -f "$site" || -L "$site" ]] \
       || ! runuser -u lcb -- "$search_bin" check --snapshot "$site" >/dev/null 2>&1; then
       candidate=/var/lib/lcb/.install.lcb-snap.bin.$$
@@ -35,14 +34,16 @@ case ${1:-} in
       runuser -u lcb -- flock "$site.lock" mv -fT "$candidate" "$site"
       rm -f "$candidate.lock" "$candidate".tmp.*
       trap - EXIT
-      rebuilt_snapshot=1
     fi
     install -m 644 /opt/localcardboard/current/deploy/live/lcb-* /etc/systemd/system/
     systemctl daemon-reload
-    if (( rebuilt_snapshot )) && systemctl is-active --quiet lcb-searchd.service; then
-      systemctl restart lcb-searchd.service
-    fi
-    systemctl enable --now \
+    # Enable all units before stopping lcb-searchd so an enable failure (e.g. a masked
+    # timer) cannot leave a healthy daemon stopped. Then activate the supporting units,
+    # replace lcb-searchd (stop before start clears /run/lcb/search.sock despite
+    # RuntimeDirectoryPreserve=restart so the socket wait only passes once the new binary
+    # is listening), and restart lcb-player-api independently so a failure in one does not
+    # skip submitting the others.
+    systemctl enable \
       lcb-searchd.service \
       lcb-photon.service \
       lcb-player-api.service \
@@ -51,6 +52,27 @@ case ${1:-} in
       lcb-stock-alerts.timer \
       lcb-watchdog.timer \
       lcb-backup.timer
+    unit_status=0
+    run_unit() {
+      local rc=0
+      "$@" || rc=$?
+      if (( rc != 0 && unit_status == 0 )); then
+        unit_status=$rc
+      fi
+    }
+    run_unit systemctl start \
+      lcb-photon.service \
+      lcb-search-publish.timer \
+      lcb-nightly-imports.timer \
+      lcb-stock-alerts.timer \
+      lcb-watchdog.timer \
+      lcb-backup.timer
+    run_unit systemctl stop lcb-searchd.service
+    run_unit systemctl start lcb-searchd.service
+    run_unit systemctl restart lcb-player-api.service
+    if (( unit_status != 0 )); then
+      exit "$unit_status"
+    fi
     timeout 10 bash -c 'until test -S /run/lcb/search.sock; do sleep 0.05; done'
     curl -qfsS --noproxy '*' --max-time 8 --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:2322/status
     systemctl start lcb-search-publish.service

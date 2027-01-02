@@ -53,8 +53,10 @@ interface PrintingRow<Images> {
   };
 }
 
+export const CARD_IMAGE_BASE = "https://cards.scryfall.io/";
+
 export function isCardImage(url: string | null): boolean {
-  return typeof url === "string" && url.startsWith("https://cards.scryfall.io/");
+  return typeof url === "string" && url.startsWith(CARD_IMAGE_BASE);
 }
 
 export const isShownImage = ({ urls }: CardImage) => Object.values(urls).every(isCardImage);
