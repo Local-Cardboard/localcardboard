@@ -740,3 +740,45 @@ it("preserves scroll when in-stock printings arrive late above a scrolled None-r
   // 1 column in tiny-browser: headingHeight (40) + 10 * rowHeight (152) = 1560px inserted above.
   expect(box().scrollTop).toBe(1000 + 40 + 10 * 152);
 });
+
+it("keeps collector number and selection checkmark on a dedicated second line separate from the truncated set name", async () => {
+  const longSet = "Avatar: The Last Airbender Eternal";
+  const view = await mount([
+    printing("100", { setName: longSet, collectorNumber: "100", shopCount: 1 }),
+    printing("101", { setName: longSet, collectorNumber: "101", shopCount: 1 }),
+  ]);
+  await view.open();
+
+  const options = view.page.all().filter((one) => one.getAttribute("role") === "option");
+  expect(options).toHaveLength(2);
+
+  // Selected printing (#100) has set name in [data-printing-set] and #100 + checkmark in [data-printing-number].
+  const selectedLabel = options[0]!
+    .all()
+    .find((one) => one.getAttribute("data-printing-label") !== null)!;
+  const setLine = selectedLabel
+    .all()
+    .find((one) => one.getAttribute("data-printing-set") !== null)!;
+  const numberLine = selectedLabel
+    .all()
+    .find((one) => one.getAttribute("data-printing-number") !== null)!;
+  const check = numberLine.all().find((one) => one.getAttribute("data-printing-check") !== null)!;
+
+  expect(setLine.textContent).toBe(longSet);
+  expect(numberLine.textContent.trim()).toBe("#100 ✓");
+  expect(check.getAttribute("aria-hidden")).toBe("true");
+  expect(selectedLabel.textContent).toBe(`${longSet} #100 ✓`);
+  expect(options[0]!.getAttribute("aria-label")).toBe(`${longSet}, number 100, 1993 · 1 shop`);
+
+  // Unselected same-set printing (#101) has its own dedicated collector number line and no checkmark.
+  const otherLabel = options[1]!
+    .all()
+    .find((one) => one.getAttribute("data-printing-label") !== null)!;
+  const otherNumberLine = otherLabel
+    .all()
+    .find((one) => one.getAttribute("data-printing-number") !== null)!;
+  expect(otherNumberLine.textContent.trim()).toBe("#101");
+  expect(
+    otherNumberLine.all().find((one) => one.getAttribute("data-printing-check") !== null),
+  ).toBeUndefined();
+});

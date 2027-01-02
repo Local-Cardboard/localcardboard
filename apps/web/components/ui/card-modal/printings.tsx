@@ -84,8 +84,16 @@ const Tile = memo(function Tile(props: TileProps) {
       onClick={() => onPress(printing.scryfallId)}
     >
       <div data-printing-label="">
-        {setName(printing)} #{printing.collectorNumber}
-        {selected && <span aria-hidden="true"> ✓</span>}
+        <span data-printing-set="">{setName(printing)}</span>{" "}
+        <span data-printing-number="">
+          <span>#{printing.collectorNumber}</span>
+          {selected && (
+            <span data-printing-check="" aria-hidden="true">
+              {" "}
+              ✓
+            </span>
+          )}
+        </span>
       </div>
       <span data-printing-image="">
         {printing.thumbnail && (
