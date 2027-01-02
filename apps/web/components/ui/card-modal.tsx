@@ -4,15 +4,33 @@ import { Dialog } from "@base-ui/react/dialog";
 import { type KeyboardEvent, useRef, useState } from "react";
 import type { CardModalProps } from "./card-modal/context";
 import { Header } from "./card-modal/frame";
+import { heroImageSource } from "./card-modal/hero-image";
 import { useContent } from "./card-modal/load-content";
 
-function Waiting({ picture, name }: { picture?: string; name: string }) {
+function Waiting({
+  picture,
+  preloadHero,
+  name,
+}: {
+  picture?: string;
+  preloadHero?: { src?: string; srcSet?: string };
+  name: string;
+}) {
   return (
     <>
+      {preloadHero?.src && (
+        <link
+          rel="preload"
+          as="image"
+          href={preloadHero.srcSet ? undefined : preloadHero.src}
+          imageSrcSet={preloadHero.srcSet}
+          fetchPriority="high"
+        />
+      )}
       <Header>
         <Dialog.Title>{name}</Dialog.Title>
       </Header>
-      {picture && <img src={picture} alt="" width={240} />}
+      {picture && <img src={picture} alt="" width={244} />}
       <p role="status">Loading card…</p>
     </>
   );
@@ -91,6 +109,8 @@ export function CardModal(given: CardModalProps) {
   const popup = useRef<HTMLDivElement>(null);
   const title = details?.card.name ?? name ?? "Loading card…";
   const lost = status === "gone" || status === "missing" || (status === "failed" && !details);
+  const preloadUrls = details?.printing.images[0]?.urls;
+  const preloadHero = preloadUrls ? heroImageSource(preloadUrls) : undefined;
   return (
     <Dialog.Root
       open={open}
@@ -113,7 +133,7 @@ export function CardModal(given: CardModalProps) {
             ) : details && Content ? (
               <Content {...props} details={details} />
             ) : (
-              <Waiting picture={props.picture} name={title} />
+              <Waiting picture={props.picture} preloadHero={preloadHero} name={title} />
             )}
           </Dialog.Popup>
         </Dialog.Viewport>

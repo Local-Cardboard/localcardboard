@@ -56,7 +56,15 @@ if [ "$*" = "--user start lcb-dev-sync.service" ]; then
 fi`,
   );
   stub("systemd-analyze", 'echo "$*" >>"$HOME/calls"');
-  stub("curl", 'echo "$HEALTH"');
+  stub(
+    "curl",
+    `for last; do :; done
+case "$last" in
+  http://127.0.0.1:3000/api/health) printf '%s\\n' "$HEALTH" ;;
+  http://127.0.0.1:3011/health) printf '%s\\n' "$ASSETS_HEALTH" ;;
+  *) exit 7 ;;
+esac`,
+  );
   write(join(home, "calls"), "");
   const run = (name: "updater" | "search", values: Record<string, string> = {}) =>
     bash(`bash deploy/dev/install-${name}.sh`, {
@@ -66,6 +74,7 @@ fi`,
         HOME: home,
         CHECK_MAIN: "0",
         LCB_DEV_ORIGIN: "https://dev.invalid:3010",
+        ASSETS_HEALTH: '{"ok":true}',
         ...values,
       },
     });
@@ -113,11 +122,18 @@ describe.runIf(linux)("dev first install", () => {
     write(file, "");
     const health = (target: string) => JSON.stringify({ ok: true, searches: target });
     expect((await run("search", { HEALTH: health("postgres") })).status).not.toBe(0);
+    expect(
+      (await run("search", { HEALTH: health("daemon"), ASSETS_HEALTH: '{"ok":false}' })).status,
+    ).not.toBe(0);
     const ok = await run("search", { HEALTH: health("daemon") });
     expect(ok.status, ok.out).toBe(0);
     expect(JSON.parse(ok.out)).toEqual({ ok: true, searches: "daemon" });
+    const searchConf = repoFile("deploy/dev/search.conf");
+    for (const unit of ["lcb-player-api", "lcb-dev-assets"]) {
+      expect(readFileSync(join(conf, `${unit}.service.d/search.conf`), "utf8")).toBe(searchConf);
+    }
     expect(calls()).toContain(
-      "--user restart lcb-player-api.service\n--user start lcb-dev-sync.service",
+      "--user restart lcb-player-api.service lcb-dev-assets.service\n--user start lcb-dev-sync.service",
     );
   });
 });

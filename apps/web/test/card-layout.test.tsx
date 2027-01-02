@@ -47,6 +47,7 @@ function markup(details: CardDetails, content?: ReactNode, printing?: string) {
 const read = (html: string) =>
   html
     .replace(/<img[^>]* alt="([^"]*)"[^>]*>/g, " $1 ")
+    .replace(/<svg[^>]* aria-label="([^"]*)"[^>]*>[\s\S]*?<\/svg>/g, " $1 ")
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ");
 

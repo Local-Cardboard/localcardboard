@@ -1,7 +1,7 @@
 import type { Reply } from "@localcardboard/contracts";
 import type { ShopContact } from "../../components/ui/card-modal/context";
 import { sampleContacts } from "../card-details/samples";
-import { UNCOMPRESSED } from "../uncompressed";
+import { headersForApi } from "../uncompressed";
 
 type Contacts = Record<string, ShopContact>;
 
@@ -37,7 +37,7 @@ async function askContacts(origin: string): Promise<Contacts> {
     const url = new URL("/api/shops", origin);
     const response = await fetch(url, {
       cache: "no-store",
-      headers: UNCOMPRESSED,
+      headers: headersForApi(origin),
       signal: AbortSignal.timeout(8000),
     });
     const reply: Reply<"GET /api/shops"> = await response.json();

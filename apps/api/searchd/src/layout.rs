@@ -11,10 +11,27 @@ fn permute<T: Copy>(rows: &mut Vec<T>, order: &[u32]) {
     *rows = order.iter().map(|&i| rows[i as usize]).collect();
 }
 
+macro_rules! load_section {
+    ($snapshot:expr, $name:literal, since_v8) => {
+        $snapshot.section_since_v8($name)?
+    };
+    ($snapshot:expr, $name:literal,) => {
+        $snapshot.section($name)?
+    };
+}
+
+#[cfg(test)]
+macro_rules! write_legacy_section {
+    ($writer:expr, $name:literal, $items:expr, since_v8) => {};
+    ($writer:expr, $name:literal, $items:expr,) => {
+        $writer.put($name, $items)?;
+    };
+}
+
 macro_rules! sections {
     (
         $(#[$doc:meta])* $owned:ident / $view:ident {
-            $($(#[$field_doc:meta])* $field:ident: $ty:ty = $name:literal,)*
+            $($(#[$field_doc:meta])* $field:ident: $ty:ty = $name:literal $([$compat:ident])?,)*
         }
     ) => {
         $(#[$doc])*
@@ -32,6 +49,13 @@ macro_rules! sections {
         impl $owned {
             pub fn write(&self, writer: &mut Writer) -> Result<()> {
                 $(writer.put($name, &self.$field)?;)*
+                Ok(())
+            }
+
+            #[cfg(test)]
+            pub fn write_legacy(&self, writer: &mut Writer) -> Result<()> {
+                writer.set_legacy_version();
+                $(write_legacy_section!(writer, $name, &self.$field, $($compat)?);)*
                 Ok(())
             }
 
@@ -66,7 +90,7 @@ macro_rules! sections {
             pub const NAMES: &'static [&'static str] = &[$($name,)*];
 
             pub fn load(snapshot: &'a Snapshot) -> Result<Self> {
-                Ok(Self { $($field: snapshot.section($name)?,)* })
+                Ok(Self { $($field: load_section!(snapshot, $name, $($compat)?),)* })
             }
 
             pub fn load_from_tail(
@@ -104,7 +128,13 @@ sections! {
         /// Each printing's row as a reply holds it, up to whether it's in stock.
         row_off: u32 = "row.off",
         row_json: u8 = "row.json",
-        /// Each printing's images as a reply holds them: a quoted, escaped string, or null.
+        /// Compact per-printing image code (top 2 bits select none, single-face template ts,
+        /// standard DFC shared template ts, or an index into `image.off` / `image.json`).
+        /// Absent in legacy `LCBNAT07` snapshots, which store one pre-escaped JSON string per
+        /// printing in `image.off` / `image.json`.
+        image_code: u64 = "image.code" [since_v8],
+        /// Offsets and compact JSON arrays for printings whose `image.code` has `IMAGE_TAG_EXTRA`
+        /// (or legacy per-printing image strings in `LCBNAT07` snapshots).
         image_off: u32 = "image.off",
         image_json: u8 = "image.json",
         p_name_rank: u32 = "p.name_rank",
@@ -374,6 +404,10 @@ pub enum LineIndex {
 }
 
 impl<'a> CardView<'a> {
+    pub fn has_section(version: u32, name: &str) -> bool {
+        !(version == format::LEGACY_VERSION && name == "image.code")
+    }
+
     pub fn postings(&self) -> Postings<'a> {
         Postings {
             words: self.bits_shown.len(),
@@ -446,3 +480,23 @@ pub const FINISH_ETCHED: u8 = 4;
 pub const TRI_FALSE: u8 = 0;
 pub const TRI_TRUE: u8 = 1;
 pub const TRI_NULL: u8 = 2;
+
+/// Bit shift for the 2-bit tag in `image.code`.
+pub const IMAGE_TAG_SHIFT: u32 = 62;
+/// Mask for the 62-bit payload in `image.code`.
+pub const IMAGE_PAYLOAD_MASK: u64 = (1u64 << IMAGE_TAG_SHIFT) - 1;
+/// No images (`null` on wire -> `[]`). Payload must be 0.
+pub const IMAGE_TAG_NONE: u64 = 0;
+/// Single front Scryfall template face with `face = 0`, `name == printing.name`, and
+/// timestamp `payload` (`0..=IMAGE_MAX_TEMPLATE_TS`). Emitted on wire as JSON integer `ts`.
+pub const IMAGE_TAG_SINGLE: u64 = 1;
+/// Standard 2-face DFC (`face 0 = front`, `face 1 = back`) with shared timestamp `payload`
+/// (`0..=IMAGE_MAX_TEMPLATE_TS`) and face names equal to `printing.name.split_once(" // ")`.
+/// Emitted on wire as JSON negative integer `-(ts + 1)`.
+pub const IMAGE_TAG_DFC: u64 = 2;
+/// Index into `image.off` / `image.json`, holding a compact JSON array of template tuples
+/// and/or verbatim fallback image objects.
+pub const IMAGE_TAG_EXTRA: u64 = 3;
+/// Maximum timestamp `ts` such that both `ts` and `-(ts + 1)` are exact JS safe integers
+/// (`Number.MIN_SAFE_INTEGER..=Number.MAX_SAFE_INTEGER`).
+pub const IMAGE_MAX_TEMPLATE_TS: u64 = (1u64 << 53) - 2;

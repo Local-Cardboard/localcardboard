@@ -488,6 +488,15 @@ export interface TimedOut {
   retryAfterSeconds?: number;
 }
 
+/** A page of a card's printings, without the selected printing, rulings or shop details. */
+export interface CardPrintingsFound {
+  ok: true;
+  /** The card's printings, one page at a time. Printings in stock in the area come first. The first entry on the first page is the default printing. */
+  printings: PrintingSummary[];
+  /** Send as cursor to get the next page. Null on the last page. */
+  nextCursor: ScryfallId | null;
+}
+
 export interface ShopsListed {
   ok: true;
   shops: ListedShop[];
@@ -824,6 +833,13 @@ export interface Responses {
     400: CardBadRequest;
     404: NotFound;
     409: PrintingUnavailable;
+    503: CardNotNow;
+  };
+  /** List a card's printings, one page at a time. */
+  "GET /api/cards/{cardKey}/printings": {
+    200: CardPrintingsFound;
+    400: CardBadRequest;
+    404: NotFound;
     503: CardNotNow;
   };
   /** Get one printing of a card. */

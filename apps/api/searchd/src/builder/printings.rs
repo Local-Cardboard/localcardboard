@@ -6,14 +6,17 @@ use serde_json::{Value, json};
 
 use super::closed::{ExtraMaps, ExtraPrintingData};
 use super::fold::{
-    colour_place, exact_names, flavor_fields, format_art_key, name_as_matched, parse_finishes_mask,
-    phrase_case_folded, rarity_place, render_printing_images, visit_json_text_array,
+    EncodedImages, colour_place, encode_printing_images, exact_names, flavor_fields,
+    format_art_key, name_as_matched, parse_finishes_mask, phrase_case_folded, rarity_place,
+    visit_json_text_array,
 };
 use super::{PRINTING_BATCH, ROW_BATCH, set_bit, tri};
 use crate::db::{self, Uuid};
 use crate::intern::{Interner, Strings};
-use crate::json_out;
-use crate::layout::{CardSections, FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, is_printing_column};
+use crate::layout::{
+    CardSections, FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, IMAGE_PAYLOAD_MASK, IMAGE_TAG_DFC,
+    IMAGE_TAG_EXTRA, IMAGE_TAG_NONE, IMAGE_TAG_SHIFT, IMAGE_TAG_SINGLE, is_printing_column,
+};
 use crate::{Error, Result, bail};
 
 pub struct Sets {
@@ -142,6 +145,7 @@ pub struct PrintingChunk {
     tuples: Interner<i32>,
     numbers: Interner<u64>,
     art_keys: Strings,
+    image_code: Vec<u64>,
     image_off: Vec<u32>,
     image_json: Vec<u8>,
     illus_off: Vec<u32>,
@@ -343,20 +347,28 @@ pub fn read_printing_chunk(
 
         let name_opt = text(name)?;
         out.name.push(strings.opt(name_opt));
-        let has_images = render_printing_images(
+        let encoded = encode_printing_images(
             &mut img_buf,
-            name_opt.unwrap_or(""),
+            &id.0,
+            name_opt,
             db::get::<bool>(row, img_is_card)?,
             text(img_or_faces)?,
         )?;
-        json_out::str_or_null(
-            &mut out.image_json,
-            has_images.then_some(img_buf.as_slice()),
-        );
-        let Ok(end) = u32::try_from(out.image_json.len()) else {
-            bail!("printing images exceed the 32-bit snapshot offset");
+        let code = match encoded {
+            EncodedImages::None => IMAGE_TAG_NONE << IMAGE_TAG_SHIFT,
+            EncodedImages::Single(ts) => (IMAGE_TAG_SINGLE << IMAGE_TAG_SHIFT) | ts,
+            EncodedImages::Dfc(ts) => (IMAGE_TAG_DFC << IMAGE_TAG_SHIFT) | ts,
+            EncodedImages::Extra => {
+                let idx = (out.image_off.len() - 1) as u64;
+                out.image_json.extend_from_slice(&img_buf);
+                let Ok(end) = u32::try_from(out.image_json.len()) else {
+                    bail!("printing images exceed the 32-bit snapshot offset");
+                };
+                out.image_off.push(end);
+                (IMAGE_TAG_EXTRA << IMAGE_TAG_SHIFT) | idx
+            }
         };
-        out.image_off.push(end);
+        out.image_code.push(code);
 
         let code = text(set_code)?;
         out.set_code.push(strings.opt(code));
@@ -627,6 +639,7 @@ pub fn merge_printings(
     let mut art_keys = Strings::default();
     let mut tmp_ids = Vec::with_capacity(8);
 
+    let total_image_extras: usize = chunks.iter().map(|ch| ch.image_off.len() - 1).sum();
     let total_image_bytes: usize = chunks.iter().map(|ch| ch.image_json.len()).sum();
     let total_illus: usize = chunks.iter().map(|ch| ch.illus_items.len()).sum();
 
@@ -635,7 +648,8 @@ pub fn merge_printings(
     c.bits_extra = vec![0; words];
     c.bits_also_a = vec![0; words];
     c.reserve_rows(is_printing_column, n);
-    c.image_off.reserve(n + 1);
+    c.image_code.reserve(n);
+    c.image_off.reserve(total_image_extras + 1);
     c.image_off.push(0);
     c.image_json.reserve(total_image_bytes);
     c.p_illus_off.reserve(n + 1);
@@ -706,14 +720,23 @@ pub fn merge_printings(
         }
         c.p_name.push(map_str(smap, ch.name[ri]));
 
-        let img_start = ch.image_off[ri] as usize;
-        let img_end = ch.image_off[ri + 1] as usize;
-        c.image_json
-            .extend_from_slice(&ch.image_json[img_start..img_end]);
-        let Ok(end) = u32::try_from(c.image_json.len()) else {
-            bail!("printing images exceed the 32-bit snapshot offset");
-        };
-        c.image_off.push(end);
+        let code = ch.image_code[ri];
+        if (code >> IMAGE_TAG_SHIFT) == IMAGE_TAG_EXTRA {
+            let local_idx = (code & IMAGE_PAYLOAD_MASK) as usize;
+            let global_idx = (c.image_off.len() - 1) as u64;
+            let img_start = ch.image_off[local_idx] as usize;
+            let img_end = ch.image_off[local_idx + 1] as usize;
+            c.image_json
+                .extend_from_slice(&ch.image_json[img_start..img_end]);
+            let Ok(end) = u32::try_from(c.image_json.len()) else {
+                bail!("printing images exceed the 32-bit snapshot offset");
+            };
+            c.image_off.push(end);
+            c.image_code
+                .push((IMAGE_TAG_EXTRA << IMAGE_TAG_SHIFT) | global_idx);
+        } else {
+            c.image_code.push(code);
+        }
 
         c.p_set_code.push(map_str(smap, ch.set_code[ri]));
         c.p_own_set.push(ch.own_set[ri]);

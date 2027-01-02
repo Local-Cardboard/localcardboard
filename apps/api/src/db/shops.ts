@@ -120,6 +120,11 @@ export type ShopDetails = Pick<
 type ShopDetailsJson = Omit<ShopDetails, keyof Schedule | "distanceMiles"> &
   StoredSchedule & { distanceMiles: number | null };
 
+export const shopsScheduleFingerprint: SQL = sql`concat_ws('|',
+  (SELECT count(*)::text || ':' || coalesce(bit_xor(hashtextextended(ctid::text || ':' || xmin::text, 0)), 0)::text FROM ${shop}),
+  (SELECT count(*)::text || ':' || coalesce(bit_xor(hashtextextended(ctid::text || ':' || xmin::text, 0)), 0)::text FROM ${shopWeeklyEvent})
+)`;
+
 export function countedShopDetailsJson(filter: CountedShopFilter = {}): SQL {
   const eventFields = Object.fromEntries(
     Object.entries(storedEventFields).map(([key, column]) => [key, sql`${column}`]),

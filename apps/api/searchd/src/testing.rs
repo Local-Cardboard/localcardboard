@@ -174,11 +174,8 @@ pub fn blank_sections(printings: usize) -> (CardSections, StockSections) {
     card.p_sid = (0..printings as u128).map(u128::to_be_bytes).collect();
     card.rank_tail = (0..printings as u32).collect();
     card.fill_empty(is_printing_column, printings);
-    for off in [
-        &mut card.p_illus_off,
-        &mut card.row_off,
-        &mut card.image_off,
-    ] {
+    card.image_code = vec![0; printings];
+    for off in [&mut card.p_illus_off, &mut card.row_off] {
         *off = vec![0; printings + 1];
     }
     card.bits_shown = ones_below(printings);
@@ -250,6 +247,26 @@ pub fn write(
     stock: &mut StockSections,
     generation: &Generation,
 ) {
+    write_version(path, card, stock, generation, false);
+}
+
+/// Writes a genuine legacy `LCBNAT07` snapshot (omitting `image.code`).
+pub fn write_legacy(
+    path: &Path,
+    card: &mut CardSections,
+    stock: &mut StockSections,
+    generation: &Generation,
+) {
+    write_version(path, card, stock, generation, true);
+}
+
+fn write_version(
+    path: &Path,
+    card: &mut CardSections,
+    stock: &mut StockSections,
+    generation: &Generation,
+    legacy: bool,
+) {
     index::fill(card).unwrap();
     index_lines(stock, card.p_sid.len()).unwrap();
     let counts = Counts {
@@ -279,7 +296,11 @@ pub fn write(
         "sets": { "code": vec!["s"; sets] },
     });
     format::write_atomically(path, |writer| {
-        card.write(writer)?;
+        if legacy {
+            card.write_legacy(writer)?;
+        } else {
+            card.write(writer)?;
+        }
         writer.end_card_part()?;
         stock.write(writer)?;
         let meta = serde_json::to_vec(&meta)?;

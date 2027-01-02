@@ -1,8 +1,30 @@
 import { Fragment } from "react";
+import rawSymbols from "./symbol-data.json";
+
+type GroupAttrs = {
+  fill?: string;
+  fillRule?: "evenodd" | "nonzero";
+  opacity?: string;
+  stroke?: string;
+  transform?: string;
+};
+
+type CircleShape = readonly ["c", cx: string, cy: string, r: string, fill: string];
+type PathShape = readonly ["p", d: string, fill?: string, fillRule?: "evenodd" | "nonzero"];
+
+type SymbolPicture = {
+  w: number;
+  h: number;
+  g?: GroupAttrs;
+  s: readonly (CircleShape | PathShape)[];
+};
+
+const PICTURES = rawSymbols as unknown as Record<string, SymbolPicture>;
 
 /**
- * Every card symbol with a picture in `public/card-symbols`, copied from Scryfall. A newer one
- * shows as its letters until it is added there and here.
+ * Every card symbol with a picture in `public/card-symbols`, copied from Scryfall and inlined in
+ * `symbol-data.json` so opening card text needs zero extra image requests. A newer one shows as
+ * its letters until it is added there and here.
  */
 export const DRAWN = new Set(
   (
@@ -20,13 +42,29 @@ function Symbol({ code, large }: { code: string; large?: boolean }) {
   if (!DRAWN.has(code)) {
     return <span>{code}</span>;
   }
+  const picture = PICTURES[symbolFile(code)];
+  if (!picture) {
+    return <span>{code}</span>;
+  }
+  const height = large ? 22 : 18;
+  const width = Math.round((height * picture.w) / picture.h);
+  const shapes = picture.s.map((shape, index) =>
+    shape[0] === "c" ? (
+      <circle key={index} cx={shape[1]} cy={shape[2]} r={shape[3]} fill={shape[4]} />
+    ) : (
+      <path key={index} d={shape[1]} fill={shape[2] || undefined} fillRule={shape[3]} />
+    ),
+  );
   return (
-    <img
-      src={`/card-symbols/${symbolFile(code)}`}
-      alt={code}
-      draggable={false}
-      height={large ? 22 : 18}
-    />
+    <svg
+      role="img"
+      aria-label={code}
+      viewBox={`0 0 ${picture.w} ${picture.h}`}
+      width={width}
+      height={height}
+    >
+      {picture.g ? <g {...picture.g}>{shapes}</g> : shapes}
+    </svg>
   );
 }
 

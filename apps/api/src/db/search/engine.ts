@@ -11,6 +11,7 @@ import {
   type Db,
   type TimedRead,
 } from "@/db/query";
+import type { DaemonSearchMeta } from "@/db/response-cache";
 import { cardPrinting, cardType } from "@/db/schema";
 import { readSearchFactsFreshness } from "@/db/search-facts";
 import {
@@ -118,14 +119,20 @@ export function search(db: Db, request: SearchRequest): Promise<SearchResult> {
   return searchWithTimeLimit(db, request, TIME_LIMIT_MS);
 }
 
-export async function searchWithTimeLimit<Refused = never>(
+export interface DaemonSearchHooks<Hit extends object = never> {
+  onGeneration?: (generation: string) => Hit | undefined;
+  onCacheMeta?: (meta: DaemonSearchMeta) => void;
+}
+
+export async function searchWithTimeLimit<Refused = never, Hit extends object = never>(
   db: Db,
   request: SearchRequest,
   timeLimitMs: number,
   beforePostgres?: () => Refused | undefined,
   signal?: AbortSignal,
   parsed?: ReadText,
-): Promise<SearchResult | Refused> {
+  daemonHooks?: DaemonSearchHooks<Hit>,
+): Promise<SearchResult | Refused | Hit> {
   if (signal?.aborted) throw new AbortedError();
   const deadline = performance.now() + timeLimitMs;
   const read = readsBefore(db, deadline, undefined, signal);
@@ -135,8 +142,23 @@ export async function searchWithTimeLimit<Refused = never>(
     throw new RangeError(`page ${page} of ${pageSize} cards isn't a page`);
   }
   if (area) assertArea(area);
-  const asked = { text, area, page, pageSize, includeUnstocked, read: parsed };
-  const fromDaemon = await searchWithDaemon(db, asked, context.hiddenTags, deadline, signal);
+  const asked = {
+    text,
+    area,
+    page,
+    pageSize,
+    includeUnstocked,
+    read: parsed,
+    onCacheMeta: daemonHooks?.onCacheMeta,
+  };
+  const fromDaemon = await searchWithDaemon(
+    db,
+    asked,
+    context.hiddenTags,
+    deadline,
+    signal,
+    daemonHooks?.onGeneration,
+  );
   if (fromDaemon) return fromDaemon;
 
   const refused = beforePostgres?.();

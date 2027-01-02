@@ -2,6 +2,13 @@ import { longSearchDb } from "@/db/client";
 import { goPath } from "@/db/go-endpoint";
 import { canReadAgain, DeadlineExceeded, isAborted, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
+import {
+  cachedJsonAnswer,
+  daemonSearchCacheFor,
+  encodeJsonBytes,
+  isCacheableDb,
+  type DaemonSearchMeta,
+} from "@/db/response-cache";
 import type { SearchResponse } from "@/lib/contract";
 import { countsSearchVisitors, getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
@@ -15,10 +22,11 @@ import {
   lastPage,
   searchWithTimeLimit,
   TIME_LIMIT_MS,
+  type DaemonSearchHooks,
   type SearchRequest,
   type SearchResult,
 } from "./engine";
-import { readText, timedOut, type ReadText } from "./refusals";
+import { readText, searchedPart, timedOut, warningsFor, type ReadText } from "./refusals";
 
 const MOST_CARDS_A_PAGE = 175;
 
@@ -130,6 +138,15 @@ function found(result: Extract<SearchResult, { ok: true }>): SearchResponse {
   return { ...result, cards, lastPage: lastPage(result) };
 }
 
+type CachedOutcome = { readonly kind: "cached"; readonly bytes: Uint8Array<ArrayBuffer> };
+
+type LookUpOutcome =
+  | CachedOutcome
+  | { readonly kind: "result"; readonly result: SearchResult | "full" | "busy" };
+
+const isCachedOutcome = (value: SearchResult | "full" | CachedOutcome): value is CachedOutcome =>
+  typeof value === "object" && "kind" in value;
+
 export async function answerSearch(
   db: Db,
   request: Request,
@@ -140,6 +157,12 @@ export async function answerSearch(
   if (request.signal.aborted) return clientLeft();
   const started = performance.now();
   const read = readText(asked.text);
+  const precheck =
+    "reading" in read
+      ? searchedPart(read.reading, read.displayOptions, warningsFor(read.reading, []))
+      : read;
+  const cacheable =
+    !("ok" in precheck) && "reading" in read && timeLimitMs > 0 && isCacheableDb(db);
   const long = "reading" in read && isLongSearch(read.reading);
   const slots = long ? longSlots : otherSlots;
   const from = long ? longSearchDb(db) : db;
@@ -154,16 +177,29 @@ export async function answerSearch(
     }
     const parsed = firstRead;
     firstRead = undefined;
-    let result: SearchResult | "full" | "busy";
+    let outcome: LookUpOutcome;
     try {
-      result = slots.line.take(activeLimit(slots))
-        ? await lookUp(from, slots, asked, caller, caller.deadline, [caller], parsed)
-        : await waitForSearch(from, slots, asked, caller, started, until, timeLimitMs, parsed);
+      outcome = slots.line.take(activeLimit(slots))
+        ? await lookUp(from, db, slots, asked, caller, caller.deadline, [caller], cacheable, parsed)
+        : await waitForSearch(
+            from,
+            db,
+            slots,
+            asked,
+            caller,
+            started,
+            until,
+            timeLimitMs,
+            cacheable,
+            parsed,
+          );
     } finally {
       if (!caller.turn?.searching) caller.turn?.end();
     }
     // Whatever the search found, a player who left can't receive it.
     if (request.signal.aborted) return clientLeft();
+    if (outcome.kind === "cached") return cachedJsonAnswer(outcome.bytes);
+    const { result } = outcome;
     if (result === "full") continue;
     if (result === "busy") return busyAnswer();
     if (result.ok) {
@@ -180,13 +216,15 @@ type Caller = { deadline: number; signal: AbortSignal; turn?: Turn };
 
 async function lookUp(
   db: Db,
+  cacheDb: Db,
   slots: Slots,
   asked: SearchRequest,
   { turn }: Caller,
   deadline: number,
   callers: Caller[],
+  cacheable: boolean,
   parsed?: ReadText,
-) {
+): Promise<LookUpOutcome> {
   if (turn) turn.searching = true;
   let postgres = false;
   // Cancel the shared lookup only once every player waiting for it has left.
@@ -199,7 +237,8 @@ async function lookUp(
   }
   checkCallers();
   let nextRead = parsed;
-  const read = (ms: number) => {
+  let daemonMeta: DaemonSearchMeta | undefined;
+  const read = (ms: number, daemonHooks?: DaemonSearchHooks<CachedOutcome>) => {
     const pass = nextRead;
     nextRead = undefined;
     return searchWithTimeLimit(
@@ -216,21 +255,67 @@ async function lookUp(
       },
       groupCancel.signal,
       pass,
+      daemonHooks,
     );
   };
   try {
-    return await read(deadline - performance.now());
+    const daemon = getSearchDaemon();
+    const cache =
+      cacheable && daemon && slots.postgres === 0 ? daemonSearchCacheFor(cacheDb) : undefined;
+    const requestKey =
+      cache && daemon
+        ? `${daemon.socket}\0${daemon.standby ?? ""}\0${asked.page ?? 1}\0${asked.pageSize ?? MOST_CARDS_A_PAGE}\0${
+            asked.area ? `${asked.area.place.lat},${asked.area.place.lng},${asked.area.miles}` : ""
+          }\0${asked.text}`
+        : undefined;
+    const result = await read(
+      deadline - performance.now(),
+      cache && requestKey !== undefined
+        ? {
+            onGeneration: (generation) => {
+              if (slots.postgres !== 0) return undefined;
+              const bytes = cache.lookup(generation, requestKey);
+              return bytes ? { kind: "cached", bytes } : undefined;
+            },
+            onCacheMeta: (meta) => {
+              daemonMeta = meta;
+            },
+          }
+        : undefined,
+    );
+    if (isCachedOutcome(result)) {
+      if (groupCancel.signal.aborted) return { kind: "result", result: "busy" };
+      if (performance.now() >= deadline) return { kind: "result", result: timedOut([]) };
+      return result;
+    }
+    // Only persist daemon-backed results, and never cache an empty result without didYouMean
+    // (whose correction lookup may have timed out and returned dym: null).
+    if (
+      cache &&
+      requestKey !== undefined &&
+      daemonMeta !== undefined &&
+      !postgres &&
+      typeof result === "object" &&
+      result.ok &&
+      !(result.total === 0 && result.leftOut === 0 && result.didYouMean === undefined)
+    ) {
+      const bytes = encodeJsonBytes(found(result));
+      cache.store(daemonMeta, requestKey, bytes);
+      return { kind: "cached", bytes };
+    }
+    return { kind: "result", result };
   } catch (error) {
-    if (isAborted(error)) return "busy" as const;
+    if (isAborted(error)) return { kind: "result", result: "busy" };
     if (!canReadAgain(error)) throw error;
     // A player who left can no longer extend the group's time or cause a retry.
     const retryBy = Math.max(...callers.map((c) => (c.signal.aborted ? 0 : c.deadline)));
     const remaining = retryBy - performance.now();
     if (remaining <= 0) throw error;
     try {
-      return await read(remaining);
+      const retried = await read(remaining);
+      return isCachedOutcome(retried) ? retried : { kind: "result", result: retried };
     } catch (retryError) {
-      if (isAborted(retryError)) return "busy" as const;
+      if (isAborted(retryError)) return { kind: "result", result: "busy" };
       throw retryError;
     }
   } finally {
@@ -247,20 +332,20 @@ async function lookUp(
 
 interface SharedRead {
   deadline: number;
-  result: Promise<SearchResult | "full" | "busy">;
+  result: Promise<LookUpOutcome>;
 }
 
-async function answerBy(read: SharedRead, deadline: number) {
+async function answerBy(read: SharedRead, deadline: number): Promise<LookUpOutcome> {
   if (deadline === read.deadline) return read.result;
   try {
-    const result = await within(
+    const outcome = await within(
       read.result,
       Math.ceil(deadline - performance.now()),
       () => new DeadlineExceeded(),
     );
-    return performance.now() >= deadline ? timedOut([]) : result;
+    return performance.now() >= deadline ? { kind: "result", result: timedOut([]) } : outcome;
   } catch (error) {
-    if (error instanceof DeadlineExceeded) return timedOut([]);
+    if (error instanceof DeadlineExceeded) return { kind: "result", result: timedOut([]) };
     throw error;
   }
 }
@@ -275,15 +360,17 @@ const waiting = new WeakMap<Db, Map<string, WaitingSearch>>();
 
 async function waitForSearch(
   db: Db,
+  cacheDb: Db,
   slots: Slots,
   asked: SearchRequest,
   caller: Caller,
   started: number,
   until: number,
   timeLimitMs: number,
+  cacheable: boolean,
   parsed?: ReadText,
-): Promise<SearchResult | "full" | "busy"> {
-  if (!getSearchDaemon()?.standby) return "busy";
+): Promise<LookUpOutcome> {
+  if (!getSearchDaemon()?.standby) return { kind: "result", result: "busy" };
   let searches = waiting.get(db);
   if (!searches) waiting.set(db, (searches = new Map()));
   const { signal } = caller;
@@ -294,22 +381,25 @@ async function waitForSearch(
   };
   const leave = AbortSignal.any([signal, batch.started.signal]);
   const place = slots.line.wait(leave, until, started);
-  if (!place) return "busy";
+  if (!place) return { kind: "result", result: "busy" };
   searches.set(key, batch);
   batch.waiting.add(caller);
   const admitted = await place;
   batch.waiting.delete(caller);
   if (batch.read) {
     if (admitted) slots.line.release(activeLimit(slots));
-    if (signal.aborted || performance.now() >= until) return "busy";
+    if (signal.aborted || performance.now() >= until) return { kind: "result", result: "busy" };
   } else if (!admitted) {
     if (!batch.waiting.size) searches.delete(key);
-    return "busy";
+    return { kind: "result", result: "busy" };
   } else {
     searches.delete(key);
     const callers = [caller, ...batch.waiting];
     const deadline = Math.max(...callers.map((other) => other.deadline));
-    batch.read = { deadline, result: lookUp(db, slots, asked, caller, deadline, callers, parsed) };
+    batch.read = {
+      deadline,
+      result: lookUp(db, cacheDb, slots, asked, caller, deadline, callers, cacheable, parsed),
+    };
     batch.started.abort();
   }
   return answerBy(batch.read, caller.deadline);

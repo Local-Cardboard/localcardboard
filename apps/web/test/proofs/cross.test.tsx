@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadCard } from "../../app/card-details/load";
+import { loadCard, loadCardPrintings } from "../../app/card-details/load";
 import { CardProvider } from "../../components/ui/card-modal/context";
 import { Shops } from "../../components/ui/card-modal/shops";
 import { cardProps, sampleDetails } from "../card";
@@ -38,6 +38,7 @@ describe("the wait for the player API", () => {
     // Only these ask the API. The rest of the site asks the website's own routes.
     const asking = files.filter((file) => /\bfetch\(url\b/.test(read(file)));
     expect(asking.toSorted()).toEqual([
+      "app/api/set-symbols/[file]/route.ts",
       "app/card-details/load.ts",
       "app/search.ts",
       "app/shop-contacts/load.ts",
@@ -54,9 +55,11 @@ describe("the wait for the player API", () => {
       api("db/search/daemon-client.ts"),
       /const ANSWER_GRACE_MS = ([\d_]+);/g,
     );
-    const others = ["db/card-endpoint.ts", "db/shops-endpoint.ts"].flatMap((path) =>
-      milliseconds(api(path), limit),
-    );
+    const others = [
+      "db/card-endpoint.ts",
+      "db/set-symbol-endpoint.ts",
+      "db/shops-endpoint.ts",
+    ].flatMap((path) => milliseconds(api(path), limit));
     const longest = Math.max(search! + grace!, ...others);
     expect(Math.min(...waits) - longest).toBeGreaterThanOrEqual(1_000);
   });
@@ -82,6 +85,20 @@ describe("the card details", () => {
       expect(size).toBeGreaterThanOrEqual(1);
       expect(size).toBeLessThanOrEqual(most);
     }
+
+    const printingsSizes: string[] = [];
+    vi.stubGlobal("fetch", async (url: URL) => {
+      printingsSizes.push(url.searchParams.get("pageSize")!);
+      return Response.json({ ok: false, refusal: "not-found", message: "No." }, { status: 404 });
+    });
+    await loadCardPrintings({ card: "x", cursor: "c1" }, "http://api.test");
+    expect(printingsSizes).toEqual(["1000"]);
+    const mostPrintings = Number(
+      /MOST_PRINTINGS_WITHOUT_LISTINGS = ([\d_]+)/
+        .exec(api("db/card-endpoint.ts"))![1]!
+        .replaceAll("_", ""),
+    );
+    expect(Number(printingsSizes[0])).toBeLessThanOrEqual(mostPrintings);
   });
 });
 

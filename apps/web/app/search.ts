@@ -1,9 +1,11 @@
 import type { Reply, SearchCard } from "@localcardboard/contracts";
-import { UNCOMPRESSED } from "./uncompressed";
+import { headersForApi, isOnThisMachine } from "./uncompressed";
 
 type Result = Pick<SearchCard, "name" | "cardKey" | "shops"> & {
   printing?: undefined;
   image?: undefined;
+  thumb?: undefined;
+  displayImage?: undefined;
 };
 
 const samples: Result[] = [
@@ -24,7 +26,6 @@ const samples: Result[] = [
 ];
 
 const ADDRESS_HEADER = "CF-Connecting-IP";
-const ON_THIS_MACHINE = ["127.0.0.1", "localhost", "[::1]"];
 
 /**
  * The visitor's address, for the API to share out its search places. Undefined unless
@@ -32,7 +33,7 @@ const ON_THIS_MACHINE = ["127.0.0.1", "localhost", "[::1]"];
  */
 export async function visitorAddress(origin: string | undefined, read: () => Promise<Headers>) {
   if (process.env.LCB_SEARCH_CLIENT_SOURCE !== "cloudflare-tunnel" || !origin) return undefined;
-  if (!ON_THIS_MACHINE.includes(URL.parse(origin)?.hostname ?? "")) return undefined;
+  if (!isOnThisMachine(origin)) return undefined;
   return (await read()).get(ADDRESS_HEADER) ?? undefined;
 }
 
@@ -49,7 +50,7 @@ export async function search(query: string, origin?: string, visitor?: string) {
     url.searchParams.set("q", query);
     const response = await fetch(url, {
       cache: "no-store",
-      headers: { ...UNCOMPRESSED, ...(visitor && { [ADDRESS_HEADER]: visitor }) },
+      headers: { ...headersForApi(origin), ...(visitor && { [ADDRESS_HEADER]: visitor }) },
       // A redirect could take the address to another machine.
       redirect: visitor ? "error" : "follow",
       signal: AbortSignal.timeout(8000),
@@ -63,9 +64,16 @@ export async function search(query: string, origin?: string, visitor?: string) {
     }
     if (response.ok && reply.ok === true && Array.isArray(reply.cards)) {
       const { total, warnings, coverage, leftOut } = reply;
+      const base = response.url || url;
+      const resolve = (href: string | undefined) => (href ? new URL(href, base).href : undefined);
       const cards = reply.cards.map((card) => {
-        const picture = card.printing.images[0]?.urls.grid;
-        return { ...card, image: picture && new URL(picture, response.url || url).href };
+        const urls = card.printing.images[0]?.urls;
+        return {
+          ...card,
+          image: resolve(urls?.grid),
+          thumb: resolve(urls?.thumb),
+          displayImage: resolve(urls?.display),
+        };
       });
       return { cards, total, warnings, coverage, leftOut };
     }

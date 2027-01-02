@@ -34,21 +34,52 @@ if (typeof window !== "undefined") {
   });
 }
 
-/** Asks our own site for JSON. Undefined if it refuses, and throws if the reply never comes. */
-export async function request<T>(path: string, signal?: AbortSignal): Promise<T | undefined> {
+/** Fetches JSON from our own site without foreground bfcache tracking. Clears lost state on success. */
+export async function fetchJson<T>(path: string, signal?: AbortSignal): Promise<T | undefined> {
+  const response = await fetch(path, { signal });
+  if (!response.ok) return undefined;
+  const data: T = await response.json();
+  clearLost(path);
+  return data;
+}
+
+/**
+ * Tracks a foreground caller waiting on `path` so Safari bfcache restores reload the page if the
+ * request is still pending or throws while that caller stays interested. Aborting `signal` (even
+ * after settlement) removes the caller's failure entry.
+ */
+export async function trackForeground<T>(
+  path: string,
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) {
+    void promise.catch(() => {});
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
   waiting++;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    waiting--;
+    signal?.removeEventListener("abort", finish);
+  };
+  signal?.addEventListener("abort", finish, { once: true });
   try {
-    const response = await fetch(path, { signal });
-    if (!response.ok) return undefined;
-    const data: T = await response.json();
-    clearLost(path);
-    return data;
+    const result = await promise;
+    finish();
+    return result;
   } catch (error) {
+    finish();
     if (!signal?.aborted) trackLost(path, signal);
     throw error;
-  } finally {
-    waiting--;
   }
+}
+
+/** Asks our own site for JSON. Undefined if it refuses, and throws if the reply never comes. */
+export async function request<T>(path: string, signal?: AbortSignal): Promise<T | undefined> {
+  return await trackForeground(path, fetchJson<T>(path, signal), signal);
 }
 
 /** How many times the player came back to this page after leaving it. */
@@ -65,11 +96,7 @@ export function useReturns() {
 /** Asks again for what the page already shows. If that fails, the page can keep what it has. */
 export async function requestAgain<T>(path: string, signal: AbortSignal): Promise<T | undefined> {
   try {
-    const response = await fetch(path, { signal });
-    if (!response.ok) return undefined;
-    const data: T = await response.json();
-    clearLost(path);
-    return data;
+    return await fetchJson<T>(path, signal);
   } catch {
     // The page is still complete, so this never needs a reload.
   }

@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { cardDetails, printingImages, type StoredPrinting } from "@/db/card-details";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, cardPrintingImage } from "@/db/schema";
 import { loadShops } from "@/db/shops";
 import { printingImagesJson } from "@/db/shown-printings";
 import { type ShopStockLine, writeShopStock } from "@/db/stock";
@@ -267,6 +267,7 @@ describe("a printing's pictures", () => {
     try {
       const found = await database.rows<{ data: StoredPrinting; images: CardImage[] | null }>(
         sql`SELECT data, ${printingImagesJson} AS images FROM ${cardPrinting}
+          LEFT JOIN ${cardPrintingImage} ON ${cardPrintingImage.scryfallId} = ${cardPrinting.scryfallId}
           WHERE oracle_id = ${syntheticId(999)}`,
       );
       expect(found).toHaveLength(stored.length);

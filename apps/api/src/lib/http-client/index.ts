@@ -88,7 +88,12 @@ export interface HttpClient {
   getText(url: string, accept?: string): Promise<string>;
   // A status in `answers` is read as the answer rather than a failure, as Scryfall's
   // search answers a search that finds nothing with 404 and one it refuses with 400.
-  getResponse(url: string, accept: string, answers?: readonly number[]): Promise<Response>;
+  getResponse(
+    url: string,
+    accept: string,
+    answers?: readonly number[],
+    signal?: AbortSignal,
+  ): Promise<Response>;
   getBytes(url: string, accept: string): Promise<Buffer>;
   download(url: string, path: string, expected: ExpectedFile): Promise<void>;
 }
@@ -109,13 +114,62 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     }
   };
 
-  async function request(url: string, accept: string, answers: readonly number[] = []) {
+  const sleepWithAbort = (ms: number, signal?: AbortSignal) => {
+    if (!signal) return sleep(ms);
+    if (signal.aborted) return Promise.reject(abortError(signal));
+    if (!options.sleep) return delay(ms, undefined, { signal });
+    return awaitWithAbort(sleep(ms), signal);
+  };
+
+  async function request(
+    url: string,
+    accept: string,
+    answers: readonly number[] = [],
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    if (signal?.aborted) throw abortError(signal);
     const headers = { "User-Agent": userAgent, Accept: accept };
-    if (!isScryfall(url)) return send(url, headers, answers);
+    if (!isScryfall(url)) return send(url, headers, answers, 0, signal);
     validateRequestHeaders(headers);
-    const turn = rateLimit.previousScryfallRequest.then(() => send(url, headers, answers));
-    rateLimit.previousScryfallRequest = turn.catch(() => undefined);
-    return turn;
+    if (!signal) {
+      const turn = rateLimit.previousScryfallRequest.then(() => send(url, headers, answers));
+      rateLimit.previousScryfallRequest = turn.catch(() => undefined);
+      return turn;
+    }
+    let started = false;
+    const run = rateLimit.previousScryfallRequest.then(async () => {
+      if (signal.aborted) return undefined;
+      started = true;
+      const response = await send(url, headers, answers, 0, signal);
+      if (signal.aborted) {
+        await response.body?.cancel().catch(() => {});
+        return undefined;
+      }
+      return response;
+    });
+    rateLimit.previousScryfallRequest = run.catch(() => undefined);
+    const response = await new Promise<Response | undefined>((resolve, reject) => {
+      const onAbort = () => {
+        if (!started) reject(abortError(signal));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      run.then(
+        (value) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        },
+        (error: unknown) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      );
+    });
+    if (signal.aborted) {
+      await response?.body?.cancel().catch(() => {});
+      throw abortError(signal);
+    }
+    if (!response) throw abortError(signal);
+    return response;
   }
 
   async function send(
@@ -123,7 +177,9 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     headers: Record<string, string>,
     answers: readonly number[],
     hops = 0,
+    signal?: AbortSignal,
   ): Promise<Response> {
+    if (signal?.aborted) throw abortError(signal);
     if (isMoxfield(url)) throw new Error(MOXFIELD_REFUSAL);
     if (allowUrl && !allowUrl(url)) throw new Error(`${url}: blocked by allowed host check`);
     const scryfall = isScryfall(url);
@@ -136,41 +192,82 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     // as a value, so a failure of the pace itself, which nothing retries, is all that
     // rejects.
     const sendOnce = async (): Promise<Sent | undefined> => {
+      if (signal?.aborted) throw abortError(signal);
       checkStoppedBy429(url);
       const unsent = new AbortController();
-      const advance =
-        scryfall && options.beforeScryfallConnect
-          ? await options.beforeScryfallConnect()
-          : undefined;
+      const requestSignal = signal ? AbortSignal.any([unsent.signal, signal]) : unsent.signal;
+      let advance: (() => void) | undefined;
       let advanced = false;
       const release = () => {
         if (advanced) return;
         advanced = true;
         advance?.();
       };
+      if (scryfall && options.beforeScryfallConnect) {
+        const pendingAdvance = options.beforeScryfallConnect();
+        if (signal) {
+          pendingAdvance.then(
+            (fn) => {
+              advance = fn;
+              if (advanced) fn();
+            },
+            () => {},
+          );
+          try {
+            advance = await awaitWithAbort(pendingAdvance, signal);
+          } catch (error) {
+            release();
+            throw error;
+          }
+        } else {
+          advance = await pendingAdvance;
+        }
+      }
+      if (signal?.aborted) {
+        release();
+        throw abortError(signal);
+      }
       if (rateLimit.stoppedBy429 || rateLimit.activeCooldown) {
         release();
         checkStoppedBy429(url);
         return;
       }
-      let send: () => Promise<Response>;
+      let sendRequest: () => Promise<Response>;
       try {
-        send =
-          !fake && scryfall
-            ? await scryfallTransport.open(
-                url,
-                headers,
-                scryfallStandIn,
-                unsent.signal,
-                options.scryfallTimeoutMs,
-              )
-            : () => (fake ?? fetch)(url, { headers, redirect: "manual" });
+        if (!fake && scryfall) {
+          const opening = scryfallTransport.open(
+            url,
+            headers,
+            scryfallStandIn,
+            requestSignal,
+            options.scryfallTimeoutMs,
+          );
+          sendRequest = signal ? await awaitWithAbort(opening, signal) : await opening;
+        } else {
+          sendRequest = () =>
+            (fake ?? fetch)(url, {
+              headers,
+              redirect: "manual",
+              ...(signal ? { signal: requestSignal } : {}),
+            });
+        }
       } catch (error) {
         release();
+        unsent.abort();
+        if (signal?.aborted) throw abortError(signal);
         return { error };
+      }
+      if (signal?.aborted) {
+        release();
+        unsent.abort();
+        throw abortError(signal);
       }
       const inTurn = async (): Promise<Sent | undefined> => {
         release();
+        if (signal?.aborted) {
+          unsent.abort();
+          return;
+        }
         // A redirect can start a cooldown while we connect or wait for this turn,
         // before the shared pace directory reflects it. Never hold the turn open.
         if (rateLimit.stoppedBy429 || rateLimit.activeCooldown) {
@@ -180,14 +277,46 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         }
         const dispatchEpoch = rateLimit.cooldownEpoch;
         try {
-          return { response: await send(), dispatchEpoch };
+          const pending = sendRequest();
+          if (signal) {
+            pending.then(
+              (late) => {
+                if (signal.aborted) void late.body?.cancel().catch(() => {});
+              },
+              () => {},
+            );
+          }
+          const response = signal ? await awaitWithAbort(pending, signal) : await pending;
+          if (signal?.aborted) {
+            await response.body?.cancel().catch(() => {});
+            throw abortError(signal);
+          }
+          return { response, dispatchEpoch };
         } catch (error) {
+          if (signal?.aborted) {
+            unsent.abort();
+            throw abortError(signal);
+          }
           return { error };
         }
       };
-      if (!paced) return inTurn();
+      if (!paced) {
+        const sent = await inTurn();
+        if (signal?.aborted) throw abortError(signal);
+        return sent;
+      }
       try {
-        return await paced.send(inTurn);
+        const pacedAttempt = paced.send(inTurn, signal);
+        const sent =
+          signal && paced.send.length < 2
+            ? await awaitWithAbort(pacedAttempt, signal)
+            : await pacedAttempt;
+        if (signal?.aborted) {
+          release();
+          unsent.abort();
+          throw abortError(signal);
+        }
+        return sent;
       } catch (error) {
         release();
         unsent.abort();
@@ -198,17 +327,22 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       // An abandoned connection didn't send a request or spend a retry.
       let sent: Sent | undefined;
       do {
+        if (signal?.aborted) throw abortError(signal);
         checkStoppedBy429(url);
         while (rateLimit.activeCooldown) {
-          await rateLimit.activeCooldown;
+          if (signal) await awaitWithAbort(rateLimit.activeCooldown, signal);
+          else await rateLimit.activeCooldown;
+          if (signal?.aborted) throw abortError(signal);
           checkStoppedBy429(url);
         }
         sent = await sendOnce();
       } while (!sent);
       if ("error" in sent) {
+        if (signal?.aborted) throw abortError(signal);
         if (attempt >= maxRetries) throw failure(url, attempt, errorMessage(sent.error));
         checkStoppedBy429(url);
-        await sleep(backoff(attempt));
+        await sleepWithAbort(backoff(attempt), signal);
+        if (signal?.aborted) throw abortError(signal);
         checkStoppedBy429(url);
         continue;
       }
@@ -217,12 +351,19 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       const location = REDIRECTS.includes(response.status) && response.headers.get("location");
       if (location) {
         await response.body?.cancel();
+        if (signal?.aborted) throw abortError(signal);
         if (hops >= MAX_REDIRECTS) throw new Error(`${url}: more than ${MAX_REDIRECTS} redirects`);
         const target = new URL(location, url).href;
         if (!scryfall && isScryfall(target)) validateRequestHeaders(headers);
-        return send(target, headers, answers, hops + 1);
+        return send(target, headers, answers, hops + 1, signal);
       }
-      if (response.ok || answers.includes(response.status)) return response;
+      if (response.ok || answers.includes(response.status)) {
+        if (signal?.aborted) {
+          await response.body?.cancel().catch(() => {});
+          throw abortError(signal);
+        }
+        return response;
+      }
       const limited = response.status === 429;
       const retryable = limited || response.status >= 500;
       const responseAtMs = retryable ? now() : 0;
@@ -317,22 +458,45 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         checkStoppedBy429(url);
         try {
           if (finishCooldown) {
-            let sleptUntil = Math.max(responseAtMs, rateLimit.cooldownSleptUntilMs);
-            while (sleptUntil < rateLimit.cooldownUntilMs) {
-              checkStoppedBy429(url);
-              const targetMs = rateLimit.cooldownUntilMs;
-              const remainingMs = targetMs - sleptUntil;
-              if (remainingMs <= 0) break;
-              await sleep(remainingMs);
-              sleptUntil = Math.max(targetMs, now());
-              rateLimit.cooldownSleptUntilMs = Math.max(rateLimit.cooldownSleptUntilMs, sleptUntil);
-            }
+            const finish = finishCooldown;
+            finishCooldown = undefined;
+            const cooldown = (async () => {
+              try {
+                let sleptUntil = Math.max(responseAtMs, rateLimit.cooldownSleptUntilMs);
+                while (sleptUntil < rateLimit.cooldownUntilMs) {
+                  checkStoppedBy429(url);
+                  const targetMs = rateLimit.cooldownUntilMs;
+                  const remainingMs = targetMs - sleptUntil;
+                  if (remainingMs <= 0) break;
+                  await sleep(remainingMs);
+                  sleptUntil = Math.max(targetMs, now());
+                  rateLimit.cooldownSleptUntilMs = Math.max(
+                    rateLimit.cooldownSleptUntilMs,
+                    sleptUntil,
+                  );
+                }
+              } catch (sleepError) {
+                rateLimit.stoppedBy429 ??= failure(
+                  url,
+                  attempt,
+                  `HTTP 429, failed while waiting out lockout (${errorMessage(sleepError)})`,
+                ).message;
+                throw sleepError;
+              } finally {
+                finish();
+              }
+            })();
+            if (signal) await awaitWithAbort(cooldown, signal);
+            else await cooldown;
           } else if (joinedCooldown) {
-            await joinedCooldown;
+            if (signal) await awaitWithAbort(joinedCooldown, signal);
+            else await joinedCooldown;
           } else if (!limited) {
-            await sleep(asked ?? backoff(attempt));
+            if (signal?.aborted) throw abortError(signal);
+            await sleepWithAbort(asked ?? backoff(attempt), signal);
           }
         } catch (sleepError) {
+          if (signal?.aborted) throw abortError(signal);
           if (limited) {
             rateLimit.stoppedBy429 ??= failure(
               url,
@@ -345,6 +509,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       } finally {
         finishCooldown?.();
       }
+      if (signal?.aborted) throw abortError(signal);
       checkStoppedBy429(url);
     }
   }
@@ -425,6 +590,34 @@ function mismatch(
   return actual.sha256 === expected.sha256.toLowerCase()
     ? undefined
     : `SHA-256 ${actual.sha256} doesn't match the published ${expected.sha256}`;
+}
+
+function abortError(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) return signal.reason;
+  const error = new Error("The operation was aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+function awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(abortError(signal));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 function retryAfterMs(response: Response, nowMs: number): number | undefined {

@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { preload } from "react-dom";
+import { Fragment } from "react";
 import { ContentAhead } from "../components/ui/card-modal/load-content";
 import { loadCard } from "./card-details/load";
 import { type InitialCard, OpenCard } from "./open-card";
@@ -64,6 +64,20 @@ async function SearchRefusal({ pending }: { pending: Promise<SearchResult> }) {
   return refused ? <RefusalAlert message={refused} /> : null;
 }
 
+/**
+ * Viewport width where each extra above-the-fold grid tile (indices 2..11) sits in the first two
+ * rows of the grid (`minmax(min(100%, 14rem), 1fr)` plus body margin and classic scrollbar), so
+ * wide screens preload them before layout without downloading offscreen images on mobile.
+ */
+function aboveFoldPreloadMedia(index: number): string | undefined {
+  if (index < 2 || index >= 12) return undefined;
+  if (index < 4) return "(min-width: 30rem)";
+  if (index < 6) return "(min-width: 44rem)";
+  if (index < 8) return "(min-width: 58rem)";
+  if (index < 10) return "(min-width: 72rem)";
+  return "(min-width: 86rem)";
+}
+
 async function SearchResults({
   pending,
   pendingCard,
@@ -100,13 +114,12 @@ async function SearchResults({
       ? { card: cardId, printing: printingId, mode: resolvedMode, reply: cardReply }
       : undefined;
 
-  // Next.js sends this preload as data for its script, not as a <link>, so the picture waits for
-  // JavaScript. The preconnect <link> below is in the HTML, so the host is connected by then.
-  const initialPicture =
+  // Declarative <link rel="preconnect"> below opens the image host connection while <InitialCardHero>'s
+  // high-priority <img> lets React 19 SSR hoist a single <link rel="preload" as="image"> to the top of <head>.
+  const initialUrls =
     initialCard?.reply.status === "found"
-      ? initialCard.reply.details.printing.images[0]?.urls.display
+      ? initialCard.reply.details.printing.images[0]?.urls
       : undefined;
-  if (initialPicture) preload(initialPicture, { as: "image", fetchPriority: "high" });
 
   const coverage = result?.coverage;
   const leftOut = result?.leftOut;
@@ -115,7 +128,7 @@ async function SearchResults({
   const hidden = `${leftOut} ${leftOut === 1 ? "match" : "matches"} with no matching copies reported`;
 
   const gridCards: GridCard[] | undefined = cards?.map(
-    ({ cardKey, name, printing: tilePrinting, image, shops }) => ({
+    ({ cardKey, name, printing: tilePrinting, image, thumb, displayImage, shops }) => ({
       cardKey,
       name,
       ...(tilePrinting && {
@@ -125,6 +138,8 @@ async function SearchResults({
         },
       }),
       ...(image && { image }),
+      ...(thumb && { thumb }),
+      ...(displayImage && { displayImage }),
       prices: shops.map((shop) => ({
         id: shop.slug,
         shop: shop.name,
@@ -133,11 +148,59 @@ async function SearchResults({
     }),
   );
 
+  const firstGridPicture = cards?.reduce<string | undefined>(
+    (found, card) => found ?? card.thumb ?? card.image,
+    undefined,
+  );
+  const pictureOrigins = [
+    ...new Set(
+      [initialUrls?.grid, initialUrls?.display, firstGridPicture]
+        .filter((href): href is string => Boolean(href))
+        .map((href) => new URL(href).origin),
+    ),
+  ];
+
+  const aboveFoldPreloads =
+    !cardId && gridCards
+      ? gridCards.slice(2, 12).flatMap((card, offset) => {
+          const media = aboveFoldPreloadMedia(offset + 2);
+          const src = card.image ?? card.thumb;
+          if (!media || !src) return [];
+          const imageSrcSet =
+            card.thumb && card.image && card.thumb !== card.image
+              ? `${card.thumb} 1x, ${card.image} 1.5x`
+              : undefined;
+          return [
+            {
+              key: card.printing?.id ?? card.cardKey,
+              media,
+              href: imageSrcSet ? undefined : src,
+              imageSrcSet,
+            },
+          ];
+        })
+      : [];
+
   const initialName = cardId ? cards?.find(({ cardKey }) => cardKey === cardId)?.name : undefined;
 
   return (
     <>
-      {initialPicture && <link rel="preconnect" href={new URL(initialPicture).origin} />}
+      {pictureOrigins.map((pictureOrigin) => (
+        <Fragment key={pictureOrigin}>
+          <link rel="preconnect" href={pictureOrigin} />
+          <link rel="dns-prefetch" href={pictureOrigin} />
+        </Fragment>
+      ))}
+      {aboveFoldPreloads.map(({ key, media, href, imageSrcSet }) => (
+        <link
+          key={key}
+          rel="preload"
+          as="image"
+          media={media}
+          href={href}
+          imageSrcSet={imageSrcSet}
+        />
+      ))}
       <div>
         {cards && cards.length > 0 && (
           <p>
@@ -179,13 +242,15 @@ async function SearchResults({
           </p>
         )}
       </div>
-      {gridCards && <ResultsGrid cards={gridCards} query={q} mode={resolvedMode} />}
       <OpenCard
         mode={resolvedMode}
         initialName={initialName}
         initialCard={initialCard}
         initialContacts={initialContacts}
       />
+      {gridCards && (
+        <ResultsGrid cards={gridCards} query={q} mode={resolvedMode} background={Boolean(cardId)} />
+      )}
     </>
   );
 }

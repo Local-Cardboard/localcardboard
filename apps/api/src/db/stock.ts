@@ -764,13 +764,14 @@ export function pricedStockRows(printings: SQL, shopId: SQL): SQL {
         AND ${stockLine.scryfallId} = ANY(ARRAY(${printings}))) AS line`;
 }
 
-// One index lookup over all candidate printings at counted shops. EXISTS skips the
-// stock lines when no shop is counted.
-export function stockedPrintings(printings: SQL, shops: SQL): SQL {
-  return sql`SELECT DISTINCT ${stockLine.scryfallId} AS scryfall_id FROM ${stockLine}
-    WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}`;
+// How many counted shops have each printing in stock, in one index scan over the printings.
+export function printingShopCounts(printings: SQL, shops: SQL): SQL {
+  return sql`SELECT ${stockLine.scryfallId} AS scryfall_id,
+      count(DISTINCT ${stockLine.shopId})::int AS shop_count
+    FROM ${stockLine}
+    WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}
+    GROUP BY ${stockLine.scryfallId}`;
 }
-
 // Whether one printing has at least one in-stock listing at a counted shop, stopping at
 // its first matching line. OFFSET 0 and IS TRUE keep Postgres from pulling the subquery
 // into a join, so an ordered scan with LIMIT probes only until the page is full.
@@ -1059,3 +1060,8 @@ export const stockArrivals = {
     return shops.map((found) => ({ ...found, noStockYet: !arrived.has(found.slug) }));
   },
 };
+
+export const stockArrivalsFingerprint: SQL = sql`(
+  SELECT count(*)::text || ':' || coalesce(bit_xor(hashtextextended(ctid::text || ':' || xmin::text, 0)), 0)::text
+  FROM ${stockArrival}
+)`;

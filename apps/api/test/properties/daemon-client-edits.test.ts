@@ -20,7 +20,8 @@ import { runs } from "./runs";
 // the shops and their stock, or nothing. A new table joins one of the lists.
 const FULL = [
   ...["card_keyword", "card_name_index", "card_name_mwkey", "card_name_vkey", "card_name_vocab"],
-  ...["card_price", "card_printing", "card_set", "card_type", "digital_printing", "tag", "tagging"],
+  ...["card_price", "card_printing", "card_printing_image", "card_set", "card_type"],
+  ...["digital_printing", "tag", "tagging"],
 ];
 const STOCK = ["shop", "stock_arrival", "stock_line"];
 const NOTHING = [

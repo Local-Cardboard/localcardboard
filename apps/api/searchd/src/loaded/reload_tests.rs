@@ -13,7 +13,9 @@ use crate::query::eval::marked;
 use crate::query::ops::STR_FOLDED_ARTIST;
 use crate::query::search::{self, ORDERS};
 use crate::query::{Clock, Q, ones_below};
-use crate::testing::{TempDir, blank_sections, empty_sections, put_cards, restock_from, write};
+use crate::testing::{
+    TempDir, blank_sections, empty_sections, put_cards, restock_from, write, write_legacy,
+};
 
 const CARDS: usize = 300;
 const TODAY: i32 = 18_005;
@@ -260,46 +262,6 @@ fn answers(loaded: &LoadedSnapshot, requests: &[Value]) -> Vec<String> {
 fn warm(loaded: &LoadedSnapshot) {
     let part = &loaded.card_part;
     let card = part.card_view();
-    for (_, order) in ORDERS {
-        let Some(at) = order.static_index() else {
-            continue;
-        };
-        part.sort_orders[at].get_or_init(|| SortedOrder::build(&card, order));
-    }
-    for (slot, col) in [
-        card.card_prints,
-        card.card_paper_prints,
-        card.card_sets,
-        card.card_paper_sets,
-        card.card_illustrations,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        part.card_num_col(slot, col);
-    }
-    part.first_flavors();
-    part.flavor_index();
-    part.name_regex_fallback();
-    part.type_regex_fallback();
-    part.keyword_index();
-    part.set_code_index();
-    part.cn_index();
-    part.card_ranges();
-    part.oracle_id_index();
-    part.watermarks_index();
-    part.games_index();
-    part.rarity_index();
-    part.own_set_index();
-    part.artist_index();
-    part.oracle_lowers_to_ascii();
-    part.oracle_word_edge_special();
-    part.name_exact_special();
-    part.ntup_exact();
-    part.text_ext.flavor(&card);
-    part.text_ext.full_delta(&card);
-    part.text_ext.tilde_oracle(&card);
-    part.text_ext.tilde_full(&card);
     answers(loaded, &warming_requests());
     // A search reads the artists from `artist_index` unless few printings are left and
     // its pattern is held to the start of a line. Then it makes these marks, as here.
@@ -432,4 +394,97 @@ fn a_stock_reload_of_a_reloaded_snapshot_keeps_the_card_part_again() {
     assert_eq!(answers(&third, &requests), answers(&first, &requests));
     drop(first);
     assert_eq!(answers(&third, &requests), answers(&open(&base), &requests));
+}
+
+#[test]
+fn loads_searches_restocks_and_reloads_legacy_lcbnat07_snapshots() {
+    let dir = TempDir::new();
+    let legacy_path = dir.join("legacy-v7.bin");
+    let legacy_restocked = dir.join("legacy-v7-restocked.bin");
+    let compact_path = dir.join("compact-v8.bin");
+
+    // Build a genuine 2-printing LCBNAT07 snapshot (no `image.code`, legacy JSON string & null).
+    let (mut legacy_card, _) = blank_sections(2);
+    put_cards(&mut legacy_card, 2);
+    legacy_card.p_card = vec![0, 1];
+    legacy_card.p_name_rank = vec![0, 1];
+    legacy_card.rank_tail = vec![0, 1];
+    legacy_card.row_off = vec![0, 2, 4];
+    legacy_card.row_json = b"[0[1".to_vec();
+    let img0 = r#"[{"face" : 0, "name" : "Forest", "urls" : {"thumb" : "https://cards.scryfall.io/thumb/front/a/b/ab.webp?1", "grid" : "https://cards.scryfall.io/grid/front/a/b/ab.webp?1", "display" : "https://cards.scryfall.io/display/front/a/b/ab.webp?1"}}]"#;
+    let mut legacy_img_bytes = Vec::new();
+    crate::json_out::str(&mut legacy_img_bytes, img0.as_bytes());
+    let first_end = legacy_img_bytes.len() as u32;
+    legacy_img_bytes.extend_from_slice(b"null");
+    let second_end = legacy_img_bytes.len() as u32;
+    legacy_card.image_code.clear();
+    legacy_card.image_off = vec![0, first_end, second_end];
+    legacy_card.image_json = legacy_img_bytes;
+
+    write_legacy(
+        &legacy_path,
+        &mut legacy_card,
+        &mut first_stock(2),
+        &Generation::named(10),
+    );
+    let snap_v7 = Snapshot::open(&legacy_path).unwrap();
+    assert_eq!(snap_v7.directory().version, format::LEGACY_VERSION);
+    assert!(!snap_v7.directory().sections.contains_key("image.code"));
+    check::check(&snap_v7).unwrap();
+
+    // Open and search the LCBNAT07 snapshot; verify legacy image strings are emitted verbatim.
+    let loaded_v7 = open(&legacy_path);
+    let req = request(json!({ "unstocked": true, "pageSize": 10 }));
+    let raw_reply = answer(&loaded_v7, &req);
+    assert!(
+        raw_reply.contains(r#""images":["[{\"face\" : 0"#),
+        "{raw_reply}"
+    );
+    assert!(raw_reply.contains(",null],\"areaShops\""), "{raw_reply}");
+
+    // Stock-only update on an LCBNAT07 snapshot preserves LCBNAT07 and reuses Arc<CardPart>.
+    restock_from(
+        &legacy_path,
+        &legacy_path,
+        &legacy_restocked,
+        &mut second_stock(2),
+        &Generation::named(11),
+    )
+    .unwrap();
+    let restocked_snap = Snapshot::open(&legacy_restocked).unwrap();
+    assert_eq!(restocked_snap.directory().version, format::LEGACY_VERSION);
+    check::check(&restocked_snap).unwrap();
+    let reloaded_v7 = LoadedSnapshot::reload(&legacy_restocked, &loaded_v7).unwrap();
+    assert!(reloaded_v7.shares_card_part_with(&loaded_v7));
+    assert_eq!(reloaded_v7.generation(), &Generation::named(11));
+
+    // Upgrade reload (LCBNAT07 -> LCBNAT08) and rollback reload (LCBNAT08 -> LCBNAT07) both work.
+    let (mut compact_card, _) = blank_sections(2);
+    put_cards(&mut compact_card, 2);
+    compact_card.p_card = vec![0, 1];
+    compact_card.p_name_rank = vec![0, 1];
+    compact_card.rank_tail = vec![0, 1];
+    compact_card.row_off = vec![0, 2, 4];
+    compact_card.row_json = b"[0[1".to_vec();
+    compact_card.image_code = vec![
+        (crate::layout::IMAGE_TAG_SINGLE << crate::layout::IMAGE_TAG_SHIFT) | 1783902767,
+        0,
+    ];
+    write(
+        &compact_path,
+        &mut compact_card,
+        &mut second_stock(2),
+        &Generation::named(12),
+    );
+    let upgraded_v8 = LoadedSnapshot::reload(&compact_path, &reloaded_v7).unwrap();
+    assert!(!upgraded_v8.shares_card_part_with(&reloaded_v7));
+    let v8_reply = answer(&upgraded_v8, &req);
+    assert!(
+        v8_reply.contains(r#""images":[1783902767,null]"#),
+        "{v8_reply}"
+    );
+
+    let rolled_back_v7 = LoadedSnapshot::reload(&legacy_restocked, &upgraded_v8).unwrap();
+    assert!(!rolled_back_v7.shares_card_part_with(&upgraded_v8));
+    assert_eq!(answer(&rolled_back_v7, &req), answer(&reloaded_v7, &req));
 }

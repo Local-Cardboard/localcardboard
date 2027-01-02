@@ -323,14 +323,14 @@ describe("the dev asset server's cached images", () => {
 
 // The file system the handler imports, with the calls on paths under `root` answered by the
 // test. Every other call goes to the real one.
-type FileCall = "stat" | "readFile" | "mkdir" | "writeFile" | "rename" | "rm";
+type FileCall = "open" | "stat" | "readFile" | "mkdir" | "writeFile" | "rename" | "rm";
 const realFiles = { ...fsPromises };
 
 function replaceFiles(
   root: () => string,
   replaced: (call: FileCall, real: () => Promise<unknown>, args: unknown[]) => Promise<unknown>,
 ) {
-  for (const call of ["stat", "readFile", "mkdir", "writeFile", "rename", "rm"] as const) {
+  for (const call of ["open", "stat", "readFile", "mkdir", "writeFile", "rename", "rm"] as const) {
     const real = realFiles[call] as (...args: unknown[]) => Promise<unknown>;
     Object.assign(fsPromises, {
       [call]: (...args: unknown[]) =>
@@ -355,8 +355,31 @@ describe("a dev asset cache that can't be read or written", () => {
       () => join(folder, "cache"),
       async (call, real) => {
         const code = failing[call];
-        if (!code) return real();
-        throw Object.assign(new Error(`${code}: ${call} failed`), { code });
+        if (code) throw Object.assign(new Error(`${code}: ${call} failed`), { code });
+        const result = await real();
+        if (call !== "open") return result;
+        const handle = result as fsPromises.FileHandle;
+        const wrap = <M extends "readFile" | "writeFile" | "stat">(method: M) => {
+          const orig = handle[method].bind(handle) as (...args: unknown[]) => Promise<unknown>;
+          return (...args: unknown[]) => {
+            const failCode = failing[method];
+            if (failCode) {
+              return Promise.reject(
+                Object.assign(new Error(`${failCode}: ${method} failed`), { code: failCode }),
+              );
+            }
+            return orig(...args);
+          };
+        };
+        return new Proxy(handle, {
+          get(target, prop, receiver) {
+            if (prop === "readFile" || prop === "writeFile" || prop === "stat") {
+              return wrap(prop);
+            }
+            const value = Reflect.get(target, prop, receiver) as unknown;
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
       },
     );
   });
@@ -366,7 +389,7 @@ describe("a dev asset cache that can't be read or written", () => {
   it("never fails a lookup whose download works, whichever step fails and however (#964)", async () => {
     const code = fc.constantFrom("EACCES", "EISDIR", "ENOSPC", "ENOTDIR", "EIO", "EROFS", "ENOENT");
     const steps = fc.dictionary(
-      fc.constantFrom<FileCall>("stat", "readFile", "mkdir", "writeFile", "rename", "rm"),
+      fc.constantFrom<FileCall>("open", "stat", "readFile", "mkdir", "writeFile", "rename", "rm"),
       code,
       { minKeys: 1, maxKeys: 4 },
     );
@@ -741,9 +764,17 @@ describe("a gallery of cold images on the dev asset server", () => {
   beforeAll(() => {
     replaceFiles(
       () => "/dev-assets-gallery",
-      async (call) => {
+      async (call, _real, args) => {
         if (call === "stat" || call === "readFile") {
           throw Object.assign(new Error("no such file"), { code: "ENOENT" });
+        }
+        if (call === "open") {
+          if (args[1] === "r") throw Object.assign(new Error("no such file"), { code: "ENOENT" });
+          return {
+            writeFile: async () => {},
+            stat: async () => ({}),
+            close: async () => {},
+          };
         }
         return undefined;
       },
