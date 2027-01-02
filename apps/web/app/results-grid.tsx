@@ -17,8 +17,12 @@ export type GridCard = {
   name: string;
   printing?: { id: string; label: string };
   image?: string;
+  thumb?: string;
   prices: ShopPrice[];
 };
+
+/** Tiles above the fold on every screen; their card images preload at high priority. */
+const HIGH_PRIORITY_TILES = 2;
 
 function cardLinkFrom(target: EventTarget) {
   return (target as Element).closest<HTMLAnchorElement>("a[data-card-link]");
@@ -32,10 +36,13 @@ export function ResultsGrid({
   cards,
   query,
   mode,
+  background = false,
 }: {
   cards: GridCard[];
   query?: string;
   mode: "live" | "mock";
+  /** True when a shared card modal opens over the grid, so background tiles don't compete with it. */
+  background?: boolean;
 }) {
   useEffect(() => {
     setShownCardNames(cards);
@@ -67,13 +74,14 @@ export function ResultsGrid({
       onFocus={onIntent}
       data-results=""
     >
-      {cards.map(({ cardKey, name, printing, image, prices }, index) => (
+      {cards.map(({ cardKey, name, printing, image, thumb, prices }, index) => (
         <ResultTile
           key={printing?.id ?? cardKey}
           name={name}
           printing={printing?.label}
           image={image}
-          first={index < 2}
+          thumb={thumb}
+          first={!background && index < HIGH_PRIORITY_TILES}
           delegated
           href={`/?${new URLSearchParams({
             ...(query !== undefined && { q: query }),

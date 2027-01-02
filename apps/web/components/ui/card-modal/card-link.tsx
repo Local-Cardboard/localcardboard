@@ -3,7 +3,8 @@
 import type { MouseEvent, ReactNode } from "react";
 import { loadContent } from "./load-content";
 
-type TileImage = Pick<HTMLImageElement, "complete" | "naturalWidth" | "src">;
+type TileImage = Pick<HTMLImageElement, "complete" | "naturalWidth" | "src"> &
+  Partial<Pick<HTMLImageElement, "currentSrc">>;
 
 let shownNames: ReadonlyMap<string, string> = new Map();
 
@@ -48,7 +49,7 @@ export function openCardLink(href: string, tile?: TileImage | null) {
   // One still on its way is fine, as the modal then waits for the same request. After a
   // failure, it would ask again.
   const failed = tile?.complete && tile.naturalWidth === 0;
-  const picture = failed ? undefined : tile?.src;
+  const picture = failed ? undefined : tile?.currentSrc || tile?.src;
   void loadContent();
   history.pushState({ fromResults: true, picture }, "", href);
 }

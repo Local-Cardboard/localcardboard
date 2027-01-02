@@ -107,6 +107,45 @@ it("hands over the result tile's card image, unless it failed and would be asked
   }
 });
 
+it("prefers the tile's chosen currentSrc over its fallback src when opening the card modal", async () => {
+  const pushState = vi.fn<(state: { fromResults: boolean; picture?: string }) => void>();
+  const page = await draw(
+    createElement(ResultsGrid, {
+      cards: [
+        {
+          cardKey: "bolt",
+          name: "Bolt",
+          printing: { id: "a", label: "SET #1" },
+          image: urls("a").grid,
+          thumb: urls("a").thumb,
+          prices: [],
+        },
+      ],
+      mode: "live",
+    }),
+    { history: { pushState } },
+  );
+  const find = (name: string) => page.page.all().find(({ tagName }) => tagName === name)!;
+  const anchor = find("A");
+  Object.assign(find("IMG"), {
+    complete: true,
+    naturalWidth: 146,
+    src: urls("a").grid,
+    currentSrc: urls("a").thumb,
+  });
+  (find("DIV").props.onClick as unknown as (e: unknown) => void)({
+    preventDefault() {},
+    target: anchor,
+    currentTarget: anchor,
+    button: 0,
+  });
+  await page.close();
+  expect(pushState.mock.calls[0]![0]).toEqual({
+    fromResults: true,
+    picture: urls("a").thumb,
+  });
+});
+
 it("shows that image while the card loads", async () => {
   const { CardModal } = await vi.importActual<{
     CardModal: (props: CardModalProps) => ReactElement;

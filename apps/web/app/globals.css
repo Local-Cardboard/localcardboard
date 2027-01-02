@@ -51,13 +51,30 @@ summary,
 [data-results] article {
   position: relative;
   content-visibility: auto;
-  contain-intrinsic-size: auto 420px;
+  contain-intrinsic-size: auto 425px;
+}
+/* Multi-column rows stretch to their tallest tile, raising the average height. */
+@media (min-width: 29rem) {
+  [data-results] article {
+    contain-intrinsic-size: auto 525px;
+  }
 }
 [data-results] article > img,
+[data-results] article > [data-tile-fallback],
 [data-picture] > img,
 [data-printing-image] {
   aspect-ratio: 63 / 88;
   object-fit: contain;
+}
+[data-results] article > [data-tile-fallback] {
+  width: min(100%, 160px);
+  box-sizing: border-box;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
+  border: 1px dashed;
+  padding: 0.5rem;
 }
 [data-card-link]::after {
   content: "";
@@ -68,8 +85,9 @@ summary,
   outline: 2px solid Highlight;
   outline-offset: -2px;
 }
-/* Keep the shop links above the whole-card link. */
-article li a {
+/* Keep the shop links and retry controls above the whole-card link. */
+article li a,
+[data-tile-fallback] button {
   position: relative;
 }
 
