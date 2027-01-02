@@ -86,8 +86,8 @@ export function readWantedSymbols(db: Db, { force }: { force: boolean }): Promis
   );
 }
 
-// Bumped after an in-process import commits symbol changes so cached versioned and
-// unversioned SVGs re-read Postgres without a concurrent reader repopulating pre-commit data.
+// Bumped after an in-process import commits symbol changes so cached versioned SVGs
+// re-read Postgres without a concurrent reader repopulating pre-commit data.
 let symbolCacheGeneration = 0;
 
 export function setSymbolCacheGeneration(): number {

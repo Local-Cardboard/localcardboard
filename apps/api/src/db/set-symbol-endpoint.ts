@@ -1,11 +1,4 @@
-import {
-  AbortedError,
-  DeadlineExceeded,
-  isAborted,
-  isTimedOut,
-  readsBefore,
-  type Db,
-} from "@/db/query";
+import { isAborted, isTimedOut, readsBefore, type Db } from "@/db/query";
 import { readSetSymbol, setSymbolCacheGeneration } from "@/db/set-symbols";
 import { BUSY_SECONDS, clientLeft, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
@@ -13,9 +6,6 @@ import type { Answer } from "@/lib/request-log";
 const TIME_LIMIT_MS = 1_000;
 // All ~340 Magic set symbols total ~669 KB; cap entries so memory stays bounded.
 const MAX_CACHED_SYMBOLS = 1_024;
-// Unversioned requests carry Cache-Control: no-cache and can see out-of-process symbol updates
-// within this window without hitting Postgres on every repeated request or 304 validation.
-const UNVERSIONED_TTL_MS = 30_000;
 
 const utf8Encoder = new TextEncoder();
 
@@ -41,29 +31,11 @@ interface EncodedSymbol {
   noCache304Headers: Record<string, string>;
 }
 
-interface UnversionedEntry {
-  symbol: EncodedSymbol;
-  expiresAt: number;
-}
-
-interface InFlightRead {
-  promise: Promise<EncodedSymbol | undefined>;
-  controller: AbortController;
-  deadline: number;
-  epoch: number;
-  waiters: number;
-}
-
 // Versioned set symbols are content-addressed by left(md5(svg), 8), so (name, version) -> bytes
 // is immutable. Scoped per Db handle and invalidated if an in-process import updates symbols.
 interface SymbolCache {
   generation: number;
-  nextEpoch: number;
-  epochFloor: number;
-  unversionedEpoch: Map<string, number>;
-  versioned: Map<string, EncodedSymbol>;
-  unversioned: Map<string, UnversionedEntry>;
-  inFlight: Map<string, InFlightRead>;
+  entries: Map<string, EncodedSymbol>;
 }
 const symbolCaches = new WeakMap<Db, SymbolCache>();
 
@@ -71,110 +43,10 @@ function cacheFor(db: Db): SymbolCache {
   const generation = setSymbolCacheGeneration();
   let cache = symbolCaches.get(db);
   if (!cache || cache.generation !== generation) {
-    cache = {
-      generation,
-      nextEpoch: 0,
-      epochFloor: 0,
-      unversionedEpoch: new Map(),
-      versioned: new Map(),
-      unversioned: new Map(),
-      inFlight: new Map(),
-    };
+    cache = { generation, entries: new Map() };
     symbolCaches.set(db, cache);
   }
   return cache;
-}
-
-function currentEpoch(cache: SymbolCache, name: string): number {
-  return Math.max(cache.unversionedEpoch.get(name) ?? 0, cache.epochFloor);
-}
-
-function invalidateUnversioned(cache: SymbolCache, name: string): void {
-  cache.unversioned.delete(name);
-  cache.inFlight.delete(name);
-  const next = ++cache.nextEpoch;
-  if (cache.unversionedEpoch.has(name)) {
-    cache.unversionedEpoch.delete(name);
-  } else if (cache.unversionedEpoch.size >= MAX_CACHED_SYMBOLS) {
-    const oldest = cache.unversionedEpoch.entries().next().value;
-    if (oldest !== undefined) {
-      cache.unversionedEpoch.delete(oldest[0]);
-      cache.epochFloor = Math.max(cache.epochFloor, oldest[1]);
-    }
-  }
-  cache.unversionedEpoch.set(name, next);
-}
-
-function readCachedSymbol(
-  cache: SymbolCache,
-  name: string,
-  requestedVersion: string | null,
-  now: number,
-): EncodedSymbol | undefined {
-  if (requestedVersion !== null) {
-    return cache.versioned.get(`${name}\0${requestedVersion}`);
-  }
-  const cached = cache.unversioned.get(name);
-  if (cached === undefined) return undefined;
-  if (now < cached.expiresAt) return cached.symbol;
-  cache.unversioned.delete(name);
-  return undefined;
-}
-
-function recordDbSymbol(
-  cache: SymbolCache,
-  name: string,
-  requestedVersion: string | null,
-  flightEpoch: number,
-  aborted: boolean,
-  symbol: EncodedSymbol | undefined,
-): EncodedSymbol | undefined {
-  if (cache.generation !== setSymbolCacheGeneration()) return symbol;
-  if (!symbol) {
-    if (cache.unversioned.has(name) || (requestedVersion !== null && cache.inFlight.has(name))) {
-      invalidateUnversioned(cache, name);
-    }
-    return undefined;
-  }
-  rememberEntry(cache.versioned, `${name}\0${symbol.version}`, symbol);
-  const now = performance.now();
-  const cachedUnversioned = cache.unversioned.get(name);
-  let activeCached: UnversionedEntry | undefined;
-  if (cachedUnversioned !== undefined) {
-    if (now < cachedUnversioned.expiresAt) {
-      activeCached = cachedUnversioned;
-    } else {
-      cache.unversioned.delete(name);
-    }
-  }
-  if (activeCached !== undefined && activeCached.symbol.version !== symbol.version) {
-    // Conflicting version observed (regardless of flight start order): evict the stale entry,
-    // drop any pending unversioned flight, and advance the epoch so overlapping reads cannot
-    // repopulate cache.unversioned with stale data.
-    invalidateUnversioned(cache, name);
-  } else if (requestedVersion !== null) {
-    if (activeCached === undefined) {
-      invalidateUnversioned(cache, name);
-    }
-  } else if (!aborted && flightEpoch === currentEpoch(cache, name)) {
-    rememberEntry(cache.unversioned, name, {
-      symbol,
-      expiresAt: now + UNVERSIONED_TTL_MS,
-    });
-  }
-  return symbol;
-}
-
-function rememberEntry<V>(entries: Map<string, V>, key: string, value: V): void {
-  if (entries.has(key)) {
-    entries.set(key, value);
-    return;
-  }
-  if (entries.size >= MAX_CACHED_SYMBOLS) {
-    const oldest = entries.keys().next().value;
-    if (oldest !== undefined) entries.delete(oldest);
-  }
-  entries.set(key, value);
 }
 
 function encodeSymbol(version: string, svg: string): EncodedSymbol {
@@ -190,148 +62,14 @@ function encodeSymbol(version: string, svg: string): EncodedSymbol {
   };
 }
 
-function waitOnFlight(
-  cache: SymbolCache,
-  flightKey: string,
-  active: InFlightRead,
-  signal: AbortSignal,
-  deadline: number,
-): Promise<EncodedSymbol | undefined> {
-  active.waiters++;
-  return new Promise<EncodedSymbol | undefined>((resolve, reject) => {
-    let settled = false;
-    let timer: NodeJS.Timeout | undefined;
-    const detach = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-      active.waiters--;
-    };
-    const releaseIfLast = () => {
-      if (active.waiters === 0) {
-        if (cache.inFlight.get(flightKey) === active) cache.inFlight.delete(flightKey);
-        active.controller.abort();
-      }
-    };
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      detach();
-      releaseIfLast();
-      reject(new AbortedError());
-    };
-    const onTimeout = () => {
-      if (settled) return;
-      settled = true;
-      detach();
-      // Remove an expired shared flight immediately so a late waiter retries on a fresh
-      // flight at active.deadline instead of waiting out Postgres cancellation grace.
-      if (active.deadline < deadline && cache.inFlight.get(flightKey) === active) {
-        cache.inFlight.delete(flightKey);
-      }
-      releaseIfLast();
-      reject(new DeadlineExceeded());
-    };
-    if (signal.aborted) {
-      onAbort();
-      return;
-    }
-    const waitUntil = Math.min(deadline, active.deadline);
-    const remaining = waitUntil - performance.now();
-    if (remaining <= 0) {
-      onTimeout();
-      return;
-    }
-    signal.addEventListener("abort", onAbort, { once: true });
-    if (deadline !== active.deadline) {
-      timer = setTimeout(onTimeout, Math.ceil(remaining));
-    }
-    active.promise.then(
-      (value) => {
-        if (settled) return;
-        settled = true;
-        detach();
-        resolve(value);
-      },
-      (error: unknown) => {
-        if (settled) return;
-        settled = true;
-        detach();
-        reject(error);
-      },
-    );
-  });
-}
-
-// Coalesces concurrent cold reads for the same (name, requestedVersion) into one Postgres
-// query while keeping per-request abort and deadline isolation: dropping one caller does not
-// cancel others, dropping the last waiter cancels the shared query cleanly, and a late waiter
-// detaches at the earlier flight's deadline to retry within its own remaining budget.
-async function loadSymbolShared(
-  db: Db,
-  name: string,
-  requestedVersion: string | null,
-  signal: AbortSignal,
-  deadline: number,
-): Promise<EncodedSymbol | undefined> {
-  const flightKey = requestedVersion === null ? name : `${name}\0${requestedVersion}`;
-  for (;;) {
-    if (signal.aborted) throw new AbortedError();
-    const now = performance.now();
-    if (now >= deadline) throw new DeadlineExceeded();
-    const cache = cacheFor(db);
-    const cached = readCachedSymbol(cache, name, requestedVersion, now);
-    if (cached !== undefined) return cached;
-    let entry = cache.inFlight.get(flightKey);
-    const superseded =
-      requestedVersion === null && entry !== undefined && entry.epoch !== currentEpoch(cache, name);
-    if (entry && (entry.deadline <= now || superseded)) {
-      cache.inFlight.delete(flightKey);
-      entry = undefined;
-    }
-    if (!entry) {
-      const controller = new AbortController();
-      const flightEpoch = currentEpoch(cache, name);
-      const read = readsBefore(db, deadline, undefined, controller.signal);
-      const created: InFlightRead = {
-        controller,
-        deadline,
-        epoch: flightEpoch,
-        waiters: 0,
-        promise: read((tx) => readSetSymbol(tx, name))
-          .then((found) =>
-            recordDbSymbol(
-              cache,
-              name,
-              requestedVersion,
-              flightEpoch,
-              controller.signal.aborted,
-              found ? encodeSymbol(found.version, found.svg) : undefined,
-            ),
-          )
-          .finally(() => {
-            if (cache.inFlight.get(flightKey) === created) cache.inFlight.delete(flightKey);
-          }),
-      };
-      // Prevent unhandled rejection if all waiters leave before Postgres finishes cancelling.
-      created.promise.catch(() => {});
-      cache.inFlight.set(flightKey, created);
-      entry = created;
-    }
-    try {
-      return await waitOnFlight(cache, flightKey, entry, signal, deadline);
-    } catch (error) {
-      if (
-        isTimedOut(error) &&
-        entry.deadline < deadline &&
-        !signal.aborted &&
-        performance.now() < deadline
-      ) {
-        if (cache.inFlight.get(flightKey) === entry) cache.inFlight.delete(flightKey);
-        continue;
-      }
-      throw error;
-    }
+function rememberSymbol(cache: SymbolCache, key: string, symbol: EncodedSymbol): void {
+  if (cache.generation !== setSymbolCacheGeneration()) return;
+  if (cache.entries.has(key)) return;
+  if (cache.entries.size >= MAX_CACHED_SYMBOLS) {
+    const oldest = cache.entries.keys().next().value;
+    if (oldest !== undefined) cache.entries.delete(oldest);
   }
+  cache.entries.set(key, symbol);
 }
 
 // RFC 9110 §13.1.2: If-None-Match compares entity-tags weakly against "*" or a
@@ -404,13 +142,14 @@ export async function answerSetSymbol(db: Db, request: Request, file: string): P
     ? new URL(request.url).searchParams.get("v")
     : null;
   const cache = cacheFor(db);
-  const cached = readCachedSymbol(cache, name, requestedVersion, performance.now());
-  if (cached !== undefined)
-    return symbolReply(request, cached, requestedVersion === cached.version);
-  const deadline = performance.now() + TIME_LIMIT_MS;
-  let symbol: EncodedSymbol | undefined;
+  if (requestedVersion !== null) {
+    const cached = cache.entries.get(`${name}\0${requestedVersion}`);
+    if (cached !== undefined) return symbolReply(request, cached, true);
+  }
+  let symbol: Awaited<ReturnType<typeof readSetSymbol>>;
   try {
-    symbol = await loadSymbolShared(db, name, requestedVersion, request.signal, deadline);
+    const read = readsBefore(db, performance.now() + TIME_LIMIT_MS, undefined, request.signal);
+    symbol = await read((tx) => readSetSymbol(tx, name));
   } catch (error) {
     if (isAborted(error)) return clientLeft();
     if (!isTimedOut(error)) throw error;
@@ -424,5 +163,7 @@ export async function answerSetSymbol(db: Db, request: Request, file: string): P
     );
   }
   if (!symbol) return refuse({ refusal: "not-found", message: "We have no such set symbol." });
-  return symbolReply(request, symbol, requestedVersion === symbol.version);
+  const encoded = encodeSymbol(symbol.version, symbol.svg);
+  rememberSymbol(cache, `${name}\0${encoded.version}`, encoded);
+  return symbolReply(request, encoded, requestedVersion === encoded.version);
 }
