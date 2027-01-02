@@ -9,7 +9,7 @@ import { RequestLine } from "@/db/request-line";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { DECK_LINK, moxfieldDeck } from "../moxfield-stand-in";
 import { NOTHING_FOUND } from "../properties/deck-clock";
-import { type Event, type Play, turns } from "./every-order";
+import type { Event, Play } from "./every-order";
 
 // Posts to the real answerDeck, for everyOrder. Only Postgres and Moxfield's server are made up.
 // `after` is what one statement does to one row, and pr1167-submissions-postgres.test.ts holds
@@ -580,7 +580,8 @@ export class Posts implements Play {
   }
 
   async settle(): Promise<void> {
-    await turns();
+    // Drain ready promises without letting unrelated I/O add timers to the play's clock.
+    await new Promise<void>((resolve) => process.nextTick(resolve));
     for (const end of reading.splice(0)) {
       this.sent++;
       this.reads.push({ site: this.running, end });
