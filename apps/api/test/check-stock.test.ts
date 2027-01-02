@@ -1477,6 +1477,22 @@ describe("records without an ID", () => {
       expect(await send(2)).toEqual({ good: false, heard: ["-" + later] });
     });
 
+    it("refuses to resend the last delivered alert when it is changed in place", async () => {
+      const left = await repaired();
+      const time = plus(600_000);
+      const original = left + text(alert(time));
+      writeFileSync(history(), original);
+      expect((await send(3)).heard).toEqual(["+" + plus(2), "-" + plus(2), "+" + time]);
+      const before = readFileSync(progress(), "utf8");
+      writeFileSync(history(), left + text(alert(time, { issue: "failed-save" })));
+      expect(await send(2)).toEqual({ good: false, heard: [] });
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("can't be told"));
+      expect(readFileSync(progress(), "utf8")).toBe(before);
+
+      writeFileSync(history(), original + text(recovery(plus(900_000))));
+      expect(await send(2)).toEqual({ good: true, heard: ["-" + time] });
+    });
+
     it("keeps an accepted alert when a damaged earlier line is replaced", async () => {
       const left = await repaired();
       const old = text(alert(plus(600_000), { id: "first" }));
@@ -1579,19 +1595,30 @@ describe("records without an ID", () => {
     expect(await send(2)).toEqual({ good: false, heard: ["-" + plus(2)] });
   });
 
-  it("reports shifted rollback IDs when a copy used a time slot after repair", async () => {
-    const left = await repaired();
-    await send(2);
-    const later = plus(600_000);
-    const copy = alert(later, { id: "copy", copy: true });
-    const next = alert(later, { due: "2026-11-02" });
-    writeFileSync(history(), left + text(copy, alert(later), recovery(plus(700_000)), next));
-    const heard: string[] = [];
-    for (let i = 0; i < 3; i++) sendAsEarlier(directory, downtown, (_, id) => heard.push(id));
-    expect(heard).toEqual(["copy", plus(1, later), plus(1, later)]);
-    expect(await send(2)).toEqual({ good: false, heard: [] });
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("can't be told"));
-  });
+  it.each([false, true])(
+    "reports shifted rollback IDs when a copy used a time slot after repair (saved recovery: %s)",
+    async (closed) => {
+      const left = await repaired();
+      await send(2);
+      const later = plus(600_000);
+      const copy = alert(later, { id: "copy", copy: true });
+      const next = alert(later, { due: "2026-11-02" });
+      writeFileSync(history(), left + text(copy, alert(later), recovery(plus(700_000)), next));
+      if (closed) await heals(plus(900_000));
+      const heard: string[] = [];
+      for (let i = 0; i < 3; i++) sendAsEarlier(directory, downtown, (_, id) => heard.push(id));
+      expect(heard).toEqual(["copy", plus(1, later), plus(1, later)]);
+      // The copy's own recovery is safe. The other receipt belongs to the
+      // first alert and must never authorize a recovery for the second.
+      expect(await send(3)).toEqual({ good: false, heard: closed ? ["-copy"] : [] });
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("can't be told"));
+      if (closed) {
+        const pair = text(alert(later), recovery(plus(700_000)));
+        writeFileSync(history(), readFileSync(history(), "utf8").replace(pair, ""));
+        expect(await send(2)).toEqual({ good: false, heard: [] });
+      }
+    },
+  );
 
   it("delivers an older version's new alert after a repaired recovery", async () => {
     const left = await repaired();

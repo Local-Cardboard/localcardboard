@@ -390,11 +390,15 @@ function basisOf(lines: Line[], prefix: LegacyRow[] = []) {
 function checkRollbackIds(
   lines: Line[],
   added: Line[],
+  deletedTimes: Set<string>,
   progress: StockAlertProgress | "unreadable" | undefined,
 ) {
   const unbound = new Set(typeof progress === "object" ? unboundReceipts(progress) : []);
   const through =
     typeof progress === "object" && !progress.sent ? progress.sentThrough?.getTime() : undefined;
+  // Save both sides of a collision before withholding either row. A receipt
+  // for a saved ID may belong to another row under the rollback sender.
+  const rollbackIds = new Set(lines.map(({ rollbackId }) => rollbackId));
   const fresh = new Set(added);
   let passed = through === undefined;
   let passedEarlier = passed;
@@ -404,17 +408,20 @@ function checkRollbackIds(
     if (!known) damage = true;
     if (!stored) continue;
     if (!stored.id) {
+      const shifted = known && old !== known.id;
       const disputed =
+        shifted &&
+        (progress === "unreadable" || !passed || !passedEarlier || (old && unbound.has(old)));
+      // Deleting a row can make the two counters agree again. Its receipt
+      // still cannot be credited to a different alert at the same time.
+      const sharedReceipt =
         known &&
-        old !== known.id &&
-        (progress === "unreadable" ||
-          !passed ||
-          !passedEarlier ||
-          (old && unbound.has(old)) ||
-          (fresh.has(line) && unbound.has(known.id)));
+        unbound.has(known.id) &&
+        (deletedTimes.has(stored.checkedAt.toISOString()) ||
+          (shifted && (fresh.has(line) || rollbackIds.has(known.id))));
       // A broken line can hide a time needed by a new row. A survivor
       // independently identified in the basis keeps its named recovery.
-      if (!known || disputed || (damage && fresh.has(line))) {
+      if (!known || disputed || sharedReceipt || (damage && fresh.has(line))) {
         damage = true;
         line.rollbackId = undefined;
         line.known = undefined;
@@ -442,8 +449,7 @@ function afterRepair(
   const facts = new Set(previous.map(factsOf));
   const intact = previous.every((row, n) => later[n] && factsOf(later[n].stored!) === factsOf(row));
   const old = (line: Line) => facts.has(factsOf(line.stored!));
-  // On an edited history, an unfamiliar row before another survivor could
-  // be a replacement. Only rows after the last survivor are new for sure.
+  // An unfamiliar row before another survivor could be a replacement.
   const count = intact ? previous.length : later.findLastIndex(old) + 1;
   const survivors = later.slice(0, count).filter(old);
   const places = placesIn(
@@ -453,8 +459,18 @@ function afterRepair(
   for (const [n, line] of survivors.entries()) goBy(line, previous[places[n] ?? -1]);
   for (const line of later.slice(0, count)) if (!line.known) line.trouble = "ambiguous";
   const added = later.slice(count);
-  countThrough(added, new Set(basis.map(({ slot }) => slot)));
-  checkRollbackIds(lines, added, progress);
+  // Without the final saved row, a changed last alert looks like an append.
+  // Only explicit IDs can identify themselves beyond that gap.
+  const matchedEnd = intact || places.at(-1) === previous.length - 1;
+  countThrough(
+    matchedEnd ? added : added.filter(({ stored }) => stored!.id),
+    new Set(basis.map(({ slot }) => slot)),
+  );
+  const remaining = new Set(places);
+  const deletedTimes = new Set(
+    previous.filter((row, n) => !row.id && !remaining.has(n)).map((row) => row.checkedAt),
+  );
+  checkRollbackIds(lines, added, deletedTimes, progress);
   return basisOf(added, basis) ?? basis;
 }
 
