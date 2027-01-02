@@ -22,6 +22,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { recordShopClick } from "@/db/clicks";
 import { recordSearchChange, searchPublicationStatus } from "@/db/import-run";
 import { causeWithCode } from "@/db/query";
+import { readShopsFreshness } from "@/db/response-cache";
 import { searchPublication } from "@/db/schema";
 import { publishedGeneration } from "@/db/search/daemon-client";
 import { search } from "@/db/search/engine";
@@ -2016,6 +2017,12 @@ describe("deploy/live/grants.sql least-privilege enforcement", { timeout: 60_000
       const gen = await publishedGeneration(database.db, performance.now() + 5_000);
       expect(gen).toMatch(/^[0-9a-f]{64}$/);
 
+      // Shops response-cache freshness reader runs on lcb_api (pg_class, search_publication,
+      // shop, shop_weekly_event, stock_arrival).
+      const shopsFresh = await readShopsFreshness(database.db, performance.now() + 5_000);
+      expect(shopsFresh).toMatchObject({ generation: gen });
+      expect(shopsFresh?.shopsFp.length).toBeGreaterThan(0);
+
       await expectRefused(
         () => database.rows(sql`CREATE TEMP TABLE lcb_api_temp_denied (id int)`),
         "api CREATE TEMP TABLE",
@@ -2035,6 +2042,11 @@ describe("deploy/live/grants.sql least-privilege enforcement", { timeout: 60_000
       await expectRefused(
         () => database.rows(sql`DELETE FROM card_printing WHERE scryfall_id = ${syntheticId(1)}`),
         "api DELETE card_printing",
+      );
+      await expectRefused(
+        () =>
+          database.rows(sql`DELETE FROM card_printing_image WHERE scryfall_id = ${syntheticId(1)}`),
+        "api DELETE card_printing_image",
       );
       await expectRefused(
         () => database.rows(sql`SELECT * FROM card_printing_hash`),
@@ -2236,6 +2248,182 @@ describe("deploy/live/grants.sql least-privilege enforcement", { timeout: 60_000
     });
   });
 
+  it("lets import_role write card_printing before grants.sql grants card_printing_image via hardened SECURITY DEFINER trigger", async () => {
+    const id = syntheticId(99);
+    const tail = `/${id[0]}/${id[1]}/${id}.webp?`;
+    const uris = (ts: string) => ({
+      thumb: `https://cards.scryfall.io/thumb/front${tail}${ts}`,
+      grid: `https://cards.scryfall.io/grid/front${tail}${ts}`,
+      display: `https://cards.scryfall.io/display/front${tail}${ts}`,
+    });
+    const inserted = syntheticPrinting(99, {
+      set_name: "Pre-Grant Set",
+      image_uris: uris("1783941999"),
+    });
+    const updated = syntheticPrinting(99, {
+      set_name: "Updated Pre-Grant Set",
+      image_uris: uris("1783942000"),
+    });
+
+    // Simulate the window after the migration commits and before deploy/live/grants.sql runs.
+    await runSql(
+      `REVOKE ALL PRIVILEGES ON TABLE public.card_printing_image FROM "${roles.import}"`,
+    );
+    try {
+      const [fnPriv] = await database.rows<{ can_exec: boolean }>(sql`
+        SELECT has_function_privilege(${roles.import}, 'public.sync_card_printing_image()', 'EXECUTE') AS can_exec
+      `);
+      expect(fnPriv?.can_exec).toBe(false);
+
+      await asRole(roles.import, async () => {
+        await expectRefused(
+          () => database.rows(sql`SELECT * FROM card_printing_image`),
+          "pre-grant import SELECT card_printing_image",
+        );
+        await expectRefused(
+          () =>
+            database.rows(
+              sql`INSERT INTO card_printing_image (scryfall_id, image_spec) VALUES (${id}::uuid, '')`,
+            ),
+          "pre-grant import INSERT card_printing_image",
+        );
+        await expectRefused(
+          () =>
+            database.rows(
+              sql`UPDATE card_printing_image SET image_spec = '' WHERE scryfall_id = ${id}::uuid`,
+            ),
+          "pre-grant import UPDATE card_printing_image",
+        );
+        await expectRefused(
+          () => database.rows(sql`DELETE FROM card_printing_image WHERE scryfall_id = ${id}::uuid`),
+          "pre-grant import DELETE card_printing_image",
+        );
+
+        await database.rows(
+          sql`INSERT INTO card_printing (data) VALUES (${inserted}::text::jsonb)`,
+        );
+      });
+
+      const [afterInsert] = await database.rows<{
+        image_spec: string | null;
+        set_name: string | null;
+      }>(sql`
+        SELECT image_spec, set_name FROM card_printing_image WHERE scryfall_id = ${id}::uuid
+      `);
+      expect(afterInsert).toEqual({ image_spec: "c:1783941999", set_name: "Pre-Grant Set" });
+
+      await asRole(roles.import, async () => {
+        await database.rows(sql`
+          UPDATE card_printing SET data = ${updated}::text::jsonb WHERE scryfall_id = ${id}::uuid
+        `);
+      });
+
+      const [afterUpdate] = await database.rows<{
+        image_spec: string | null;
+        set_name: string | null;
+      }>(sql`
+        SELECT image_spec, set_name FROM card_printing_image WHERE scryfall_id = ${id}::uuid
+      `);
+      expect(afterUpdate).toEqual({
+        image_spec: "c:1783942000",
+        set_name: "Updated Pre-Grant Set",
+      });
+
+      await asRole(roles.import, async () => {
+        await expectRefused(
+          () => database.rows(sql`DELETE FROM card_printing WHERE scryfall_id = ${id}::uuid`),
+          "import DELETE card_printing (soft-deleted via missing_since)",
+        );
+      });
+
+      await database.rows(sql`DELETE FROM card_printing WHERE scryfall_id = ${id}::uuid`);
+      const afterDelete = await database.rows(sql`
+        SELECT 1 FROM card_printing_image WHERE scryfall_id = ${id}::uuid
+      `);
+      expect(afterDelete).toEqual([]);
+    } finally {
+      await database.rows(sql`DELETE FROM card_printing WHERE scryfall_id = ${id}::uuid`);
+      await applyGrants();
+    }
+  });
+
+  it("revokes EXECUTE on sync_card_printing_image() from PUBLIC and all runtime roles after a --no-acl restore", async () => {
+    const id = syntheticId(100);
+    const tail = `/${id[0]}/${id[1]}/${id}.webp?`;
+    const uris = (ts: string) => ({
+      thumb: `https://cards.scryfall.io/thumb/front${tail}${ts}`,
+      grid: `https://cards.scryfall.io/grid/front${tail}${ts}`,
+      display: `https://cards.scryfall.io/display/front${tail}${ts}`,
+    });
+    const inserted = syntheticPrinting(100, {
+      set_name: "Restored Set",
+      image_uris: uris("1783942100"),
+    });
+    const updated = syntheticPrinting(100, {
+      set_name: "Updated Restored Set",
+      image_uris: uris("1783942101"),
+    });
+    const runtimeRoles = [
+      roles.api,
+      roles.import,
+      roles.publisher,
+      roles.monitor,
+      roles.backup,
+      roles.serviceLcb,
+    ];
+
+    try {
+      // Simulate `pg_restore --no-acl` recreating sync_card_printing_image() with default PUBLIC
+      // EXECUTE plus any drifted direct grants to managed roles or service_login.
+      const roleList = runtimeRoles.map((r) => `"${r}"`).join(", ");
+      await runSql(
+        `GRANT EXECUTE ON FUNCTION public.sync_card_printing_image() TO PUBLIC, ${roleList}`,
+      );
+      const [before] = await database.rows<{ pub_exec: boolean }>(sql`
+        SELECT has_function_privilege('public', 'public.sync_card_printing_image()', 'EXECUTE') AS pub_exec
+      `);
+      expect(before?.pub_exec).toBe(true);
+
+      await applyGrants();
+
+      const [afterPub] = await database.rows<{ pub_exec: boolean }>(sql`
+        SELECT has_function_privilege('public', 'public.sync_card_printing_image()', 'EXECUTE') AS pub_exec
+      `);
+      expect(afterPub?.pub_exec).toBe(false);
+
+      for (const role of runtimeRoles) {
+        const [priv] = await database.rows<{ can_exec: boolean }>(sql`
+          SELECT has_function_privilege(${role}, 'public.sync_card_printing_image()', 'EXECUTE') AS can_exec
+        `);
+        expect(priv?.can_exec, `${role} EXECUTE sync_card_printing_image()`).toBe(false);
+      }
+
+      // import_role's INSERT and UPDATE on card_printing still fire the SECURITY DEFINER trigger.
+      await asRole(roles.import, async () => {
+        await database.rows(
+          sql`INSERT INTO card_printing (data) VALUES (${inserted}::text::jsonb)`,
+        );
+        await database.rows(sql`
+          UPDATE card_printing SET data = ${updated}::text::jsonb WHERE scryfall_id = ${id}::uuid
+        `);
+      });
+
+      const [synced] = await database.rows<{
+        image_spec: string | null;
+        set_name: string | null;
+      }>(sql`
+        SELECT image_spec, set_name FROM card_printing_image WHERE scryfall_id = ${id}::uuid
+      `);
+      expect(synced).toEqual({
+        image_spec: "c:1783942101",
+        set_name: "Updated Restored Set",
+      });
+    } finally {
+      await database.rows(sql`DELETE FROM card_printing WHERE scryfall_id = ${id}::uuid`);
+      await applyGrants();
+    }
+  });
+
   it("enforces least privilege for publisher_role including date_published_imports() trigger and negative TEMP", async () => {
     await asRole(roles.import, async () => {
       const file = join(folder, `import-${++stockImports}.json`);
@@ -2255,6 +2443,7 @@ describe("deploy/live/grants.sql least-privilege enforcement", { timeout: 60_000
     await asRole(roles.publisher, async () => {
       for (const table of [
         "card_printing",
+        "card_printing_image",
         "card_set",
         "card_keyword",
         "digital_printing",

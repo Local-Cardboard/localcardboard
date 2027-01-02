@@ -29,6 +29,21 @@ pub enum Order {
 
 pub const STATIC_ORDERS: usize = 12;
 
+pub const STATIC_ORDER_LIST: [Order; STATIC_ORDERS] = [
+    Order::Cmc,
+    Order::Released,
+    Order::Power,
+    Order::Toughness,
+    Order::Edhrec,
+    Order::Rarity,
+    Order::Set,
+    Order::Artist,
+    Order::Penny,
+    Order::Spoiled,
+    Order::Color,
+    Order::Usd,
+];
+
 impl Order {
     pub fn static_index(self) -> Option<usize> {
         Some(match self {

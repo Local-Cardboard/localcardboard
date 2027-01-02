@@ -1,7 +1,11 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { answerOrRefuse } from "@/app/api/daemon-failure";
 import { AbortedError, type Db } from "@/db/query";
+import { daemonSearchCacheFor } from "@/db/response-cache";
+import * as daemonClient from "@/db/search/daemon-client";
+import { dayOfIso } from "@/db/search/daemon-ops";
 import * as engine from "@/db/search/engine";
 import { timedOut } from "@/db/search/refusals";
 import { answerSearch } from "@/db/search/search-endpoint";
@@ -851,5 +855,212 @@ describe("players waiting for the same search", () => {
     await Promise.all(held);
     expect((await pendingFirst).status).toBe(499);
     expect((await pendingSecond).status).toBe(499);
+  });
+});
+
+describe("daemon search response caching inside lookUp", () => {
+  const foundOne: engine.SearchResult = {
+    ok: true,
+    cards: [],
+    coverage: { status: "all-reported", countedShops: 1, shopsWithArrivals: 1 },
+    leftOut: 0,
+    page: 1,
+    pageSize: 175,
+    total: 1,
+    warnings: [],
+  };
+  const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const today = dayOfIso(new Date().toISOString().slice(0, 10));
+  const gen1 = "ab".repeat(32);
+
+  beforeEach(() => {
+    daemonSearchCacheFor(database.db).clear();
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
+  });
+
+  afterEach(() => {
+    daemonSearchCacheFor(database.db).clear();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  });
+
+  it("batches queued identical searches into one shared lookUp and serves subsequent hits from cache", async () => {
+    let daemonCalls = 0;
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(
+      async (_db, { text }, _ms, _admit, _sig, _parsed, daemonHooks) => {
+        if (text.startsWith("active-")) {
+          await delay(200);
+          return foundOne;
+        }
+        const hit = daemonHooks?.onGeneration?.(gen1);
+        if (hit !== undefined) return hit;
+        daemonCalls++;
+        await delay(50);
+        daemonHooks?.onCacheMeta?.({
+          generation: gen1,
+          today,
+          timeZone: "UTC",
+        });
+        return { ...foundOne, total: 9 };
+      },
+    );
+
+    // Occupy all 24 active daemon slots first.
+    const active = Array.from({ length: 24 }, (_, i) => get({ q: `active-${i}` }, database.db));
+    await vi.advanceTimersByTimeAsync(1);
+
+    // Two identical requests queue in waitForSearch and share one lookUp on admission.
+    const first = get({ q: "batched-bolt" }, database.db);
+    const second = get({ q: "batched-bolt" }, database.db);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(daemonCalls).toBe(1);
+    expect((await first).body).toMatchObject({ ok: true, total: 9 });
+    expect((await second).body).toMatchObject({ ok: true, total: 9 });
+    expect((await Promise.all(active)).every((r) => r.status === 200)).toBe(true);
+
+    // Next request hits the populated cache via onGeneration with 0 additional daemon calls.
+    const warm = await get({ q: "batched-bolt" }, database.db);
+    expect(daemonCalls).toBe(1);
+    expect(warm.body).toMatchObject({ ok: true, total: 9 });
+  });
+
+  it("never caches a search that falls back to Postgres inside lookUp", async () => {
+    let calls = 0;
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, _asked, _ms, admit) => {
+      calls++;
+      const refused = admit?.();
+      if (refused !== undefined) return refused;
+      return { ...foundOne, total: calls };
+    });
+
+    const first = await get({ q: "fallback-no-cache" }, database.db);
+    const second = await get({ q: "fallback-no-cache" }, database.db);
+    expect(calls).toBe(2);
+    expect(first.body).toMatchObject({ ok: true, total: 1 });
+    expect(second.body).toMatchObject({ ok: true, total: 2 });
+    expect(daemonSearchCacheFor(database.db).size).toBe(0);
+  });
+
+  it("prevents a late older-generation lookup from overwriting a newer cached generation", async () => {
+    const gen2 = "cd".repeat(32);
+    let currentGen = gen1;
+
+    let releaseFirst!: () => void;
+    let daemonCalls = 0;
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(
+      async (_db, _req, _ms, _admit, _sig, _parsed, daemonHooks) => {
+        const hit = daemonHooks?.onGeneration?.(currentGen);
+        if (hit !== undefined) return hit;
+        const call = ++daemonCalls;
+        if (call === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+          daemonHooks?.onCacheMeta?.({ generation: gen1, today, timeZone: "UTC" });
+          return { ...foundOne, total: 11 };
+        }
+        daemonHooks?.onCacheMeta?.({ generation: gen2, today, timeZone: "UTC" });
+        return { ...foundOne, total: 22 };
+      },
+    );
+
+    const first = get({ q: "stale-write-target" }, database.db);
+    try {
+      await vi.advanceTimersByTimeAsync(10);
+      expect(daemonCalls).toBe(1);
+
+      // Generation 2 publishes and finishes before the in-flight generation 1 lookup completes.
+      currentGen = gen2;
+      const second = await get({ q: "stale-write-target" }, database.db);
+      expect(daemonCalls).toBe(2);
+      expect(second.body).toMatchObject({ ok: true, total: 22 });
+
+      // Completing the older generation 1 lookup must not overwrite or evict generation 2's entry.
+      releaseFirst();
+      expect((await first).body).toMatchObject({ ok: true, total: 11 });
+
+      const third = await get({ q: "stale-write-target" }, database.db);
+      expect(daemonCalls).toBe(2);
+      expect(third.body).toMatchObject({ ok: true, total: 22 });
+    } finally {
+      releaseFirst?.();
+      await first.catch(() => {});
+    }
+  });
+
+  it("preserves FIFO admission, strict 480 cap, and visitor ordering with cache enabled", async () => {
+    vi.stubEnv("LCB_SEARCH_CLIENT_SOURCE", "cloudflare-tunnel");
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { text }) => {
+      await delay(text.startsWith("active-") ? 500 : 1);
+      return foundOne;
+    });
+    const askFrom = (q: string, ip: string) =>
+      answerSearch(
+        database.db,
+        new Request(searchRequest({ q }), { headers: { "CF-Connecting-IP": ip } }),
+      ).then(({ response }) => response.status);
+
+    // Fill 24 active daemon slots and 479 waiting places using distinct valid /64 visitor prefixes.
+    const active = Array.from({ length: 24 }, (_, i) =>
+      askFrom(`active-${i}`, `2001:db8:${(i + 1).toString(16)}::1`),
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    const queued = Array.from({ length: 479 }, (_, i) =>
+      askFrom(`queued-${i}`, `2001:db8:${(i + 100).toString(16)}::1`),
+    );
+    await vi.advanceTimersByTimeAsync(1);
+
+    // Earlier request takes place 480, and later requests (normal and unpaired-bracket) are
+    // refused with 503 busy (strict 480 cap).
+    const earlier = askFrom("earlier-480", "2001:db8:a001::1");
+    await vi.advanceTimersByTimeAsync(1);
+    const later = askFrom("later-481", "2001:db8:a002::1");
+    const laterUnpaired = askFrom("(unpaired", "2001:db8:a003::1");
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await earlier).toBe(200);
+    expect(await later).toBe(503);
+    expect(await laterUnpaired).toBe(503);
+    expect((await Promise.all(active)).every((s) => s === 200)).toBe(true);
+    expect((await Promise.all(queued)).every((s) => s === 200)).toBe(true);
+  });
+
+  it("preserves SearchDaemon.orOutOfTime reply grace under LCB_SEARCH_FALLBACK=off so frozen daemons return 503 unavailable", async () => {
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, _asked, ms) => {
+      await delay(ms + 100);
+      throw new daemonClient.DaemonUnavailable(`the search daemon didn't answer in ${ms + 100} ms`);
+    });
+
+    const pending = answerOrRefuse(() =>
+      answerSearch(database.db, searchRequest({ q: "frozen-daemon" }), 1_000),
+    );
+    await vi.advanceTimersByTimeAsync(1_200);
+    const answer = await pending;
+    expect(answer.response.status).toBe(503);
+    expect(await answer.response.json()).toMatchObject({ ok: false, refusal: "unavailable" });
+  });
+
+  it("releases its slot cleanly if getSearchDaemon throws InvalidSetting", async () => {
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "bogus");
+    await expect(answerSearch(database.db, searchRequest({ q: "bad-setting" }))).rejects.toThrow(
+      "LCB_SEARCH_FALLBACK",
+    );
+
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "");
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async () => {
+      await delay(10);
+      return foundOne;
+    });
+    const burst = Promise.all(
+      Array.from({ length: 24 }, (_, i) => get({ q: `after-invalid-${i}` }, database.db)),
+    );
+    await vi.advanceTimersByTimeAsync(50);
+    expect((await burst).every((r) => r.status === 200)).toBe(true);
   });
 });

@@ -6,8 +6,21 @@ const MAX_FRAME = 16 << 20;
 // backpressure well below 1 MiB when the daemon stops reading.
 const SOCKET_HIGH_WATER_MARK = 256 << 10;
 
-// The version of the daemon's messages that this code reads, the same as MESSAGES in handle.rs.
-export const MESSAGES = 3;
+// The version of the daemon's messages that this code expects by default, the same as MESSAGES
+// in handle.rs. MIN_MESSAGES is the oldest version still accepted without falling back to
+// Postgres during a rolling upgrade (MESSAGES 3 sent printing images as JSON-encoded strings;
+// MESSAGES 4 sends compact image descriptors).
+export const MESSAGES = 4;
+export const MIN_MESSAGES = 3;
+
+export function isSupportedMessages(version: unknown): boolean {
+  return (
+    typeof version === "number" &&
+    Number.isInteger(version) &&
+    version >= MIN_MESSAGES &&
+    version <= MESSAGES
+  );
+}
 
 // The daemon reads each request with serde_json, which refuses JSON nested 128 levels deep.
 const MOST_NESTING = 127;

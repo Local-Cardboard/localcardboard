@@ -58,7 +58,7 @@ pub fn by_name_parallel(c: &mut CardSections, jobs: usize) -> Vec<u32> {
         }
         (c.p_illus_off, c.p_illus_items) = regroup(&c.p_illus_off, &c.p_illus_items, &order);
         remap_illus_printings(&c.illus_print_off, &mut c.illus_print_items, &place);
-        (c.image_off, c.image_json) = regroup(&c.image_off, &c.image_json, &order);
+        c.image_code.permute_with(&order);
         return place;
     }
 
@@ -182,6 +182,7 @@ fn permute_sections_parallel(
         rank_newest,
         rank_promo,
         rank_atypical,
+        image_code,
         // Bitsets and grouped sections permuted separately.
         bits_shown,
         bits_extra,
@@ -192,9 +193,9 @@ fn permute_sections_parallel(
         p_illus_items,
         illus_print_off,
         illus_print_items,
-        image_off,
-        image_json,
         // Non-printing sections (untouched by `by_name`).
+        image_off: _,
+        image_json: _,
         str_off: _,
         str_bytes: _,
         str_flags: _,
@@ -284,7 +285,7 @@ fn permute_sections_parallel(
         oracle_trigram_off: _,
     } = c;
 
-    let columns: [&mut dyn PermuteCol; 67] = [
+    let columns: [&mut dyn PermuteCol; 68] = [
         p_sid,
         p_card,
         p_oracle_null,
@@ -352,6 +353,7 @@ fn permute_sections_parallel(
         rank_newest,
         rank_promo,
         rank_atypical,
+        image_code,
     ];
 
     let mut closed_true_out = vec![0u64; closed_true.len()];
@@ -385,9 +387,6 @@ fn permute_sections_parallel(
                 permute_bitsets_serial(bits_also_a, words, place);
             }));
         }
-        tasks.push(Box::new(move || {
-            (*image_off, *image_json) = regroup(image_off, image_json, order);
-        }));
         tasks.push(Box::new(move || {
             (*p_illus_off, *p_illus_items) = regroup(p_illus_off, p_illus_items, order);
         }));
@@ -534,8 +533,9 @@ mod tests {
         c.p_illus_items = vec![0, 0, 1, 1];
         c.illus_print_off = vec![0, 2, 4];
         c.illus_print_items = vec![0, 2, 2, 4];
-        c.image_off = vec![0, 1, 2, 4, 5, 6, 7];
-        c.image_json = b"abccdef".to_vec();
+        c.image_code = vec![10, 20, 30, 40, 50, 60];
+        c.image_off = vec![0, 2];
+        c.image_json = b"[]".to_vec();
         c.fill_empty(is_printing_column, 6);
         c
     }
@@ -555,8 +555,9 @@ mod tests {
         assert_eq!(c.p_illus_off, [0, 0, 2, 3, 3, 4, 4]);
         assert_eq!(c.p_illus_items, [0, 1, 0, 1]);
         assert_eq!(c.illus_print_items, [1, 2, 1, 4]);
-        assert_eq!(c.image_off, [0, 1, 3, 4, 5, 6, 7]);
-        assert_eq!(c.image_json, b"fccadeb");
+        assert_eq!(c.image_code, [60, 30, 10, 40, 50, 20]);
+        assert_eq!(c.image_off, [0, 2]);
+        assert_eq!(c.image_json, b"[]");
     }
 
     #[test]
@@ -580,6 +581,7 @@ mod tests {
         assert_eq!(serial.p_illus_off, parallel.p_illus_off);
         assert_eq!(serial.p_illus_items, parallel.p_illus_items);
         assert_eq!(serial.illus_print_items, parallel.illus_print_items);
+        assert_eq!(serial.image_code, parallel.image_code);
         assert_eq!(serial.image_off, parallel.image_off);
         assert_eq!(serial.image_json, parallel.image_json);
 

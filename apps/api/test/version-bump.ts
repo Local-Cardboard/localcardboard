@@ -20,6 +20,7 @@ const REQUEST_FILES = new Set([
   "src/imports/set-symbols.ts",
   "src/imports/nightly.ts",
   "src/lib/nightly-import.ts",
+  "src/db/image-spec.ts",
   "src/db/set-symbols.ts",
   "src/tools/scryfall-get.ts",
   "src/tools/scryfall-search.ts",

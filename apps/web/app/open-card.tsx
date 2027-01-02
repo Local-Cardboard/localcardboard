@@ -1,39 +1,32 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { shownCardName } from "../components/ui/card-modal/card-link";
 import type { CardDetails, ModalPrinting, ShopContact } from "../components/ui/card-modal/context";
+import { heroImageSource } from "../components/ui/card-modal/hero-image";
+import { useModal } from "../components/ui/card-modal/load-content";
 import { SearchBar } from "../components/ui/search-bar";
+import {
+  cancelSpeculativeCardDetails,
+  type CardDetailsParams,
+  cardDetailsPath,
+  evictCardDetails,
+  fetchCardDetails,
+  fetchCardPrintings,
+  peekCardDetails,
+  storeCardDetails,
+} from "./card-details/cache";
 import type { CardReply } from "./card-details/load";
 import { request, requestAgain, useReturns } from "./request";
-
-const CardModal = dynamic(() =>
-  import("../components/ui/card-modal").then(
-    (code) => code.CardModal,
-    async (error: unknown) => {
-      // After a new version of the site, the old chunk is gone. Reload once if the page answers.
-      const reloaded =
-        typeof performance !== "undefined" &&
-        performance
-          .getEntriesByType("navigation")
-          .some((entry) => (entry as PerformanceNavigationTiming).type === "reload");
-      if (
-        typeof window !== "undefined" &&
-        !reloaded &&
-        (await fetch(location.href, { method: "HEAD", signal: AbortSignal.timeout(10_000) }).then(
-          ({ ok }) => ok,
-          () => false,
-        ))
-      ) {
-        location.reload();
-        return () => null;
-      }
-      throw error;
-    },
-  ),
-);
 
 type Mode = "live" | "mock";
 type Contacts = Record<string, ShopContact>;
@@ -44,16 +37,6 @@ export type InitialCard = {
   mode: Mode;
   reply: Exclude<CardReply, { status: "failed" }>;
 };
-
-async function ask(params: Record<string, string>, signal?: AbortSignal): Promise<CardReply> {
-  try {
-    const reply = await request<CardReply>(`/card-details?${new URLSearchParams(params)}`, signal);
-    if (reply) return reply;
-  } catch {
-    // Also when the player moved on, and then nobody reads this.
-  }
-  return { status: "failed" };
-}
 
 const summarize = ({ printing, shops }: CardDetails): ModalPrinting => ({
   scryfallId: printing.scryfallId,
@@ -121,7 +104,10 @@ function initialPrintings(initial: InitialCard | undefined, first: string | unde
   return [];
 }
 
-/** Loads one card and whichever printing the player is on. Keeps replies only while it's open. */
+/** Maximum number of printing details kept cached while one card modal is open. */
+const MAX_FOUND = 32;
+
+/** Loads one card and whichever printing the player is on. */
 function useCardDetails(
   card: string,
   first: string | undefined,
@@ -155,18 +141,30 @@ function useCardDetails(
   const paging = useRef(false);
   const moreStop = useRef<AbortController>(undefined);
   const asking = useRef<AbortController>(undefined);
+  const bypassCacheRef = useRef(false);
+  const stepCooldown = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const stepDelay = useRef(0);
   /** Printings that loaded since the player last came back to the page. */
   const fresh = useRef(new Set<string>(initialDetails ? [initialDetails.printing.scryfallId] : []));
 
   const current = printing ? found.get(printing) : undefined;
-  const params = { card, mode, ...(printing && { printing }) };
+  const params: CardDetailsParams = { card, mode, ...(printing && { printing }) };
 
   /** Asks for one printing's own details, without the list. */
-  const askOne = (id: string, signal: AbortSignal) =>
-    ask({ card, mode, printing: id, size: "1" }, signal);
+  const askOne = (id: string, signal: AbortSignal, bypassCache: boolean) =>
+    fetchCardDetails({ card, mode, printing: id, size: "1" }, { signal, bypassCache });
   const keep = (details: CardDetails) => {
     const id = details.printing.scryfallId;
-    setFound((old) => new Map(old).set(id, details));
+    setFound((old) => {
+      const next = new Map(old);
+      next.delete(id);
+      next.set(id, details);
+      if (next.size > MAX_FOUND) {
+        const oldest = next.keys().next().value;
+        if (oldest !== undefined) next.delete(oldest);
+      }
+      return next;
+    });
     setLatest(details);
     const own = summarize(details);
     setPrintings((old) => {
@@ -180,9 +178,13 @@ function useCardDetails(
   };
 
   const load = useEffectEvent(async (signal: AbortSignal) => {
+    const bypassCache = bypassCacheRef.current;
+    bypassCacheRef.current = false;
     // Once the list is here, another printing needs only its own details.
     const listed = printings.length > 0;
-    const reply = await (listed && printing ? askOne(printing, signal) : ask(params, signal));
+    const reply = await (listed && printing
+      ? askOne(printing, signal, bypassCache)
+      : fetchCardDetails(params, { signal, bypassCache }));
     if (signal.aborted) return;
     if (reply.status !== "found") {
       if (reply.status === "gone") {
@@ -212,8 +214,14 @@ function useCardDetails(
     if (loaded || resolvedInitial) return;
     const stop = new AbortController();
     asking.current = stop;
+    const delay = stepDelay.current;
+    stepDelay.current = 0;
+    if (delay === 0) {
+      void load(stop.signal);
+      return () => stop.abort();
+    }
     // Stepping quickly passes several printings. Ask only for the one it stops on.
-    const timer = setTimeout(() => void load(stop.signal), attempt === 0 ? 0 : 80);
+    const timer = setTimeout(() => void load(stop.signal), delay);
     return () => {
       clearTimeout(timer);
       stop.abort();
@@ -222,11 +230,12 @@ function useCardDetails(
 
   /** Swaps in what changed while the player was away. If that can't load, the card stays as it is. */
   const refresh = useEffectEvent(async (id: string, signal: AbortSignal) => {
-    const wanted = new URLSearchParams({ card, mode, printing: id });
-    const reply = await requestAgain<CardReply>(`/card-details?${wanted}`, signal);
+    const refreshParams: CardDetailsParams = { card, mode, printing: id };
+    const reply = await requestAgain<CardReply>(cardDetailsPath(refreshParams), signal);
     if (signal.aborted || !reply || reply.status === "failed") return;
     fresh.current.add(id);
     if (reply.status === "found") {
+      storeCardDetails(refreshParams, reply);
       const { details } = reply;
       const byId = new Map(details.printings.map((p) => [p.scryfallId, p]));
       setPrintings((old) => {
@@ -241,6 +250,7 @@ function useCardDetails(
       });
       keep(details);
     } else {
+      evictCardDetails(refreshParams);
       // It's gone. Loading it again says so, and offers another.
       setLatest(undefined);
       setFound((old) => new Map([...old].filter(([one]) => one !== id)));
@@ -259,11 +269,27 @@ function useCardDetails(
     };
   }, [returns, printing, loaded]);
 
-  useEffect(() => () => moreStop.current?.abort(), []);
+  useEffect(
+    () => () => {
+      moreStop.current?.abort();
+      clearTimeout(stepCooldown.current);
+    },
+    [],
+  );
 
-  const choose = (id: string | undefined) => {
+  const choose = (id: string | undefined, immediate = false) => {
+    bypassCacheRef.current = false;
     // The last request's reply could still arrive before React draws this choice, and undo it.
     asking.current?.abort();
+    // Ask immediately on the first click or "Try again"; debounce only rapid consecutive steps.
+    const rapid = !immediate && stepCooldown.current !== undefined;
+    clearTimeout(stepCooldown.current);
+    stepCooldown.current = immediate
+      ? undefined
+      : setTimeout(() => {
+          stepCooldown.current = undefined;
+        }, 80);
+    stepDelay.current = rapid ? 80 : 0;
     setProblem(undefined);
     setPrinting(id);
     // Asks again even when this printing was already the chosen one.
@@ -275,19 +301,26 @@ function useCardDetails(
     if (!cursor || paging.current) return;
     paging.current = true;
     setMoreFailed(false);
+    // Abort any prior failed pagination controller so request.ts clears its tracked failure.
+    moreStop.current?.abort();
     const stop = new AbortController();
     moreStop.current = stop;
     // Leaves out the chosen printing: if an import removed it, the API would refuse the page.
-    const reply = await ask({ card, mode, cursor }, stop.signal);
+    const reply = await fetchCardPrintings({ card, mode, cursor }, { signal: stop.signal });
     paging.current = false;
-    if (moreStop.current === stop) moreStop.current = undefined;
-    if (stop.signal.aborted) return;
-    if (reply.status !== "found") {
+    if (stop.signal.aborted) {
+      if (moreStop.current === stop) moreStop.current = undefined;
+      return;
+    }
+    if (reply.status !== "printings" && reply.status !== "found") {
+      // Keep stop until a retry or modal unmount aborts it and clears lostByPath in request.ts.
       setMoreFailed(true);
       return;
     }
-    setPrintings((old) => merge(old, reply.details.printings));
-    setCursor(reply.details.nextCursor);
+    if (moreStop.current === stop) moreStop.current = undefined;
+    const next = reply.status === "printings" ? reply : reply.details;
+    setPrintings((old) => merge(old, next.printings));
+    setCursor(next.nextCursor);
   };
 
   return {
@@ -300,36 +333,308 @@ function useCardDetails(
     status: loaded ? ("ready" as const) : (problem?.status ?? ("loading" as const)),
     message: problem?.status === "failed" ? problem.message : undefined,
     name: problem?.status === "gone" ? problem.name : undefined,
-    choose,
-    retry: () => choose(printing),
+    choose: (id: string) => choose(id),
+    retry: () => {
+      choose(printing, true);
+      bypassCacheRef.current = true;
+    },
   };
+}
+
+/**
+ * SSR hero view for a shared card link so the browser paints the card image immediately before
+ * Base UI's client portal mounts. Mirrors `<CardModal>`'s header, mana cost, and printing row
+ * geometry for a zero-shift atomic handoff, and confines keyboard focus while mounted on client.
+ */
+function InitialCardHero({ details, onClose }: { details: CardDetails; onClose?: () => void }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const dismissed = useRef(false);
+
+  const dismiss = () => {
+    if (dismissed.current || !onClose) return;
+    dismissed.current = true;
+    const previous = previousFocusRef.current;
+    if (previous && previous.isConnected !== false) previous.focus();
+    onClose();
+  };
+  const dismissEvent = useEffectEvent(dismiss);
+  const hasClose = Boolean(onClose);
+
+  useEffect(() => {
+    if (!hasClose) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeRef.current?.focus();
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        dismissEvent();
+        return;
+      }
+      if (event.key === "Tab") {
+        event.preventDefault();
+        closeRef.current?.focus();
+      }
+    };
+    addEventListener("keydown", onKeyDown);
+    return () => removeEventListener("keydown", onKeyDown);
+  }, [hasClose]);
+
+  const front = details.printing.images[0];
+  const frontHero = front ? heroImageSource(front.urls) : undefined;
+  if (!front || !frontHero?.src) return null;
+
+  const [frontFace] = details.faces;
+  const cost =
+    frontFace && details.printing.images.length > 1
+      ? frontFace.manaCost
+      : details.card.manaCost || frontFace?.manaCost;
+  const manaGlyphs = cost ? (cost.match(/\{[^}]+\}/g) ?? [cost]) : [];
+
+  const own = summarize(details);
+  const hasOwn = details.printings.some(({ scryfallId }) => scryfallId === own.scryfallId);
+  const printingCount = hasOwn ? details.printings.length : details.printings.length + 1;
+  const multiPrinting = printingCount > 1 || details.nextCursor !== null;
+  const setLabel = details.printing.setName ?? details.printing.setCode.toUpperCase();
+  const printingText = (
+    <>
+      {details.printing.setSymbol && <span data-ssr-symbol="" aria-hidden="true" />}
+      <span>
+        <span>{setLabel} </span>
+        <span>
+          {details.printing.setCode.toUpperCase()} {details.printing.collectorNumber}
+        </span>
+      </span>
+    </>
+  );
+
+  return (
+    <div data-ssr-card="">
+      <div data-backdrop="" />
+      <div
+        data-viewport=""
+        onClick={(event) => {
+          if (event.target === event.currentTarget) dismiss();
+        }}
+      >
+        <div role="dialog" aria-modal="true" aria-label={details.card.name} data-card-ready="">
+          <header>
+            <div>
+              <h2>{details.card.name}</h2>
+              {manaGlyphs.length > 0 && (
+                <p aria-hidden="true">
+                  {manaGlyphs.map((_, index) => (
+                    <span key={index} data-ssr-mana="" />
+                  ))}
+                </p>
+              )}
+            </div>
+            <button type="button" disabled aria-hidden="true">
+              Copy
+            </button>
+            <button ref={closeRef} type="button" onClick={dismiss}>
+              Close
+            </button>
+          </header>
+          <div data-card-body="">
+            {multiPrinting ? (
+              <button type="button" disabled aria-hidden="true">
+                {printingText}{" "}
+                <span>
+                  {printingCount}
+                  {details.nextCursor !== null ? "+" : ""} printings
+                </span>
+              </button>
+            ) : (
+              <div aria-hidden="true">{printingText}</div>
+            )}
+            <span data-picture="">
+              <img
+                src={frontHero.src}
+                srcSet={frontHero.srcSet}
+                fetchPriority="high"
+                alt={front.name}
+                draggable={false}
+              />
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Shown if the modal shell chunk itself couldn't load offline, avoiding a page error boundary. */
+function OfflineModalFallback({
+  name,
+  retrying,
+  onRetry,
+  onClose,
+}: {
+  name?: string;
+  retrying: boolean;
+  onRetry: () => void;
+  onClose: () => void;
+}) {
+  const title = name ? `${name} didn’t load` : "This card didn’t load";
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const dismissed = useRef(false);
+
+  const dismiss = () => {
+    if (dismissed.current) return;
+    dismissed.current = true;
+    onClose();
+  };
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (dialog) {
+      if (typeof dialog.showModal === "function") {
+        if (!dialog.open) dialog.showModal();
+      } else {
+        dialog.setAttribute("open", "");
+      }
+    }
+    closeRef.current?.focus();
+    return () => {
+      if (dialog && typeof dialog.close === "function" && dialog.open) dialog.close();
+      if (previous && previous.isConnected !== false) previous.focus();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (retrying && document.activeElement !== closeRef.current) {
+      closeRef.current?.focus();
+    }
+  }, [retrying]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      dismiss();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const focusables = [closeRef.current, retrying ? null : retryRef.current].filter(
+      (el): el is HTMLButtonElement => el !== null,
+    );
+    if (focusables.length === 0) return;
+    const first = focusables[0]!;
+    const last = focusables.at(-1)!;
+    const active = document.activeElement;
+    if (event.shiftKey) {
+      if (active === first || !focusables.includes(active as HTMLButtonElement)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !focusables.includes(active as HTMLButtonElement)) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      data-offline-dialog=""
+      aria-labelledby={titleId}
+      onKeyDown={onKeyDown}
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) dismiss();
+      }}
+    >
+      <div>
+        <header>
+          <div>
+            <h2 id={titleId}>{title}</h2>
+          </div>
+          <button ref={closeRef} type="button" onClick={dismiss}>
+            Close
+          </button>
+        </header>
+        <div>
+          <p>The connection may have dropped. Your search is still here.</p>
+          <button
+            ref={retryRef}
+            type="button"
+            disabled={retrying}
+            aria-busy={retrying || undefined}
+            onClick={() => {
+              if (!retrying) onRetry();
+            }}
+          >
+            {retrying ? "Trying again…" : "Try again"}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
 }
 
 function Opened({
   card,
   name,
   mode,
+  hydrated,
   initialCard,
   initialContacts,
 }: {
   card: string;
   name?: string;
   mode: Mode;
+  hydrated: boolean;
   initialCard?: InitialCard;
   initialContacts?: Contacts;
 }) {
   const router = useRouter();
   const params = useSearchParams();
   const first = params.get("printing") ?? undefined;
+  const initialSelected =
+    initialCard?.reply.status === "found"
+      ? initialCard.reply.details.printing.scryfallId
+      : undefined;
   const matchingInitial =
     initialCard &&
     initialCard.card === card &&
-    initialCard.printing === first &&
-    initialCard.mode === mode
+    initialCard.mode === mode &&
+    (initialCard.printing === first || (initialSelected !== undefined && first === initialSelected))
       ? initialCard
       : undefined;
+  // Read the short-lived client cache synchronously so settled hovers and re-opens paint at once.
+  const [cachedInitial] = useState<InitialCard | undefined>(() => {
+    if (matchingInitial) return undefined;
+    const hit = peekCardDetails({ card, mode, printing: first });
+    return hit ? { card, printing: first, mode, reply: hit } : undefined;
+  });
+  const initialDetails =
+    matchingInitial?.reply.status === "found" ? matchingInitial.reply.details : undefined;
+  const initialHero = initialDetails?.printing.images[0]
+    ? heroImageSource(initialDetails.printing.images[0].urls)
+    : undefined;
+  const hasSsrHero = Boolean(initialHero?.src);
+  const {
+    Modal,
+    failed: modalFailed,
+    retrying: modalRetrying,
+    retry: retryModal,
+  } = useModal({ hydrated, waitForContent: hasSsrHero });
   const returns = useReturns();
-  const { choose, retry, ...shown } = useCardDetails(card, first, mode, returns, matchingInitial);
+  const { choose, retry, ...shown } = useCardDetails(
+    card,
+    first,
+    mode,
+    returns,
+    matchingInitial ?? cachedInitial,
+  );
   /** The result tile that opened this card, if one did. */
   const [tile] = useState<{ printing?: string; picture?: string }>(() => ({
     printing: first,
@@ -395,8 +700,38 @@ function Opened({
     router.replace(`/?${next}`, { scroll: false });
   };
 
+  if (!Modal) {
+    if (modalFailed) {
+      return (
+        <OfflineModalFallback
+          name={shown.name ?? name}
+          retrying={modalRetrying}
+          onRetry={() => {
+            retryModal();
+            retry();
+          }}
+          onClose={close}
+        />
+      );
+    }
+    if (hasSsrHero && initialDetails) {
+      return <InitialCardHero details={initialDetails} onClose={close} />;
+    }
+    const preloadUrls = shown.details?.printing.images[0]?.urls;
+    const preloadHero = preloadUrls ? heroImageSource(preloadUrls) : undefined;
+    return preloadHero?.src ? (
+      <link
+        rel="preload"
+        as="image"
+        href={preloadHero.srcSet ? undefined : preloadHero.src}
+        imageSrcSet={preloadHero.srcSet}
+        fetchPriority="high"
+      />
+    ) : null;
+  }
+
   return (
-    <CardModal
+    <Modal
       {...shown}
       name={shown.name ?? name}
       picture={printing === tile.printing ? tile.picture : undefined}
@@ -423,12 +758,27 @@ export function OpenCard({
   initialContacts?: Contacts;
 }) {
   // Null when the page renders outside Next, as in tests.
-  const card = (useSearchParams() as URLSearchParams | null)?.get("card");
+  const searchParams = useSearchParams() as URLSearchParams | null;
+  const card = searchParams?.get("card");
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
   // Once the initial card closes, never reuse its SSR snapshot if the player opens it again later.
   const [freshInitial, setFreshInitial] = useState(true);
+  const hadCard = useRef(Boolean(card));
   useEffect(() => {
-    if (!card && freshInitial) setFreshInitial(false);
+    if (!card) {
+      if (hadCard.current) cancelSpeculativeCardDetails();
+      if (freshInitial) setFreshInitial(false);
+    }
+    hadCard.current = Boolean(card);
   }, [card, freshInitial]);
+  if (!searchParams) {
+    return initialCard?.reply.status === "found" ? (
+      <InitialCardHero details={initialCard.reply.details} />
+    ) : null;
+  }
   if (!card) return null;
   const name = shownCardName(card) ?? (initialCard?.card === card ? initialName : undefined);
   return (
@@ -437,6 +787,7 @@ export function OpenCard({
       card={card}
       name={name}
       mode={mode}
+      hydrated={hydrated}
       initialCard={freshInitial ? initialCard : undefined}
       initialContacts={freshInitial ? initialContacts : undefined}
     />

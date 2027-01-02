@@ -516,6 +516,102 @@ describe("Scryfall's transport", () => {
     expect(requests).toBe(0);
     expect(advance).toHaveBeenCalledOnce();
   });
+
+  it("aborts an in-flight Scryfall request awaiting headers without retrying and preserves serialization for queued callers", async () => {
+    const { promise: firstArrived, resolve: notifyFirstArrived } = Promise.withResolvers<void>();
+    const { promise: firstClosed, resolve: notifyFirstClosed } = Promise.withResolvers<void>();
+    const { promise: thirdArrived, resolve: notifyThirdArrived } = Promise.withResolvers<void>();
+    const { promise: releaseThird, resolve: finishThird } = Promise.withResolvers<void>();
+    let fourthSawThirdFinished = false;
+    let thirdFinished = false;
+
+    const scryfall = await scryfallStandIn([
+      // 1: holds headers until aborted by caller
+      (req) => {
+        req.on("close", () => notifyFirstClosed());
+        notifyFirstArrived();
+      },
+      // 2: immediately answers after 1 aborts
+      (_req, res) => res.writeHead(200, { "Content-Type": "image/webp" }).end("ok-2"),
+      // 3: holds until released so queued 4 can abort while 5 queues behind
+      (_req, res) => {
+        notifyThirdArrived();
+        void releaseThird.then(() => {
+          thirdFinished = true;
+          res.writeHead(200, { "Content-Type": "image/webp" }).end("ok-3");
+        });
+      },
+      // 4 (sent for request 5): must only arrive after request 3 has finished
+      (_req, res) => {
+        fourthSawThirdFinished = thirdFinished;
+        res.writeHead(200, { "Content-Type": "image/webp" }).end("ok-5");
+      },
+    ]);
+    const pace: ScryfallPace = { send: (fn) => fn(), pause: async () => {} };
+    let released = 0;
+    const client = createHttpClient({
+      scryfallStandIn: scryfall.standIn,
+      scryfallPace: pace,
+      beforeScryfallConnect: async () => () => {
+        released++;
+      },
+      sleep: async () => {},
+    });
+
+    // Part 1: abort while waiting for headers -> tears down socket, does NOT retry, unblocks next request
+    const c1 = new AbortController();
+    const p1 = client.getResponse(
+      "https://cards.scryfall.io/art/first.webp",
+      "image/webp",
+      undefined,
+      c1.signal,
+    );
+    await firstArrived;
+    c1.abort();
+    await expect(p1).rejects.toThrow();
+    expect(await Promise.race([firstClosed.then(() => "closed"), delay(2000, "still open")])).toBe(
+      "closed",
+    );
+    expect(released).toBe(1);
+
+    const r2 = await client.getResponse("https://cards.scryfall.io/art/second.webp", "image/webp");
+    expect(await r2.text()).toBe("ok-2");
+    expect(scryfall.arrivals.map((a) => a.path)).toEqual(["/art/first.webp", "/art/second.webp"]);
+
+    // Part 2: aborting a queued request rejects it immediately without breaking serialization between A and C
+    const p3 = client.getResponse("https://cards.scryfall.io/art/third.webp", "image/webp");
+    await thirdArrived;
+
+    const c4 = new AbortController();
+    const p4 = client.getResponse(
+      "https://cards.scryfall.io/art/aborted-queued.webp",
+      "image/webp",
+      undefined,
+      c4.signal,
+    );
+    const p5 = client.getResponse("https://cards.scryfall.io/art/fifth.webp", "image/webp");
+
+    c4.abort();
+    await expect(p4).rejects.toThrow();
+    // Request 5 must still wait for request 3 (no overlap!)
+    await delay(30);
+    expect(scryfall.arrivals.map((a) => a.path)).toEqual([
+      "/art/first.webp",
+      "/art/second.webp",
+      "/art/third.webp",
+    ]);
+
+    finishThird();
+    expect(await (await p3).text()).toBe("ok-3");
+    expect(await (await p5).text()).toBe("ok-5");
+    expect(fourthSawThirdFinished).toBe(true);
+    expect(scryfall.arrivals.map((a) => a.path)).toEqual([
+      "/art/first.webp",
+      "/art/second.webp",
+      "/art/third.webp",
+      "/art/fifth.webp",
+    ]);
+  });
 });
 
 // vitest.config.ts sets REFUSE_SCRYFALL for every test, and loads test/refuse-scryfall.ts

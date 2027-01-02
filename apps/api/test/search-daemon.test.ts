@@ -31,7 +31,7 @@ import {
   type Send,
   type Tables,
 } from "@/db/search/daemon-client";
-import { DaemonConnection, MESSAGES } from "@/db/search/daemon-connection";
+import { DaemonConnection, MESSAGES, MIN_MESSAGES } from "@/db/search/daemon-connection";
 import { daemonWords } from "@/db/search/daemon-search";
 import {
   search,
@@ -748,9 +748,56 @@ describe("with a daemon from another release", () => {
     );
   });
 
+  it("reads legacy MESSAGES 3 and MESSAGES 4 legacy-string replies without falling back", async () => {
+    const expectedImages = [
+      {
+        face: 0,
+        name: "Sol Ring",
+        urls: {
+          thumb: `https://cards.scryfall.io/thumb/front/${sol[0]}/${sol[1]}/${sol}.webp?1783902767`,
+          grid: `https://cards.scryfall.io/grid/front/${sol[0]}/${sol[1]}/${sol}.webp?1783902767`,
+          display: `https://cards.scryfall.io/display/front/${sol[0]}/${sol[1]}/${sol}.webp?1783902767`,
+        },
+      },
+    ];
+    const legacyImageString = JSON.stringify(expectedImages);
+
+    for (const [label, version, images] of [
+      ["MESSAGES 3 legacy string images", MIN_MESSAGES, [legacyImageString]],
+      ["MESSAGES 4 compact descriptor images", MESSAGES, [1783902767]],
+      ["MESSAGES 4 legacy string images (LCBNAT07 snapshot)", MESSAGES, [legacyImageString]],
+    ] as const) {
+      await withSilentDaemon(
+        { ...TABLES_REPLY, messages: version },
+        async () => {
+          vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+          const found = await search(database.db, request);
+          const suggested = await suggest(database.db, "sol");
+          expect(found.ok, label).toBe(true);
+          if (found.ok) {
+            expect(
+              found.cards.map(({ name }) => name),
+              label,
+            ).toEqual(["Sol Ring"]);
+            expect(found.cards[0]!.printing.images, label).toEqual(expectedImages);
+          }
+          expect(suggested.mode === "name" && suggested.names[0]!.name, label).toBe("Sol Ring");
+        },
+        {
+          ...replies([row], ["Sol Ring"], { messages: version }),
+          search: {
+            ...replies([row], ["Sol Ring"], { messages: version }).search,
+            images,
+          },
+        },
+      );
+      closeSearchDaemons();
+    }
+  });
+
   it.each([
     ["from before replies were numbered", undefined],
-    ["older", MESSAGES - 1],
+    ["older", MIN_MESSAGES - 1],
     ["newer", MESSAGES + 1],
   ])("answers from Postgres while the daemon is %s", async (_, messages) => {
     const right = { found: ["Sol Ring"], suggested: "Sol Ring" };

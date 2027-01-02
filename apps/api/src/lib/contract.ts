@@ -411,12 +411,28 @@ const printingUnavailable = named(
   "The card exists, but the requested printing is not one you can show. Let the player choose from printings.",
 );
 
+const cardPrintingsFound = named(
+  z.strictObject({
+    ok: z.literal(true),
+    printings: printingPage.printings,
+    nextCursor: printingPage.nextCursor,
+  }),
+  "CardPrintingsFound",
+  "A page of a card's printings, without the selected printing, rulings or shop details.",
+);
+
 const cardReplies = {
   200: named(z.union([cardFound, searchRefused]), "CardAnswer"),
   400: named(z.union([badRequest, invalidCursor]), "CardBadRequest"),
   404: notFound,
   409: printingUnavailable,
   503: named(z.union([busy, timedOut, unavailable]), "CardNotNow", NOT_NOW),
+};
+const cardPrintingsReplies = {
+  200: cardPrintingsFound,
+  400: cardReplies[400],
+  404: notFound,
+  503: cardReplies[503],
 };
 // The printing route takes no shop price and finds its card through the printing, so it
 // never refuses a search and never names a card whose printing is gone.
@@ -772,6 +788,7 @@ export const RESPONSES = {
     503: named(z.union([busy, unavailable]), "SearchNotNow", NOT_NOW),
   },
   "GET /api/cards/{cardKey}": cardReplies,
+  "GET /api/cards/{cardKey}/printings": cardPrintingsReplies,
   "GET /api/printings/{printingId}": printingReplies,
   "GET /api/shops": {
     200: named(z.strictObject({ ok: z.literal(true), shops: z.array(listedShop) }), "ShopsListed"),
@@ -835,6 +852,7 @@ type Replies = typeof RESPONSES;
 type Reply<Route extends keyof Replies> = Shape<Replies[Route][keyof Replies[Route]]>;
 
 export type CardResponse = Reply<"GET /api/cards/{cardKey}">;
+export type CardPrintingsResponse = Reply<"GET /api/cards/{cardKey}/printings">;
 export type SearchResponse = Reply<"GET /api/search">;
 export type SuggestResponse = z.infer<typeof suggested>;
 export type Place = z.infer<typeof place>;

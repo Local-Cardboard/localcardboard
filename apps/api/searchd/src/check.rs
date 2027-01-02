@@ -4,9 +4,13 @@ use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
-use crate::format::{Counts, Directory, Snapshot};
+#[cfg(test)]
+use crate::format::VERSION;
+use crate::format::{Counts, Directory, LEGACY_VERSION, Snapshot};
 use crate::layout::{
-    COLOUR_MASKS, CardView, FINISH_ETCHED, META_JSON, PRICE_STEPS, StockView, is_printing_column,
+    COLOUR_MASKS, CardView, FINISH_ETCHED, IMAGE_MAX_TEMPLATE_TS, IMAGE_PAYLOAD_MASK,
+    IMAGE_TAG_DFC, IMAGE_TAG_EXTRA, IMAGE_TAG_NONE, IMAGE_TAG_SHIFT, IMAGE_TAG_SINGLE, META_JSON,
+    PRICE_STEPS, StockView, is_printing_column,
 };
 use crate::postings::{LISTED, Postings};
 use crate::query::{get, rows::TOO_LONG};
@@ -332,12 +336,13 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
 
 pub fn check_and_parse_meta(snapshot: &Snapshot) -> Result<MetaSummary> {
     snapshot.verify_checksums()?;
-    let counts = &snapshot.directory().counts;
+    let directory = snapshot.directory();
+    let counts = &directory.counts;
     let card = CardView::load(snapshot)?;
     let stock = StockView::load(snapshot)?;
-    check_card_part(counts, &card)?;
+    check_card_part(directory.version, counts, &card)?;
     check_stock_part(counts, &stock)?;
-    check_meta(snapshot.directory(), snapshot.raw(META_JSON)?, |sets| {
+    check_meta(directory, snapshot.raw(META_JSON)?, |sets| {
         below("p.own_set", card.p_own_set, sets as u64, true)
     })
 }
@@ -362,7 +367,7 @@ pub fn check_stock_tail(
     })
 }
 
-fn check_card_columns(counts: &Counts, card: &CardView, n: usize) -> Result<()> {
+fn check_card_columns(version: u32, counts: &Counts, card: &CardView, n: usize) -> Result<()> {
     ascending("tag.id", card.tag_id)?;
     ascending("tag.name_keys", card.tag_name_keys)?;
     ascending("idx.folded_names.keys", card.idx_folded_names_keys)?;
@@ -458,6 +463,19 @@ fn check_card_columns(counts: &Counts, card: &CardView, n: usize) -> Result<()> 
         true,
     )?;
     below("p.art_key", card.p_art_key, printings, true)?;
+    if version != LEGACY_VERSION {
+        let image_extras = (card.image_off.len() - 1) as u64;
+        for &code in card.image_code {
+            let tag = code >> IMAGE_TAG_SHIFT;
+            let payload = code & IMAGE_PAYLOAD_MASK;
+            match tag {
+                IMAGE_TAG_NONE if payload == 0 => {}
+                IMAGE_TAG_SINGLE | IMAGE_TAG_DFC if payload <= IMAGE_MAX_TEMPLATE_TS => {}
+                IMAGE_TAG_EXTRA if payload < image_extras => {}
+                _ => bail!("image.code holds {code:#x}, which isn't a valid image code"),
+            }
+        }
+    }
     for (name, bits, rows, items) in [
         ("bits.shown", card.bits_shown, 1, n),
         ("bits.extra", card.bits_extra, 1, n),
@@ -480,18 +498,25 @@ fn check_card_columns(counts: &Counts, card: &CardView, n: usize) -> Result<()> 
     Ok(())
 }
 
-fn check_card_part(counts: &Counts, card: &CardView) -> Result<()> {
-    check_card_part_with_jobs(counts, card, check_jobs())
+fn check_card_part(version: u32, counts: &Counts, card: &CardView) -> Result<()> {
+    check_card_part_with_jobs(version, counts, card, check_jobs())
 }
 
-fn check_card_part_with_jobs(counts: &Counts, card: &CardView, jobs: usize) -> Result<()> {
+fn check_card_part_with_jobs(
+    version: u32,
+    counts: &Counts,
+    card: &CardView,
+    jobs: usize,
+) -> Result<()> {
     let (n, words) = (counts.printings as usize, counts.words as usize);
     if words != n.div_ceil(64) {
         bail!("{words} words don't hold {n} printings");
     }
+    let is_legacy = version == LEGACY_VERSION;
     for (name, len) in card.lengths() {
         let want = match name {
             "p.illus_off" => Some(n + 1),
+            "image.code" => Some(if is_legacy { 0 } else { n }),
             _ if is_printing_column(name) => Some(n),
             _ if name.starts_with("bits.") => Some(words),
             "card.key" | "card.rank" | "card.prints" | "card.paper_prints" | "card.sets"
@@ -556,7 +581,6 @@ fn check_card_part_with_jobs(counts: &Counts, card: &CardView, jobs: usize) -> R
         ),
         ("cn.off", card.cn_off, card.cn_ids.len()),
         ("row.off", card.row_off, n),
-        ("image.off", card.image_off, n),
         ("tag.name_off", card.tag_name_off, card.tag_name_keys.len()),
         ("tag.child_off", card.tag_child_off, counts.tags as usize),
         ("tag.card_off", card.tag_card_off, counts.tags as usize),
@@ -571,12 +595,18 @@ fn check_card_part_with_jobs(counts: &Counts, card: &CardView, jobs: usize) -> R
             bail!("{name} holds {} offsets for {rows} rows", off.len());
         }
     }
+    if is_legacy && card.image_off.len() != n + 1 {
+        bail!(
+            "image.off holds {} offsets for {n} rows",
+            card.image_off.len()
+        );
+    }
 
     let str_count = card.str_off.len() - 1;
     if jobs <= 1 || (n < 1024 && str_count < 4096) {
         let str_res = check_str_chunk(card.str_off, card.str_bytes, 0, str_count, str_count);
         finish_str_checks(card.str_off, card.str_bytes, &[str_res])?;
-        check_card_columns(counts, card, n)?;
+        check_card_columns(version, counts, card, n)?;
         check_order(card)?;
         check_card_terms(card, n)?;
         return check_suggest(card);
@@ -640,7 +670,7 @@ fn check_card_part_with_jobs(counts: &Counts, card: &CardView, jobs: usize) -> R
                     let _ = order_res.set(check_order(card));
                 }
                 Task::Columns => {
-                    let _ = cols_res.set(check_card_columns(counts, card, n));
+                    let _ = cols_res.set(check_card_columns(version, counts, card, n));
                 }
                 Task::Suggest => {
                     let _ = suggest_res.set(check_suggest(card));
@@ -1448,6 +1478,74 @@ mod tests {
     }
 
     #[test]
+    fn refuses_invalid_image_codes() {
+        let with_code = |code: u64, extras: &[&[u8]]| {
+            let (mut card, _) = crate::testing::blank_sections(1);
+            card.image_code = vec![code];
+            card.image_off = vec![0];
+            card.image_json.clear();
+            for item in extras {
+                card.image_json.extend_from_slice(item);
+                card.image_off.push(card.image_json.len() as u32);
+            }
+            let counts = Counts {
+                printings: 1,
+                words: 1,
+                cards: 1,
+                ..Counts::default()
+            };
+            check_card_part_with_jobs(VERSION, &counts, &card.view(), 1)
+        };
+        assert!(with_code(IMAGE_TAG_NONE << IMAGE_TAG_SHIFT, &[]).is_ok());
+        assert!(
+            with_code(
+                (IMAGE_TAG_SINGLE << IMAGE_TAG_SHIFT) | IMAGE_MAX_TEMPLATE_TS,
+                &[]
+            )
+            .is_ok()
+        );
+        assert!(
+            with_code(
+                (IMAGE_TAG_DFC << IMAGE_TAG_SHIFT) | IMAGE_MAX_TEMPLATE_TS,
+                &[]
+            )
+            .is_ok()
+        );
+        assert!(with_code(IMAGE_TAG_EXTRA << IMAGE_TAG_SHIFT, &[b"[]"]).is_ok());
+        for bad in [
+            (IMAGE_TAG_NONE << IMAGE_TAG_SHIFT) | 1,
+            (IMAGE_TAG_SINGLE << IMAGE_TAG_SHIFT) | (IMAGE_MAX_TEMPLATE_TS + 1),
+            (IMAGE_TAG_DFC << IMAGE_TAG_SHIFT) | (IMAGE_MAX_TEMPLATE_TS + 1),
+            IMAGE_TAG_EXTRA << IMAGE_TAG_SHIFT,
+            (IMAGE_TAG_EXTRA << IMAGE_TAG_SHIFT) | 1,
+        ] {
+            let err = with_code(bad, &[]).unwrap_err();
+            assert!(
+                err.0.contains("isn't a valid image code"),
+                "{bad:#x}: {err}"
+            );
+        }
+
+        // Legacy LCBNAT07 checks require image.code empty and image.off of length n + 1.
+        let (mut legacy, _) = crate::testing::blank_sections(2);
+        legacy.image_code.clear();
+        legacy.image_off = vec![0, 4, 8];
+        legacy.image_json = b"nullnull".to_vec();
+        let counts = Counts {
+            printings: 2,
+            words: 1,
+            cards: 1,
+            ..Counts::default()
+        };
+        check_card_part_with_jobs(LEGACY_VERSION, &counts, &legacy.view(), 1).unwrap();
+
+        legacy.image_off = vec![0, 8];
+        let err =
+            check_card_part_with_jobs(LEGACY_VERSION, &counts, &legacy.view(), 1).unwrap_err();
+        assert_eq!(err.0, "image.off holds 2 offsets for 2 rows");
+    }
+
+    #[test]
     fn parallel_str_pool_check_catches_chunk_boundary_order_and_utf8_errors() {
         let mut bytes = Vec::new();
         let mut off = vec![0u32];
@@ -1513,7 +1611,7 @@ mod tests {
             ..Counts::default()
         };
         let view = card.view();
-        check_card_part_with_jobs(&counts, &view, 1).unwrap();
-        check_card_part_with_jobs(&counts, &view, 4).unwrap();
+        check_card_part_with_jobs(VERSION, &counts, &view, 1).unwrap();
+        check_card_part_with_jobs(VERSION, &counts, &view, 4).unwrap();
     }
 }

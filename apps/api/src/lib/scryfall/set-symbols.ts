@@ -7,6 +7,7 @@ import {
   type SourceFile,
 } from "@/db/import-run";
 import {
+  invalidateSetSymbolCache,
   readWantedSymbols,
   saveSetSymbols,
   SET_SYMBOL_STAGING,
@@ -104,7 +105,7 @@ async function fetchSvg(client: HttpClient, uri: string): Promise<string> {
   return text;
 }
 
-export function importSetSymbols({
+export async function importSetSymbols({
   db,
   client,
   force = false,
@@ -161,5 +162,16 @@ export function importSetSymbols({
     }),
     readSoFar: progress,
   };
-  return runImport(db, source);
+  const outcome = await runImport(db, source);
+  // Invalidate after runImport's transaction has committed so concurrent readers cannot
+  // populate the new cache generation with pre-commit SVGs. Also invalidate on failure in
+  // case a connection dropped right after Postgres committed.
+  if (
+    outcome.status === "succeeded"
+      ? outcome.counts.added > 0 || outcome.counts.changed > 0
+      : outcome.status === "failed"
+  ) {
+    invalidateSetSymbolCache();
+  }
+  return outcome;
 }

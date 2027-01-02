@@ -16,7 +16,7 @@ use super::results::{
 use super::rows::{TOO_LONG, line_text};
 use super::search::{ORDERS, PREFERS, Unique, did_you_mean, shop_price_page};
 use super::similarity::{Sim, least_of, rows_with, trigram_set};
-use super::sort::{Order, Sort, SortedOrder};
+use super::sort::{Order, Sort};
 use super::tree::{Leaf, Node, matching_lines};
 use super::{
     Bits, Clock, F, NUL, Q, T, and3, bits, first_in, get, ones, ones_below, or3, set, tri,
@@ -427,8 +427,7 @@ proptest! {
 
         // Check ALL 12 static orders across asc/desc and all 3 Unique modes.
         for order in ORDERS.map(|(_, order)| order).into_iter().filter(|o| o.static_index().is_some()) {
-            let so = loaded.card_part.sort_orders[order.static_index().unwrap()]
-                .get_or_init(|| SortedOrder::build(&c, order));
+            let so = &loaded.card_part.sort_orders[order.static_index().unwrap()];
             for desc in [false, true] {
                 let sort = Sort {
                     c: &c,
