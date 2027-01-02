@@ -1,10 +1,13 @@
 import type { CardImage, PrintingSummary, Reply } from "@localcardboard/contracts";
 import type { CardDetails, ModalPrinting } from "../../components/ui/card-modal/context";
 import { FORMATS } from "../../components/ui/card-modal/listings";
-import { UNCOMPRESSED } from "../uncompressed";
+import { headersForApi } from "../uncompressed";
 import { sampleCard } from "./samples";
 
-/** What the card modal can show for one request. Links and pictures are full addresses. */
+/**
+ * What the card modal can show for one request. Links and card pictures are full addresses;
+ * API-served set symbols stay same-origin paths proxied through `/api/set-symbols/[file]`.
+ */
 export type CardReply =
   | { status: "found"; details: CardDetails }
   /** The card exists, but the link's printing doesn't. */
@@ -48,11 +51,20 @@ export async function loadCard(
     const timeout = AbortSignal.timeout(8000);
     const response = await fetch(url, {
       cache: "no-store",
-      headers: UNCOMPRESSED,
+      headers: headersForApi(origin),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     const reply: Reply<"GET /api/cards/{cardKey}"> = await response.json();
-    const resolve = (reference: string) => new URL(reference, response.url || url).href;
+    const base = response.url || url;
+    const baseOrigin = new URL(base).origin;
+    const resolve = (reference: string) => new URL(reference, base).href;
+    const resolveSetSymbol = (reference: string) => {
+      const resolved = new URL(reference, base);
+      return resolved.origin === baseOrigin &&
+        /^\/api\/set-symbols\/[a-z0-9_]+\.svg$/.test(resolved.pathname)
+        ? `${resolved.pathname}${resolved.search}`
+        : resolved.href;
+    };
     const resolveImage = (image: CardImage) => ({
       ...image,
       urls: {
@@ -64,7 +76,7 @@ export async function loadCard(
     const resolvePrintings = (printings: PrintingSummary[]) =>
       printings.map(({ listings: _listings, ...one }) => ({
         ...one,
-        setSymbol: one.setSymbol && resolve(one.setSymbol),
+        setSymbol: one.setSymbol && resolveSetSymbol(one.setSymbol),
         thumbnail: one.thumbnail && resolve(one.thumbnail),
       }));
 
@@ -91,7 +103,7 @@ export async function loadCard(
             releasedAt: printing.releasedAt,
             language: printing.language,
             setName: printing.setName,
-            setSymbol: printing.setSymbol && resolve(printing.setSymbol),
+            setSymbol: printing.setSymbol && resolveSetSymbol(printing.setSymbol),
             setType: printing.setType,
             rarity: printing.rarity,
             layout: printing.layout,

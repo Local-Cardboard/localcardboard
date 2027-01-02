@@ -38,6 +38,7 @@ describe("the wait for the player API", () => {
     // Only these ask the API. The rest of the site asks the website's own routes.
     const asking = files.filter((file) => /\bfetch\(url\b/.test(read(file)));
     expect(asking.toSorted()).toEqual([
+      "app/api/set-symbols/[file]/route.ts",
       "app/card-details/load.ts",
       "app/search.ts",
       "app/shop-contacts/load.ts",
@@ -54,9 +55,11 @@ describe("the wait for the player API", () => {
       api("db/search/daemon-client.ts"),
       /const ANSWER_GRACE_MS = ([\d_]+);/g,
     );
-    const others = ["db/card-endpoint.ts", "db/shops-endpoint.ts"].flatMap((path) =>
-      milliseconds(api(path), limit),
-    );
+    const others = [
+      "db/card-endpoint.ts",
+      "db/set-symbol-endpoint.ts",
+      "db/shops-endpoint.ts",
+    ].flatMap((path) => milliseconds(api(path), limit));
     const longest = Math.max(search! + grace!, ...others);
     expect(Math.min(...waits) - longest).toBeGreaterThanOrEqual(1_000);
   });

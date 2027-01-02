@@ -66,7 +66,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("makes the API's pictures, set symbols and shop links absolute, and keeps the reply out of caches", async () => {
+it("makes the API's pictures and shop links absolute, keeps set symbols same-origin, and keeps the reply out of caches", async () => {
   const request = stubApi(Response.json(found()));
   const response = await ask("card=bolt&printing=one&mode=live");
   expect(request.mock.calls[0]?.[0].href).toBe(
@@ -79,14 +79,29 @@ it("makes the API's pictures, set symbols and shop links absolute, and keeps the
     grid: `${API}/i/g.webp?v=2`,
     display: `${API}/i/d.webp?v=2`,
   };
-  expect(details.printing).toMatchObject({ setSymbol: API + SYMBOL, images: [{ urls }] });
+  expect(details.printing).toMatchObject({ setSymbol: SYMBOL, images: [{ urls }] });
   expect(details.faces).toMatchObject([{ image: { urls } }, { image: null }]);
   expect(details.printings).toMatchObject([
-    { setSymbol: API + SYMBOL, thumbnail: urls.thumb },
+    { setSymbol: SYMBOL, thumbnail: urls.thumb },
     { setSymbol: null, thumbnail: null },
   ]);
   // Clicks are counted by this link, so nothing in it may change.
   expect(details.shops[0].goPath).toBe(`${API}/api/go?shop=lantern&from=card&printing=one`);
+});
+
+it("never leaks a loopback API origin through setSymbol, while leaving external setSymbol URLs intact", async () => {
+  const loopback = "http://127.0.0.1:3000";
+  const external = "https://cdn.example/sets/clu.svg?v=1";
+  const reply = found();
+  reply.printing.setSymbol = `${loopback}${SYMBOL}`;
+  reply.printings[0]!.setSymbol = SYMBOL;
+  reply.printings[1]!.setSymbol = external;
+  vi.stubEnv("API_BASE_URL", loopback);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(reply)));
+  const { details } = await (await ask("card=bolt&mode=live")).json();
+  expect(details.printing.setSymbol).toBe(SYMBOL);
+  expect(details.printings[0].setSymbol).toBe(SYMBOL);
+  expect(details.printings[1].setSymbol).toBe(external);
 });
 
 it("offers the card's other printings when the link's printing is gone", async () => {
@@ -102,7 +117,7 @@ it("offers the card's other printings when the link's printing is gone", async (
   expect(await (await ask("card=bolt&printing=old")).json()).toMatchObject({
     status: "gone",
     name: "Lightning Bolt",
-    printings: [{ setCode: "clu", setSymbol: API + SYMBOL }, { setSymbol: null }],
+    printings: [{ setCode: "clu", setSymbol: SYMBOL }, { setSymbol: null }],
     nextCursor: "next",
   });
 });
