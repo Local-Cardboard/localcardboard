@@ -152,18 +152,21 @@ function facesOn({ card, printing, faces }: CardDetails, side: number): Face[] {
 type SelectionSlice = {
   details: CardDetails;
   current: CardDetails | undefined;
-  printings: ModalPrinting[];
   printing: string | undefined;
   selected: ModalPrinting | undefined;
-  more: boolean | undefined;
-  moreFailed: boolean | undefined;
-  onMore: (() => void) | undefined;
   status: CardModalProps["status"];
   message: string | undefined;
   onRetry: () => void;
   onPrintingChange: (id: string) => void;
   link: string;
   picture: string | undefined;
+};
+
+type PrintingsSlice = {
+  printings: ModalPrinting[];
+  more: boolean | undefined;
+  moreFailed: boolean | undefined;
+  onMore: (() => void) | undefined;
 };
 
 type FaceSlice = {
@@ -185,6 +188,7 @@ type ShopsSlice = {
 };
 
 const SelectionContext = createContext<SelectionSlice | null>(null);
+const PrintingsContext = createContext<PrintingsSlice | null>(null);
 const FaceContext = createContext<FaceSlice | null>(null);
 const ShopsContext = createContext<ShopsSlice | null>(null);
 const ContactsContext = createContext<Record<string, ShopContact> | undefined>(undefined);
@@ -242,12 +246,8 @@ export function CardProvider({
     () => ({
       details,
       current,
-      printings,
       printing,
       selected,
-      more,
-      moreFailed,
-      onMore,
       status,
       message,
       onRetry,
@@ -258,12 +258,8 @@ export function CardProvider({
     [
       details,
       current,
-      printings,
       printing,
       selected,
-      more,
-      moreFailed,
-      onMore,
       status,
       message,
       onRetry,
@@ -271,6 +267,16 @@ export function CardProvider({
       link,
       picture,
     ],
+  );
+
+  const printingsValue = useMemo<PrintingsSlice>(
+    () => ({
+      printings,
+      more,
+      moreFailed,
+      onMore,
+    }),
+    [printings, more, moreFailed, onMore],
   );
 
   const turn = useCallback(() => setTurned((was) => !was), []);
@@ -319,17 +325,25 @@ export function CardProvider({
 
   return (
     <SelectionContext value={selectionValue}>
-      <FaceContext value={faceValue}>
-        <ShopsContext value={shopsValue}>
-          <ContactsContext value={contacts}>{children}</ContactsContext>
-        </ShopsContext>
-      </FaceContext>
+      <PrintingsContext value={printingsValue}>
+        <FaceContext value={faceValue}>
+          <ShopsContext value={shopsValue}>
+            <ContactsContext value={contacts}>{children}</ContactsContext>
+          </ShopsContext>
+        </FaceContext>
+      </PrintingsContext>
     </SelectionContext>
   );
 }
 
 export function useCardSelection() {
   const value = useContext(SelectionContext);
+  if (!value) throw new Error("Put this inside <CardProvider>");
+  return value;
+}
+
+export function useCardPrintings() {
+  const value = useContext(PrintingsContext);
   if (!value) throw new Error("Put this inside <CardProvider>");
   return value;
 }

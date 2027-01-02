@@ -568,3 +568,42 @@ it.each([
   phone = "new";
   expect([await phoneAt(59, sent), await phoneAt(61)]).toEqual(["old", "new"]);
 });
+
+it("clears a dropped loadMore failure from bfcache tracking when the card modal closes", async () => {
+  const browserWindow = new EventTarget();
+  const reload = vi.fn();
+  vi.stubGlobal("window", browserWindow);
+  vi.stubGlobal("addEventListener", browserWindow.addEventListener.bind(browserWindow));
+  vi.stubGlobal("removeEventListener", browserWindow.removeEventListener.bind(browserWindow));
+  vi.stubGlobal("location", { reload });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+  vi.resetModules();
+
+  const { openCard: freshOpenCard } = await import("./tiny-browser");
+  const page = await freshOpenCard("/?card=bolt&printing=a", {
+    initialContacts: { a: { phone: null, address: "1 Main St" } },
+  });
+  await page.wait(80);
+  page.asked[0]!.answer(found("a", ["a", "b"], { nextCursor: "b" }));
+  await page.wait();
+
+  // Drop the cursor fetch so request.ts records it in lostByPath.
+  page.shown().onMore!();
+  page.asked[1]!.drop();
+  await page.wait();
+  expect(page.shown().moreFailed).toBe(true);
+
+  // While the modal is still open with missing printings, a bfcache restore would reload.
+  vi.stubGlobal("location", { reload });
+  browserWindow.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+  expect(reload).toHaveBeenCalledTimes(1);
+
+  // Closing the modal aborts the failed pagination controller, clearing lostByPath.
+  await page.close();
+  vi.stubGlobal("location", { reload });
+  browserWindow.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+  expect(reload).toHaveBeenCalledTimes(1);
+});
