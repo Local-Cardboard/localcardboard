@@ -1060,3 +1060,8 @@ export const stockArrivals = {
     return shops.map((found) => ({ ...found, noStockYet: !arrived.has(found.slug) }));
   },
 };
+
+export const stockArrivalsFingerprint: SQL = sql`(
+  SELECT count(*)::text || ':' || coalesce(bit_xor(hashtextextended(ctid::text || ':' || xmin::text, 0)), 0)::text
+  FROM ${stockArrival}
+)`;

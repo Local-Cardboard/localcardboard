@@ -12,6 +12,7 @@ import {
 } from "@/db/fold";
 import { METRES_PER_MILE, milesFromMetres, type Area } from "@/db/geography";
 import { isTimedOut, type Db } from "@/db/query";
+import type { DaemonSearchMeta } from "@/db/response-cache";
 import { CARD_IMAGE_BASE, isCardImage, shownImages } from "@/db/shown-printings";
 import { stockCoverage } from "@/db/stock";
 import type { CardImage } from "@/lib/contract";
@@ -101,15 +102,17 @@ type Page = Required<Pick<SearchRequest, "text" | "page" | "pageSize">> & {
   area?: Area;
   includeUnstocked?: boolean;
   read?: ReadText;
+  onCacheMeta?: (meta: DaemonSearchMeta) => void;
 };
 
-export async function searchWithDaemon(
+export async function searchWithDaemon<Hit extends object = never>(
   db: Db,
   request: Page,
   hiddenTags: readonly string[],
   deadline: number,
   signal?: AbortSignal,
-): Promise<SearchResult | undefined> {
+  onGeneration?: (generation: string) => Hit | undefined,
+): Promise<SearchResult | Hit | undefined> {
   try {
     return await throughDaemon(
       db,
@@ -123,6 +126,7 @@ export async function searchWithDaemon(
         ),
       undefined,
       signal,
+      onGeneration,
     );
   } catch (error) {
     if (!isTimedOut(error)) throw error;
@@ -258,6 +262,13 @@ class Query {
         total === 0 && leftOut === 0 && typedNames && Array.isArray(names)
           ? suggestCorrection(reading.root!, text, typedNames, names)
           : undefined;
+      if (!(total === 0 && leftOut === 0 && didYouMean === undefined)) {
+        request.onCacheMeta?.({
+          generation: this.tables.meta.generation,
+          today: this.today,
+          timeZone: this.tables.meta.timeZone,
+        });
+      }
       return {
         ok: true,
         cards,
