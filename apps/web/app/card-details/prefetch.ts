@@ -31,15 +31,22 @@ type Pending = {
   stop: AbortController;
   promise: Promise<CardReply>;
   timer: ReturnType<typeof setTimeout>;
+  settled: boolean;
 };
 
 let pending: Pending | undefined;
 
-function dropPending() {
+/** Aborts and discards any unconsumed `/card-details` prefetch. */
+export function clearPrefetchedCardDetails() {
   if (!pending) return;
   clearTimeout(pending.timer);
   pending.stop.abort();
   pending = undefined;
+}
+
+if (typeof window !== "undefined") {
+  addEventListener("popstate", clearPrefetchedCardDetails);
+  addEventListener("return", clearPrefetchedCardDetails);
 }
 
 /**
@@ -60,14 +67,20 @@ export function prefetchCardDetails(href: string) {
   const mode = url.searchParams.get("mode") === "mock" ? "mock" : "live";
   const params: CardDetailsParams = { card, mode, ...(printing && { printing }) };
   const path = cardDetailsPath(params);
-  if (pending?.path === path) return;
-  dropPending();
+  // Deduplicate only a still-in-flight request for the same path; never reuse a settled/stale one.
+  if (pending?.path === path && !pending.settled) return;
+  clearPrefetchedCardDetails();
   const stop = new AbortController();
   const timer = setTimeout(() => {
-    if (pending?.stop === stop) dropPending();
+    if (pending?.stop === stop) clearPrefetchedCardDetails();
   }, 10_000);
   const promise = askCardDetails(params, stop.signal);
-  pending = { path, stop, promise, timer };
+  const entry: Pending = { path, stop, promise, timer, settled: false };
+  pending = entry;
+  void promise.finally(() => {
+    entry.settled = true;
+    clearTimeout(entry.timer);
+  });
 }
 
 /** Consumes an in-flight prefetch when it matches `params`, wiring abort cancellation to `signal`. */
@@ -78,7 +91,7 @@ export function takePrefetchedCardDetails(
   if (!pending) return undefined;
   const path = cardDetailsPath(params);
   if (pending.path !== path) {
-    dropPending();
+    clearPrefetchedCardDetails();
     return undefined;
   }
   const entry = pending;

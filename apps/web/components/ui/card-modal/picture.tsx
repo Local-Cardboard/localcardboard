@@ -29,7 +29,7 @@ function Picture({
     frontSrc && isDrawn(frontSrc) ? "drawn" : "loading",
   );
   const [pictureFailed, setPictureFailed] = useState(false);
-  const [smallFailed, setSmallFailed] = useState(false);
+  const [failedSmallSrc, setFailedSmallSrc] = useState<string | undefined>(undefined);
   // Keep a printing-switcher thumbnail under `front` once shown while waiting for details, so
   // switching printings never flashes blank and never triggers an extra thumbnail request.
   const [previewThumb, setPreviewThumb] = useState<string | undefined>(() =>
@@ -41,23 +41,42 @@ function Picture({
     setLastSrc(frontSrc);
     setState(frontSrc && isDrawn(frontSrc) ? "drawn" : "loading");
     setPictureFailed(false);
-    setSmallFailed(false);
+    setFailedSmallSrc(undefined);
     setPreviewThumb(!frontSrc && !picture && printing.thumbnail ? printing.thumbnail : undefined);
   } else if (frontSrc !== lastSrc) {
     setLastSrc(frontSrc);
     setState(frontSrc && isDrawn(frontSrc) ? "drawn" : "loading");
-    setSmallFailed(false);
   }
 
-  const activeSrc = useRef<string | undefined>(frontSrc);
+  const frontImgRef = useRef<HTMLImageElement>(null);
+  const decodeGen = useRef(0);
+  const markDecoded = useCallback(
+    (img: Pick<HTMLImageElement, "decode">, loadedSrc: string, gen: number) => {
+      void img.decode().then(
+        () => {
+          if (decodeGen.current !== gen) return;
+          onDrawn(loadedSrc);
+          setState("drawn");
+        },
+        () => {},
+      );
+    },
+    [onDrawn],
+  );
+
   useLayoutEffect(() => {
-    activeSrc.current = frontSrc;
+    const gen = ++decodeGen.current;
+    const img = frontImgRef.current;
+    if (frontSrc && img?.complete && img.naturalWidth > 0) {
+      markDecoded(img, frontSrc, gen);
+    }
     return () => {
-      activeSrc.current = undefined;
+      decodeGen.current++;
     };
-  }, [frontSrc]);
+  }, [frontSrc, markDecoded]);
 
   const small = front?.urls.thumb ?? printing.thumbnail;
+  const smallFailed = Boolean(small && failedSmallSrc === small);
   const hasPicture = Boolean(picture && !pictureFailed);
   // If the large one fails, the browser draws a broken picture and the card's name in its place.
   // A working lower-resolution image covers it, but not over the back once the card is turned.
@@ -80,7 +99,7 @@ function Picture({
           draggable={false}
           data-fallback={fallback || undefined}
           hidden={displayingBack}
-          onError={() => setSmallFailed(true)}
+          onError={() => setFailedSmallSrc(small)}
         />
       )}
       {showPlaceholder && (
@@ -101,18 +120,12 @@ function Picture({
       )}
       {front && (
         <img
+          key={`front:${front.urls.display}`}
+          ref={frontImgRef}
           src={front.urls.display}
           fetchPriority="high"
           onLoad={({ currentTarget }) => {
-            const loadedSrc = front.urls.display;
-            void currentTarget.decode().then(
-              () => {
-                if (activeSrc.current !== loadedSrc) return;
-                onDrawn(loadedSrc);
-                setState("drawn");
-              },
-              () => {},
-            );
+            markDecoded(currentTarget, front.urls.display, decodeGen.current);
           }}
           onError={() => setState("failed")}
           alt={front.name}
@@ -122,6 +135,7 @@ function Picture({
       )}
       {showBack && (
         <img
+          key={`back:${back.urls.display}`}
           src={back.urls.display}
           fetchPriority={side === 1 ? "high" : "low"}
           alt={back.name}

@@ -15,7 +15,11 @@ import type { CardDetails, ModalPrinting, ShopContact } from "../components/ui/c
 import { useModal } from "../components/ui/card-modal/load-content";
 import { SearchBar } from "../components/ui/search-bar";
 import type { CardReply } from "./card-details/load";
-import { askCardDetails, takePrefetchedCardDetails } from "./card-details/prefetch";
+import {
+  askCardDetails,
+  clearPrefetchedCardDetails,
+  takePrefetchedCardDetails,
+} from "./card-details/prefetch";
 import { request, requestAgain, useReturns } from "./request";
 
 type Mode = "live" | "mock";
@@ -157,9 +161,11 @@ function useCardDetails(
   const load = useEffectEvent(async (signal: AbortSignal) => {
     // Once the list is here, another printing needs only its own details.
     const listed = printings.length > 0;
+    const prefetched =
+      !listed && attempt === 0 ? takePrefetchedCardDetails(params, signal) : undefined;
     const reply = await (listed && printing
       ? askOne(printing, signal)
-      : (takePrefetchedCardDetails(params, signal) ?? askCardDetails(params, signal)));
+      : (prefetched ?? askCardDetails(params, signal)));
     if (signal.aborted) return;
     if (reply.status !== "found") {
       if (reply.status === "gone") {
@@ -308,18 +314,46 @@ function useCardDetails(
  * Base UI's client portal mounts. Uses the same modal geometry for a zero-shift atomic handoff.
  */
 function InitialCardHero({ details, onClose }: { details: CardDetails; onClose?: () => void }) {
+  const dismissed = useRef(false);
+  const closeEvent = useEffectEvent(() => {
+    if (dismissed.current || !onClose) return;
+    dismissed.current = true;
+    onClose();
+  });
+
+  useEffect(() => {
+    if (!onClose) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      closeEvent();
+    };
+    addEventListener("keydown", onKeyDown);
+    return () => removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   const front = details.printing.images[0];
   if (!front) return null;
+  const dismiss = () => {
+    if (dismissed.current || !onClose) return;
+    dismissed.current = true;
+    onClose();
+  };
   return (
     <div data-ssr-card="">
       <div data-backdrop="" />
-      <div data-viewport="">
+      <div
+        data-viewport=""
+        onClick={(event) => {
+          if (event.target === event.currentTarget) dismiss();
+        }}
+      >
         <div role="dialog" aria-modal="true" aria-label={details.card.name} data-card-ready="">
           <header>
             <div>
               <h2>{details.card.name}</h2>
             </div>
-            <button type="button" onClick={onClose}>
+            <button type="button" onClick={dismiss}>
               Close
             </button>
           </header>
@@ -600,7 +634,10 @@ export function OpenCard({
   // Once the initial card closes, never reuse its SSR snapshot if the player opens it again later.
   const [freshInitial, setFreshInitial] = useState(true);
   useEffect(() => {
-    if (!card && freshInitial) setFreshInitial(false);
+    if (!card) {
+      clearPrefetchedCardDetails();
+      if (freshInitial) setFreshInitial(false);
+    }
   }, [card, freshInitial]);
   if (!searchParams) {
     return initialCard?.reply.status === "found" ? (

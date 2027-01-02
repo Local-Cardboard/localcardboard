@@ -1,16 +1,18 @@
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
-import { draw } from "./tiny-browser";
+import { draw, found } from "./tiny-browser";
 
-const modal = { loads: 0, here: true };
+const modal = { loads: 0, here: true, stalled: false };
 
 beforeEach(() => {
   modal.loads = 0;
   modal.here = true;
+  modal.stalled = false;
   vi.resetModules();
   vi.doMock("../components/ui/card-modal", () => {
     modal.loads++;
+    if (modal.stalled) return new Promise(() => {});
     if (!modal.here) throw new Error("Failed to load chunk");
     return { CardModal: () => "card modal" };
   });
@@ -174,4 +176,53 @@ it("moves focus into the offline fallback dialog, traps Tab, dismisses on Escape
   toggle(false);
   await drawn.wait();
   expect(Object.is(document.activeElement, tile)).toBe(true);
+});
+
+it("dismisses the SSR hero view once on Escape or backdrop click while CardModal is still loading", async () => {
+  modal.stalled = true;
+  const { OpenCard } = await import("../app/open-card");
+  const location = new URL("https://web.test/?card=bolt&printing=a");
+  const replace = vi.fn();
+  const reply = found("a", ["a"], {
+    images: [
+      {
+        face: 0,
+        name: "Bolt",
+        urls: {
+          thumb: "https://img.test/t/a",
+          grid: "https://img.test/g/a",
+          display: "https://img.test/d/a",
+        },
+      },
+    ],
+  });
+  const drawn = await draw(
+    <AppRouterContext value={{ replace } as never}>
+      <SearchParamsContext value={location.searchParams}>
+        <OpenCard mode="live" initialCard={{ card: "bolt", printing: "a", mode: "live", reply }} />
+      </SearchParamsContext>
+    </AppRouterContext>,
+    {
+      location,
+      history: { state: null, back: vi.fn(), replaceState: vi.fn() },
+      fetch: () => new Promise(() => {}),
+    },
+  );
+  onTestFinished(drawn.close);
+
+  expect(drawn.page.all().some((node) => node.getAttribute("data-ssr-card") !== null)).toBe(true);
+
+  // Pressing Escape while the SSR hero is on screen closes immediately (once).
+  const esc = Object.assign(new Event("keydown"), { key: "Escape", preventDefault: vi.fn() });
+  dispatchEvent(esc);
+  expect(esc.preventDefault).toHaveBeenCalledOnce();
+  expect(replace).toHaveBeenCalledOnce();
+
+  // Clicking the viewport backdrop afterwards does not double-fire close.
+  const viewport = drawn.page.all().find((node) => node.getAttribute("data-viewport") !== null)!;
+  (viewport.props.onClick as unknown as (e: unknown) => void)({
+    target: viewport,
+    currentTarget: viewport,
+  });
+  expect(replace).toHaveBeenCalledOnce();
 });

@@ -2,7 +2,7 @@ import type { CardFound } from "@localcardboard/contracts";
 import { NextRequest } from "next/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CardReply } from "../app/card-details/load";
-import { prefetchCardDetails } from "../app/card-details/prefetch";
+import { clearPrefetchedCardDetails, prefetchCardDetails } from "../app/card-details/prefetch";
 import { askApi } from "./ask-api";
 import { found, gone, matchList, openCard, openCardOnce } from "./tiny-browser";
 
@@ -444,6 +444,46 @@ it("reuses a /card-details prefetch started on tile click without fetching twice
   expect(second.asked).toHaveLength(0);
   await second.close();
   expect(aborted).toBe(true);
+});
+
+it("drops stale, mismatched, settled, or pre-return /card-details prefetches cleanly", async () => {
+  const signals: AbortSignal[] = [];
+  const fetchSpy = vi.fn((_input: string, init?: { signal?: AbortSignal }) => {
+    if (init?.signal) signals.push(init.signal);
+    return Promise.resolve({ ok: false, json: () => Promise.resolve({ status: "failed" }) });
+  });
+
+  // 1. A settled (failed) unconsumed prefetch is NOT reused on a second click for the same card.
+  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
+  vi.stubGlobal("fetch", fetchSpy);
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  await new Promise((resolve) => setImmediate(resolve));
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  expect(fetchSpy).toHaveBeenCalledTimes(2);
+  clearPrefetchedCardDetails();
+
+  // 2. Mismatched mode/card/printing aborts the old prefetch and lets OpenCard fetch fresh.
+  const slowFetch = vi.fn((_input: string, init?: { signal?: AbortSignal }) => {
+    if (init?.signal) signals.push(init.signal);
+    return new Promise(() => {});
+  });
+  vi.stubGlobal("fetch", slowFetch);
+  prefetchCardDetails("/?q=bolt&mode=mock&card=bolt&printing=a");
+  vi.unstubAllGlobals();
+
+  const page = await openCard("/?card=bolt&printing=a"); // mode=live != mode=mock
+  await page.wait();
+  expect(signals.at(-1)!.aborted).toBe(true);
+  expect(page.asked).toHaveLength(1);
+  await page.close();
+
+  // 3. Clearing on navigation / return aborts an unconsumed prefetch.
+  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
+  vi.stubGlobal("fetch", slowFetch);
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=c");
+  clearPrefetchedCardDetails();
+  expect(signals.at(-1)!.aborted).toBe(true);
+  vi.unstubAllGlobals();
 });
 
 it("asks for the sample contacts when it shows sample cards", async () => {
