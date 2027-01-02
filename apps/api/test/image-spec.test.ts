@@ -6,7 +6,7 @@ import {
   resolveImageSpecUrl,
   snapshotImageColumnsSql,
 } from "@/db/image-spec";
-import { cardPrinting, cardPrintingImage, cardSet } from "@/db/schema";
+import { cardPrinting, cardPrintingImage } from "@/db/schema";
 import { printingImagesJson, readShownPrinting, shownPrintingJson } from "@/db/shown-printings";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { fixtureSetList, syntheticId, syntheticPrinting } from "./scryfall-fixtures";
@@ -295,39 +295,34 @@ describe("card_printing_image and zero-TOAST image decoders", () => {
     expect(delverId).toBeTruthy();
   });
 
-  it("extracts card_set.symbol_name and populates card_set_masterpiece_idx", async () => {
-    const m11 = fixtureSetList.data.find((set) => set.code === "m11")!;
-    await loadSets(database, [
-      JSON.stringify({
-        ...m11,
-        id: syntheticId(201),
-        code: "s1",
-        icon_svg_uri: "https://svgs.scryfall.io/sets/m11.svg?12345",
-      }),
-      JSON.stringify({
-        ...m11,
-        id: syntheticId(202),
-        code: "s2",
-        set_type: "masterpiece",
-        icon_svg_uri: "https://svgs.scryfall.io/sets/mps_2.svg",
-      }),
-      JSON.stringify({
-        ...m11,
-        id: syntheticId(203),
-        code: "s3",
-        icon_svg_uri: "https://example.com/custom.svg",
-      }),
-    ]);
+  it("creates card_set_masterpiece_idx and hardens sync_card_printing_image as SECURITY DEFINER", async () => {
+    const [indexRow] = await database.rows<{ indexdef: string }>(sql`
+      SELECT indexdef FROM pg_indexes
+      WHERE schemaname = 'public' AND tablename = 'card_set' AND indexname = 'card_set_masterpiece_idx'
+    `);
+    expect(indexRow?.indexdef).toContain("WHERE (set_type = 'masterpiece'::text)");
 
-    const rows = await database.rows<{ id: string; symbol_name: string | null }>(
-      sql`SELECT ${cardSet.scryfallId}::text AS id, ${cardSet.symbolName} AS symbol_name
-          FROM ${cardSet} ORDER BY 1`,
-    );
-    expect(Object.fromEntries(rows.map((r) => [r.id, r.symbol_name]))).toEqual({
-      [syntheticId(201)]: "m11",
-      [syntheticId(202)]: "mps_2",
-      [syntheticId(203)]: null,
+    const [triggerFn] = await database.rows<{
+      prosecdef: boolean;
+      proconfig: string[] | null;
+      public_can_execute: boolean;
+    }>(sql`
+      SELECT prosecdef, proconfig,
+        has_function_privilege('public', oid, 'EXECUTE') AS public_can_execute
+      FROM pg_proc
+      WHERE oid = 'public.sync_card_printing_image()'::regprocedure
+    `);
+    expect(triggerFn).toEqual({
+      prosecdef: true,
+      proconfig: ["search_path=pg_catalog, public"],
+      public_can_execute: false,
     });
+
+    const [specFn] = await database.rows<{ proconfig: string[] | null }>(sql`
+      SELECT proconfig FROM pg_proc
+      WHERE oid = 'public.printing_image_spec(jsonb)'::regprocedure
+    `);
+    expect(specFn).toEqual({ proconfig: ["search_path=pg_catalog, public"] });
   });
 
   it("preserves printing set_name parity when card_set is renamed or data.set_name is missing, before and after backfill", async () => {

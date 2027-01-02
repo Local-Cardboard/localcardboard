@@ -1,4 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -8,8 +10,10 @@ import { CARD_NAME_INDEX_VERSION, cardName, rebuildCardNameIndex } from "@/db/ca
 import { importRunLock } from "@/db/import-run";
 import { cardNameIndex, cardPrintingImage } from "@/db/schema";
 import { SCRYFALL_SOURCE } from "@/db/scryfall";
+import { API_ROOT } from "@/tools/api-paths";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
-import { loadPrintings, searchLine } from "./search-fixtures";
+import { fixtureSetList } from "./scryfall-fixtures";
+import { loadPrintings, loadSets, searchLine } from "./search-fixtures";
 import { databaseName } from "./test-database";
 import { dropDatabase } from "./worker-databases";
 
@@ -207,6 +211,78 @@ it.skipIf(!hasRealPostgres)(
             FROM ${cardPrintingImage}`,
       );
       expect(rerun).toEqual(filled);
+    }),
+);
+
+// Reproduces lcb-search build's exact REPEATABLE READ sequence: open snapshot, read
+// card_printing (holding ACCESS SHARE), commit the migration on a second connection, then
+// read card_set. Any table rewrite of card_set would make the older snapshot see 0 rows.
+it.skipIf(!hasRealPostgres)(
+  "zero-toast migration is MVCC-safe for an in-flight REPEATABLE READ snapshot reading card_printing then card_set",
+  { timeout: 25_000 },
+  () =>
+    withPrinting(async (database) => {
+      const m11 = fixtureSetList.data.find((set) => set.code === "m11")!;
+      await loadSets(database, [JSON.stringify(m11)]);
+
+      const migrationPath = join(
+        API_ROOT,
+        "drizzle/20270102062438_zero_toast_printing_images_and_set_symbols/migration.sql",
+      );
+      const statements = readFileSync(migrationPath, "utf8")
+        .split("--> statement-breakpoint")
+        .map((statement) => statement.trim())
+        .filter(Boolean);
+
+      const rollbackMigration = async (client: postgres.Sql) => {
+        await client.unsafe(`
+          DROP TRIGGER IF EXISTS sync_card_printing_image_update ON card_printing;
+          DROP TRIGGER IF EXISTS sync_card_printing_image_insert ON card_printing;
+          DROP FUNCTION IF EXISTS sync_card_printing_image();
+          DROP TABLE IF EXISTS card_printing_image;
+          DROP INDEX IF EXISTS card_set_masterpiece_idx;
+          DROP FUNCTION IF EXISTS printing_image_spec(jsonb);
+        `);
+      };
+      const applyMigration = async (client: postgres.Sql) => {
+        await client.begin(async (tx) => {
+          for (const statement of statements) {
+            await tx.unsafe(statement);
+          }
+        });
+      };
+
+      const reader = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      const migrator = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      let migrated = false;
+      try {
+        await rollbackMigration(migrator);
+
+        // Connection 1 opens a REPEATABLE READ snapshot and reads card_printing first.
+        await reader.unsafe("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+        const printings = await reader<{ scryfall_id: string }[]>`
+          SELECT scryfall_id::text FROM card_printing
+        `;
+        expect(printings).toHaveLength(1);
+
+        // Connection 2 runs and commits the full migration while Connection 1 holds its snapshot.
+        await applyMigration(migrator);
+        migrated = true;
+
+        // Connection 1 then reads card_set under its pre-migration snapshot (Sets::read).
+        const sets = await reader<{ code: string; name: string }[]>`
+          SELECT code, name FROM card_set
+        `;
+        expect(sets).toEqual([{ code: "m11", name: m11.name }]);
+        await reader.unsafe("COMMIT");
+      } finally {
+        await reader.unsafe("ROLLBACK").catch(() => {});
+        await reader.end();
+        if (!migrated) {
+          await applyMigration(migrator).catch(() => {});
+        }
+        await migrator.end();
+      }
     }),
 );
 

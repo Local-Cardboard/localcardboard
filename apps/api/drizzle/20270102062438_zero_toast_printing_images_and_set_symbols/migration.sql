@@ -1,15 +1,16 @@
 -- Dedicated narrow 1:1 side table for compact Scryfall WebP image specs and each printing's
--- own set_name, plus pre-extracted set symbol names on card_set and a tiny partial index for
--- masterpiece sets. Keeping image_spec and set_name in card_printing_image avoids rewriting
--- card_printing (0 ms ACCESS EXCLUSIVE lock on card_printing; +0 B heap bloat). A row-level
--- trigger keeps writes in sync and db:migrate backfills existing rows online using ACCESS
--- SHARE + ROW SHARE on card_printing (neither blocks reads or writes).
+-- own set_name, plus a tiny partial index for masterpiece sets. Keeping image_spec and
+-- set_name in card_printing_image avoids rewriting any existing table (0 ms ACCESS EXCLUSIVE
+-- lock on card_printing or card_set; +0 B heap bloat; MVCC-safe for in-flight REPEATABLE READ
+-- lcb-search snapshot builds). A hardened SECURITY DEFINER trigger keeps writes in sync
+-- immediately (even before deploy/live/grants.sql grants direct access on card_printing_image)
+-- and db:migrate backfills existing rows online using ACCESS SHARE + ROW SHARE on card_printing.
 -- Wait for any running Scryfall import first, then bound every DDL lock with a 5s lock_timeout
 -- so a contended migration rolls back promptly instead of queuing behind lcb-search build.
 SELECT pg_advisory_xact_lock(hashtextextended('import_run:scryfall', 0));--> statement-breakpoint
 SET LOCAL lock_timeout = '5s';--> statement-breakpoint
 CREATE FUNCTION "printing_image_spec"(data jsonb) RETURNS text
-LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE SET search_path = pg_catalog, public AS $$
 DECLARE
   r record;
   host constant text := 'https://cards.scryfall.io/';
@@ -132,11 +133,10 @@ CREATE TABLE "card_printing_image" (
 	"set_name" text
 );
 --> statement-breakpoint
-ALTER TABLE "card_set" ADD COLUMN "symbol_name" text GENERATED ALWAYS AS (substring(data->>'icon_svg_uri' from '^https://svgs[.]scryfall[.]io/sets/([a-z0-9_]+)[.]svg(?:[?]|$)')) STORED;--> statement-breakpoint
 CREATE INDEX "card_set_masterpiece_idx" ON "card_set" ("scryfall_id","code") WHERE "set_type" = 'masterpiece';--> statement-breakpoint
 ANALYZE "card_set";--> statement-breakpoint
 CREATE FUNCTION "sync_card_printing_image"() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 BEGIN
   IF TG_OP = 'UPDATE' AND OLD.scryfall_id IS DISTINCT FROM NEW.scryfall_id THEN
     DELETE FROM public.card_printing_image WHERE scryfall_id = OLD.scryfall_id;
@@ -151,6 +151,7 @@ BEGIN
   RETURN NEW;
 END;
 $$;--> statement-breakpoint
+REVOKE ALL ON FUNCTION "sync_card_printing_image"() FROM PUBLIC;--> statement-breakpoint
 ALTER TABLE "card_printing_image" ADD CONSTRAINT "card_printing_image_scryfall_id_card_printing_scryfall_id_fkey" FOREIGN KEY ("scryfall_id") REFERENCES "card_printing"("scryfall_id") ON DELETE CASCADE;--> statement-breakpoint
 CREATE TRIGGER "sync_card_printing_image_insert"
 AFTER INSERT ON "card_printing"

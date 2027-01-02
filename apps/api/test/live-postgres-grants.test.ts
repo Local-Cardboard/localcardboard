@@ -2241,6 +2241,105 @@ describe("deploy/live/grants.sql least-privilege enforcement", { timeout: 60_000
     });
   });
 
+  it("lets import_role write card_printing before grants.sql grants card_printing_image via hardened SECURITY DEFINER trigger", async () => {
+    const id = syntheticId(99);
+    const tail = `/${id[0]}/${id[1]}/${id}.webp?`;
+    const uris = (ts: string) => ({
+      thumb: `https://cards.scryfall.io/thumb/front${tail}${ts}`,
+      grid: `https://cards.scryfall.io/grid/front${tail}${ts}`,
+      display: `https://cards.scryfall.io/display/front${tail}${ts}`,
+    });
+    const inserted = syntheticPrinting(99, {
+      set_name: "Pre-Grant Set",
+      image_uris: uris("1783941999"),
+    });
+    const updated = syntheticPrinting(99, {
+      set_name: "Updated Pre-Grant Set",
+      image_uris: uris("1783942000"),
+    });
+
+    // Simulate the window after the migration commits and before deploy/live/grants.sql runs.
+    await runSql(
+      `REVOKE ALL PRIVILEGES ON TABLE public.card_printing_image FROM "${roles.import}"`,
+    );
+    try {
+      const [fnPriv] = await database.rows<{ can_exec: boolean }>(sql`
+        SELECT has_function_privilege(${roles.import}, 'public.sync_card_printing_image()', 'EXECUTE') AS can_exec
+      `);
+      expect(fnPriv?.can_exec).toBe(false);
+
+      await asRole(roles.import, async () => {
+        await expectRefused(
+          () => database.rows(sql`SELECT * FROM card_printing_image`),
+          "pre-grant import SELECT card_printing_image",
+        );
+        await expectRefused(
+          () =>
+            database.rows(
+              sql`INSERT INTO card_printing_image (scryfall_id, image_spec) VALUES (${id}::uuid, '')`,
+            ),
+          "pre-grant import INSERT card_printing_image",
+        );
+        await expectRefused(
+          () =>
+            database.rows(
+              sql`UPDATE card_printing_image SET image_spec = '' WHERE scryfall_id = ${id}::uuid`,
+            ),
+          "pre-grant import UPDATE card_printing_image",
+        );
+        await expectRefused(
+          () => database.rows(sql`DELETE FROM card_printing_image WHERE scryfall_id = ${id}::uuid`),
+          "pre-grant import DELETE card_printing_image",
+        );
+
+        await database.rows(
+          sql`INSERT INTO card_printing (data) VALUES (${inserted}::text::jsonb)`,
+        );
+      });
+
+      const [afterInsert] = await database.rows<{
+        image_spec: string | null;
+        set_name: string | null;
+      }>(sql`
+        SELECT image_spec, set_name FROM card_printing_image WHERE scryfall_id = ${id}::uuid
+      `);
+      expect(afterInsert).toEqual({ image_spec: "c:1783941999", set_name: "Pre-Grant Set" });
+
+      await asRole(roles.import, async () => {
+        await database.rows(sql`
+          UPDATE card_printing SET data = ${updated}::text::jsonb WHERE scryfall_id = ${id}::uuid
+        `);
+      });
+
+      const [afterUpdate] = await database.rows<{
+        image_spec: string | null;
+        set_name: string | null;
+      }>(sql`
+        SELECT image_spec, set_name FROM card_printing_image WHERE scryfall_id = ${id}::uuid
+      `);
+      expect(afterUpdate).toEqual({
+        image_spec: "c:1783942000",
+        set_name: "Updated Pre-Grant Set",
+      });
+
+      await asRole(roles.import, async () => {
+        await expectRefused(
+          () => database.rows(sql`DELETE FROM card_printing WHERE scryfall_id = ${id}::uuid`),
+          "import DELETE card_printing (soft-deleted via missing_since)",
+        );
+      });
+
+      await database.rows(sql`DELETE FROM card_printing WHERE scryfall_id = ${id}::uuid`);
+      const afterDelete = await database.rows(sql`
+        SELECT 1 FROM card_printing_image WHERE scryfall_id = ${id}::uuid
+      `);
+      expect(afterDelete).toEqual([]);
+    } finally {
+      await database.rows(sql`DELETE FROM card_printing WHERE scryfall_id = ${id}::uuid`);
+      await applyGrants();
+    }
+  });
+
   it("enforces least privilege for publisher_role including date_published_imports() trigger and negative TEMP", async () => {
     await asRole(roles.import, async () => {
       const file = join(folder, `import-${++stockImports}.json`);

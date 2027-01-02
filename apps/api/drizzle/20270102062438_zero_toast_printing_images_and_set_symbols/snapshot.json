@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "9",
   "dialect": "postgres",
-  "id": "8157cb30-5f78-449e-a3a7-b2872ad7574b",
+  "id": "1a53cdd8-27ce-4e9e-b4df-3dd840b0ffc8",
   "prevIds": [
     "756a0b6e-9032-4b4b-83b0-9be1432b973c"
   ],
@@ -23,24 +23,6 @@
         "n|rel|public.card_printing_image_pkey"
       ],
       "reads": [
-        "n|sch|public"
-      ]
-    },
-    {
-      "statementType": "add_column",
-      "statementTarget": [
-        "column",
-        "public",
-        "card_set",
-        "symbol_name"
-      ],
-      "writes": [
-        "s|col|public.card_set.symbol_name",
-        "n|col|public.card_set.symbol_name",
-        "e|col|public.card_set.symbol_name"
-      ],
-      "reads": [
-        "n|tbl|public.card_set",
         "n|sch|public"
       ]
     },
@@ -143,25 +125,6 @@
         "dimensions": 0,
         "default": null,
         "generated": null,
-        "identity": null,
-        "entityType": "columns"
-      }
-    },
-    {
-      "op": "create",
-      "row": {
-        "schema": "public",
-        "table": "card_set",
-        "name": "symbol_name",
-        "type": "text",
-        "typeSchema": null,
-        "notNull": false,
-        "dimensions": 0,
-        "default": null,
-        "generated": {
-          "as": "substring(data->>'icon_svg_uri' from '^https://svgs[.]scryfall[.]io/sets/([a-z0-9_]+)[.]svg(?:[?]|$)')",
-          "type": "stored"
-        },
         "identity": null,
         "entityType": "columns"
       }

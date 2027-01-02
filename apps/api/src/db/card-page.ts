@@ -225,13 +225,13 @@ export async function readCardPage(
     ? sql`LEFT JOIN page_listings pl ON pl.scryfall_id = p.scryfall_id`
     : sql``;
   // Resolve set_symbol once per distinct set_id on the page (plus the chosen printing),
-  // using card_set.symbol_name without per-row string or regex parsing. Printings read
-  // image_spec and set_name from card_printing_image (zero-TOAST once backfilled) and
-  // fall back to a single jsonb_to_record(p.data) pass only when unbackfilled or NULL,
-  // keeping setName consistent with selected even when card_set is renamed independently.
+  // avoiding 48+ correlated probes. Printings read image_spec and set_name from
+  // card_printing_image (zero-TOAST once backfilled) and fall back to a single
+  // jsonb_to_record(p.data) pass only when unbackfilled or NULL, keeping setName
+  // consistent with selected even when card_set is renamed independently.
   const pageSetsCte = sql`page_sets AS MATERIALIZED (
         SELECT cs.scryfall_id AS set_id,
-          ${setSymbolPathForUri(sql`cs.icon_svg_uri`, sql`cs.symbol_name`)} AS set_symbol
+          ${setSymbolPathForUri(sql`cs.icon_svg_uri`)} AS set_symbol
         FROM ${cardSet} cs
         WHERE cs.scryfall_id = ANY(ARRAY(
           SELECT set_id FROM page_rows WHERE set_id IS NOT NULL

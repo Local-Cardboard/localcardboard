@@ -828,9 +828,6 @@ export const cardPrinting = pgTable(
   ],
 );
 
-// The file's name in the address Scryfall gives a set's symbol, which ends in a date.
-const SET_SYMBOL_NAME_PATTERN = "^https://svgs[.]scryfall[.]io/sets/([a-z0-9_]+)[.]svg(?:[?]|$)";
-
 // Scryfall's set list, without digital-only sets. Printings refer to sets by ID,
 // without a foreign key, so a set Scryfall hasn't listed yet can't block an import. A
 // set Scryfall drops stays, missing, and a new set may take its code; at most one set
@@ -859,10 +856,6 @@ export const cardSet = pgTable(
     iconSvgUri: text("icon_svg_uri")
       .notNull()
       .generatedAlwaysAs(sql`data->>'icon_svg_uri'`),
-    // Extracted from icon_svg_uri on write so set symbol joins avoid per-row regexes.
-    symbolName: text("symbol_name").generatedAlwaysAs(
-      sql`substring(data->>'icon_svg_uri' from '${sql.raw(SET_SYMBOL_NAME_PATTERN)}')`,
-    ),
     data: jsonb().$type<ScryfallObject>().notNull(),
     missingSince: date("missing_since", { mode: "string" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
