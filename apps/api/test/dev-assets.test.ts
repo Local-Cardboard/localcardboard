@@ -1610,6 +1610,95 @@ describe("dev card asset server", () => {
     expect(await fsPromises.readFile(cacheFile)).toEqual(fullImage);
   });
 
+  it("propagates write-side handle.close() errors without renaming or trusting the temp file", async () => {
+    const fullImage = webp("valid-webp");
+    const boltImage = webp("other-webp");
+    const probe = makeHandler();
+    const printingRes = await probe(new Request(`http://127.0.0.1:3011/printings?id=${SHOCK_ID}`));
+    const { printings } = (await printingRes.json()) as { printings: DevPrinting[] };
+    const hash = new URL(printings[0]!.images[0]!.urls.thumb, "http://127.0.0.1").searchParams.get(
+      "v",
+    )!;
+    const cacheFile = join(cacheDir, `${SHOCK_ID}-0-thumb-${hash}.webp`);
+    const shockUrl = `http://127.0.0.1:3011/images/${SHOCK_ID}/0/thumb.webp`;
+    const boltUrl = `http://127.0.0.1:3011/images/${BOLT_M11_ID}/0/thumb.webp`;
+
+    await rm(cacheFile, { force: true });
+    let fetches = 0;
+    const handle = makeHandler(
+      async (input) => {
+        fetches++;
+        return webpResponse(requestedUrl(input).includes(BOLT_M11_ID) ? boltImage : fullImage);
+      },
+      undefined,
+      { imageMemoryCacheBytes: fullImage.byteLength },
+    );
+
+    const realOpen = fsPromises.open;
+    const realRename = fsPromises.rename;
+    let closeFailed = false;
+    let renamedShock = false;
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    Object.assign(fsPromises, {
+      open: async (...args: Parameters<typeof realOpen>) => {
+        const fh = await realOpen(...args);
+        if (typeof args[0] === "string" && args[0].includes(SHOCK_ID) && args[1] === "wx") {
+          const origClose = fh.close.bind(fh);
+          return new Proxy(fh, {
+            get(target, prop, receiver) {
+              if (prop === "close") {
+                return async () => {
+                  await origClose();
+                  closeFailed = true;
+                  throw Object.assign(new Error("EIO: close failed"), { code: "EIO" });
+                };
+              }
+              const value = Reflect.get(target, prop, receiver) as unknown;
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+        }
+        return fh;
+      },
+      rename: async (...args: Parameters<typeof realRename>) => {
+        if (args[1] === cacheFile) renamedShock = true;
+        return realRename(...args);
+      },
+    });
+    syncBuiltinESMExports();
+    try {
+      const response = await handle(new Request(shockUrl));
+      expect(response.status).toBe(200);
+      expect(response.headers.get("X-Image-Cache")).toBe("miss");
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(fullImage);
+      expect(closeFailed).toBe(true);
+      expect(renamedShock).toBe(false);
+      expect(fetches).toBe(1);
+      expect(warned).toHaveBeenCalledOnce();
+    } finally {
+      Object.assign(fsPromises, { open: realOpen, rename: realRename });
+      syncBuiltinESMExports();
+      warned.mockRestore();
+    }
+
+    // Temp file cleaned up and cacheFile was never published to cacheDir
+    await expect(fsPromises.stat(cacheFile)).rejects.toThrow();
+    const leftovers = (await fsPromises.readdir(cacheDir)).filter((entry) =>
+      entry.includes(SHOCK_ID),
+    );
+    expect(leftovers).toEqual([]);
+
+    // Evict SHOCK from RAM LRU -> HEAD must NOT trust any disk state and must refetch cleanly
+    expect((await handle(new Request(boltUrl))).status).toBe(200);
+    expect(fetches).toBe(2);
+    const head = await handle(new Request(shockUrl, { method: "HEAD" }));
+    expect(head.status).toBe(200);
+    expect(head.headers.get("X-Image-Cache")).toBe("miss");
+    expect(head.headers.get("Content-Length")).toBe(String(fullImage.byteLength));
+    expect(fetches).toBe(3);
+    expect(await fsPromises.readFile(cacheFile)).toEqual(fullImage);
+  });
+
   it("coalesces concurrent DB lookups for the same printing across faces, sizes, 304, and HEAD", async () => {
     const imgBytes = webp("coalesce-db");
     const handle = makeHandler(async () => webpResponse(imgBytes));

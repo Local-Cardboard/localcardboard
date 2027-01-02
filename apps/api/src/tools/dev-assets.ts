@@ -740,20 +740,19 @@ async function writeAtomically(
   const expectedSize = BigInt(
     typeof content === "string" ? Buffer.byteLength(content) : content.byteLength,
   );
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     if (!captureStat) {
       await writeFile(tempPath, content);
       await rename(tempPath, targetPath);
       return null;
     }
-    const handle = await open(tempPath, "wx", 0o600);
-    let written: ValidatedDiskStat | null = null;
-    try {
-      await handle.writeFile(content);
-      written = readBigIntStat(await handle.stat({ bigint: true }));
-    } finally {
-      await handle.close().catch(() => {});
-    }
+    handle = await open(tempPath, "wx", 0o600);
+    await handle.writeFile(content);
+    const written = readBigIntStat(await handle.stat({ bigint: true }));
+    const toClose = handle;
+    handle = undefined;
+    await toClose.close();
     await rename(tempPath, targetPath);
     if (!written || written.size !== expectedSize) return null;
     try {
@@ -772,6 +771,7 @@ async function writeAtomically(
     }
     return null;
   } catch (error) {
+    await handle?.close().catch(() => {});
     await rm(tempPath, { force: true }).catch(() => {});
     throw error;
   }
