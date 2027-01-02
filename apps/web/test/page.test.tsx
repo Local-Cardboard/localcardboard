@@ -391,15 +391,24 @@ it("preconnects and preloads responsive grid images for live search results", as
   expect(html).toContain('<link rel="preconnect" href="https://pictures.test"/>');
   expect(html).toContain('<link rel="dns-prefetch" href="https://pictures.test"/>');
   expect(html).toContain(
-    'srcSet="https://pictures.test/thumb/0.webp 1x, https://pictures.test/grid/0.webp 2x"',
+    'srcSet="https://pictures.test/thumb/0.webp 1x, https://pictures.test/grid/0.webp 1.5x"',
   );
-  expect(html).toContain('width="160" height="223"');
+  expect(html).toContain('width="146" height="204"');
   // Tiles 2..11 get media-gated preloads for wider viewports; tiles 12+ stay purely lazy.
   expect(html).toContain(
-    '<link rel="preload" as="image" media="(min-width: 29rem)" imageSrcSet="https://pictures.test/thumb/2.webp 1x, https://pictures.test/grid/2.webp 2x"/>',
+    '<link rel="preload" as="image" media="(min-width: 30rem)" imageSrcSet="https://pictures.test/thumb/2.webp 1x, https://pictures.test/grid/2.webp 1.5x"/>',
   );
   expect(html).toContain(
-    '<link rel="preload" as="image" media="(min-width: 85rem)" imageSrcSet="https://pictures.test/thumb/11.webp 1x, https://pictures.test/grid/11.webp 2x"/>',
+    '<link rel="preload" as="image" media="(min-width: 44rem)" imageSrcSet="https://pictures.test/thumb/4.webp 1x, https://pictures.test/grid/4.webp 1.5x"/>',
+  );
+  expect(html).toContain(
+    '<link rel="preload" as="image" media="(min-width: 58rem)" imageSrcSet="https://pictures.test/thumb/6.webp 1x, https://pictures.test/grid/6.webp 1.5x"/>',
+  );
+  expect(html).toContain(
+    '<link rel="preload" as="image" media="(min-width: 72rem)" imageSrcSet="https://pictures.test/thumb/8.webp 1x, https://pictures.test/grid/8.webp 1.5x"/>',
+  );
+  expect(html).toContain(
+    '<link rel="preload" as="image" media="(min-width: 86rem)" imageSrcSet="https://pictures.test/thumb/11.webp 1x, https://pictures.test/grid/11.webp 1.5x"/>',
   );
   expect(html).not.toContain('imageSrcSet="https://pictures.test/thumb/12.webp');
 });

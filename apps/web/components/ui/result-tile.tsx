@@ -22,8 +22,8 @@ type ResultTileProps = {
   prices: ShopPrice[];
 };
 
-const TILE_WIDTH = 160;
-const TILE_HEIGHT = 223;
+const TILE_WIDTH = 146;
+const TILE_HEIGHT = 204;
 
 export function ResultTile({
   name,
@@ -36,8 +36,8 @@ export function ResultTile({
   prices,
 }: ResultTileProps) {
   const src = image ?? thumb;
-  // Fixed 160px slot: 1x screens use the 146w thumb (~9 KB); 2x+ Retina screens use the 488w grid (~65 KB).
-  const srcSet = thumb && image && thumb !== image ? `${thumb} 1x, ${image} 2x` : undefined;
+  // Exact 146x204 native slot for thumb on 1x displays (zero upscaling); 1.25x+ screens select 488w grid.
+  const srcSet = thumb && image && thumb !== image ? `${thumb} 1x, ${image} 1.5x` : undefined;
   const srcKey = `${thumb ?? ""}\0${image ?? ""}`;
 
   const [lastSrcKey, setLastSrcKey] = useState(srcKey);

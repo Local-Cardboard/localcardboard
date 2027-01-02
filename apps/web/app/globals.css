@@ -52,12 +52,12 @@ summary,
   position: relative;
   isolation: isolate;
   content-visibility: auto;
-  contain-intrinsic-size: auto 425px;
+  contain-intrinsic-size: auto 406px;
 }
 /* Multi-column rows stretch to their tallest tile, raising the average height. */
-@media (min-width: 29rem) {
+@media (min-width: 30rem) {
   [data-results] article {
-    contain-intrinsic-size: auto 525px;
+    contain-intrinsic-size: auto 506px;
   }
 }
 [data-results] article > img,
@@ -68,7 +68,7 @@ summary,
   object-fit: contain;
 }
 [data-results] article > [data-tile-fallback] {
-  width: min(100%, 160px);
+  width: min(100%, 146px);
   box-sizing: border-box;
   display: grid;
   align-content: center;

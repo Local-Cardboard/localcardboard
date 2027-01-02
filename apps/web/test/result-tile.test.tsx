@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { ResultsGrid } from "../app/results-grid";
@@ -8,14 +9,14 @@ import { draw } from "./tiny-browser";
 const THUMB = "https://img.test/thumb/bolt.webp";
 const GRID = "https://img.test/grid/bolt.webp";
 
-it("renders responsive 1x/2x srcSet with explicit card dimensions when both thumb and grid exist", () => {
+it("renders native 146x204 dimensions with 1x/1.5x srcSet so 1x displays never upscale thumb", () => {
   const html = renderToStaticMarkup(
     <ResultTile name="Lightning Bolt" image={GRID} thumb={THUMB} first prices={[]} />,
   );
   expect(html).toContain(`src="${GRID}"`);
-  expect(html).toContain(`srcSet="${THUMB} 1x, ${GRID} 2x"`);
-  expect(html).toContain('width="160"');
-  expect(html).toContain('height="223"');
+  expect(html).toContain(`srcSet="${THUMB} 1x, ${GRID} 1.5x"`);
+  expect(html).toContain('width="146"');
+  expect(html).toContain('height="204"');
   expect(html).toContain('loading="eager"');
   expect(html).toContain('fetchPriority="high"');
 });
@@ -33,7 +34,7 @@ it("omits srcSet when only grid is supplied or thumb matches grid", () => {
   expect(same).not.toContain("srcSet=");
 });
 
-it("shows a retry fallback when a tile image fails, retries without opening the card modal, and recovers on online", async () => {
+it("shows a retry fallback when a tile image fails, retries without opening the card modal, omits broken picture from modal history, and recovers on online", async () => {
   const pushState = vi.fn();
   const page = await draw(
     <ResultsGrid
@@ -56,6 +57,8 @@ it("shows a retry fallback when a tile image fails, retries without opening the 
     const fallback = () =>
       page.page.all().find((node) => node.getAttribute("data-tile-fallback") !== null);
     const retryButton = () => page.page.all().find(({ tagName }) => tagName === "BUTTON");
+    const grid = () => page.page.all().find(({ tagName }) => tagName === "DIV")!;
+    const anchor = () => page.page.all().find(({ tagName }) => tagName === "A")!;
 
     expect(img()).toBeDefined();
     expect(fallback()).toBeUndefined();
@@ -67,6 +70,20 @@ it("shows a retry fallback when a tile image fails, retries without opening the 
     expect(fallback()?.textContent).toContain("Card image didn’t load");
     expect(retryButton()?.textContent).toBe("Try again");
 
+    // Opening the card while the tile is in fallback state must not hand over a broken picture.
+    (grid().props.onClick as unknown as (e: unknown) => void)({
+      preventDefault() {},
+      target: anchor(),
+      currentTarget: anchor(),
+      button: 0,
+    });
+    expect(pushState).toHaveBeenCalledWith(
+      { fromResults: true, picture: undefined },
+      "",
+      "/?mode=live&card=bolt&printing=a",
+    );
+    pushState.mockClear();
+
     // Clicking the retry button restores an eager image without navigating to the modal.
     retryButton()!.props.onClick!();
     await page.wait();
@@ -75,7 +92,7 @@ it("shows a retry fallback when a tile image fails, retries without opening the 
     expect((img()!.props as Record<string, unknown>).loading).toBe("eager");
     expect(pushState).not.toHaveBeenCalled();
 
-    // Failing again and firing window "online" automatically restores the image.
+    // A second failure returns cleanly to the fallback, and window "online" recovers automatically.
     img()!.props.onError!();
     await page.wait();
     expect(fallback()).toBeDefined();
@@ -83,6 +100,37 @@ it("shows a retry fallback when a tile image fails, retries without opening the 
     await page.wait();
     expect(fallback()).toBeUndefined();
     expect(img()).toBeDefined();
+  } finally {
+    await page.close();
+  }
+});
+
+it("resets a failed tile cleanly when its card image URLs change", async () => {
+  let swap!: () => void;
+  function Swappable() {
+    const [next, setNext] = useState(false);
+    swap = () => setNext(true);
+    return (
+      <ResultTile
+        name="Bolt"
+        image={next ? "https://img.test/grid/other.webp" : GRID}
+        thumb={next ? "https://img.test/thumb/other.webp" : THUMB}
+        prices={[]}
+      />
+    );
+  }
+  const page = await draw(<Swappable />);
+  try {
+    const img = () => page.page.all().find(({ tagName }) => tagName === "IMG");
+    const fallback = () =>
+      page.page.all().find((node) => node.getAttribute("data-tile-fallback") !== null);
+    img()!.props.onError!();
+    await page.wait();
+    expect(fallback()).toBeDefined();
+    swap();
+    await page.wait();
+    expect(fallback()).toBeUndefined();
+    expect((img()!.props as Record<string, unknown>).src).toBe("https://img.test/grid/other.webp");
   } finally {
     await page.close();
   }
@@ -102,11 +150,14 @@ it("marks background grid tiles lazy with low priority and never high priority",
   expect(html.match(/fetchPriority="low"/g)).toHaveLength(3);
 });
 
-it("stacks the retry button above the full-tile card link without leaking out of the tile", () => {
+it("stacks the retry button above the full-tile card link and matches the 146px slot width", () => {
   const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
   const tileRule = /\[data-results\]\s+article\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const fallbackRule =
+    /\[data-results\]\s+article\s*>\s*\[data-tile-fallback\]\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
   const controlRule = /\[data-tile-fallback\]\s+button\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
   expect(tileRule).toMatch(/\bisolation:\s*isolate\b/);
+  expect(fallbackRule).toMatch(/\bwidth:\s*min\(100%,\s*146px\)/);
   expect(controlRule).toMatch(/\bposition:\s*relative\b/);
   expect(controlRule).toMatch(/\bz-index:\s*1\b/);
 });

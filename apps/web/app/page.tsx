@@ -67,16 +67,16 @@ async function SearchRefusal({ pending }: { pending: Promise<SearchResult> }) {
 
 /**
  * Viewport width where each extra above-the-fold grid tile (indices 2..11) sits in the first two
- * rows of the grid (`minmax(min(100%, 14rem), 1fr)` plus default 1rem body margin), so wide screens
- * preload them before layout without downloading offscreen images on single-column mobile screens.
+ * rows of the grid (`minmax(min(100%, 14rem), 1fr)` plus body margin and classic scrollbar), so
+ * wide screens preload them before layout without downloading offscreen images on mobile.
  */
 function aboveFoldPreloadMedia(index: number): string | undefined {
   if (index < 2 || index >= 12) return undefined;
-  if (index < 4) return "(min-width: 29rem)";
-  if (index < 6) return "(min-width: 43rem)";
-  if (index < 8) return "(min-width: 57rem)";
-  if (index < 10) return "(min-width: 71rem)";
-  return "(min-width: 85rem)";
+  if (index < 4) return "(min-width: 30rem)";
+  if (index < 6) return "(min-width: 44rem)";
+  if (index < 8) return "(min-width: 58rem)";
+  if (index < 10) return "(min-width: 72rem)";
+  return "(min-width: 86rem)";
 }
 
 async function SearchResults({
@@ -169,7 +169,7 @@ async function SearchResults({
           if (!media || !src) return [];
           const imageSrcSet =
             card.thumb && card.image && card.thumb !== card.image
-              ? `${card.thumb} 1x, ${card.image} 2x`
+              ? `${card.thumb} 1x, ${card.image} 1.5x`
               : undefined;
           return [
             {
