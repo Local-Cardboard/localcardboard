@@ -264,6 +264,22 @@ const long: Case[] = [
 ];
 
 describe("a deck submission, whatever order its events come in", () => {
+  it("keeps an unrelated retry from adding a time step to a replay", async () => {
+    const play = new Posts([original], { others: 1, waits: 1 });
+    play
+      .events()
+      .find(({ name }) => name === "another player's check ends")!
+      .run();
+    // A lookup from an earlier test can schedule its retry on this test's clock.
+    const lookup = setImmediate(() => setTimeout(() => {}, 40));
+    try {
+      await play.settle();
+      expect(play.events().map(({ name }) => name)).toEqual(["0 arrives"]);
+    } finally {
+      clearImmediate(lookup);
+    }
+  });
+
   it.each(short)("holds for %s", async (...given) => {
     expect(await playAll(given)).toBeGreaterThan(40);
   });

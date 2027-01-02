@@ -28,7 +28,13 @@ export async function everyOrder<P extends Play>(
       const events = play.events();
       if (events.length === 0) break;
       const choice = (path[steps.length] ??= { taken: 0, of: events.length });
-      if (choice.of !== events.length) throw new Error("the same events led somewhere else");
+      if (choice.of !== events.length) {
+        const next = events.map((event) => event.name).join(", ");
+        throw new Error(
+          `the same events led somewhere else after ${steps.join(" → ") || "start"}\n` +
+            `Expected ${choice.of} choices, got ${events.length} (${next})`,
+        );
+      }
       const event = events[choice.taken]!;
       steps.push(event.name);
       event.run();

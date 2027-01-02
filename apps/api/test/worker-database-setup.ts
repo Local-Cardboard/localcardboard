@@ -37,11 +37,20 @@ if (!testDatabaseSkipped) {
 }
 
 const DECK_SUBMISSIONS = Symbol.for("localcardboard.deckSubmissions");
+const SUBMISSION_SWEEP = Symbol.for("localcardboard.deckSubmissionSweep");
 
 // A beforeAll's cleanup runs once every afterAll and later cleanup in the file has run, so a
 // database or kept deck answer the file clears in one of those counts as clean.
 beforeAll(() => async () => {
   const leaks: string[] = [];
+  // A real timer left here can fire while another file is using a fake clock.
+  if (SUBMISSION_SWEEP in globalThis) {
+    const { resetSubmissionSweep } = await import("@/lib/deck/submission-claims");
+    resetSubmissionSweep();
+    leaks.push(
+      "Test file left a deck submission sweep planned; call resetSubmissionSweep() in afterEach/afterAll",
+    );
+  }
   const open = closeOpenTestDatabases ? await closeOpenTestDatabases() : [];
   if (open.length > 0) {
     leaks.push(
