@@ -2,7 +2,15 @@ import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordSearchChange } from "@/db/import-run";
 import { AbortedError, DeadlineExceeded } from "@/db/query";
-import { ResponseCache, responseCacheFor, type CacheEpoch } from "@/db/response-cache";
+import {
+  DaemonSearchCache,
+  daemonSearchCacheFor,
+  ResponseCache,
+  responseCacheFor,
+  type CacheEpoch,
+  type DaemonSearchMeta,
+} from "@/db/response-cache";
+import { dayOfIso } from "@/db/search/daemon-ops";
 import * as searchEngine from "@/db/search/engine";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { loadShops } from "@/db/shops";
@@ -340,6 +348,43 @@ describe("ResponseCache LRU, byte cap, epochs and abort-safe singleflight", () =
     expect(survivor.response.status).toBe(200);
     expect(await survivor.response.json()).toEqual({ ok: true, run: 2 });
   });
+
+  it("evicts DaemonSearchCache entries by LRU/bytes, isolates generations, and expires across local midnight", () => {
+    const cache = new DaemonSearchCache({ maxEntries: 2, maxBytes: 120 });
+    const bytes = (v: string) => new TextEncoder().encode(JSON.stringify({ v }));
+    const day1 = dayOfIso("2026-11-04");
+    const meta1: DaemonSearchMeta = {
+      generation: "a".repeat(64),
+      today: day1,
+      timeZone: "America/Chicago",
+    };
+    const meta2: DaemonSearchMeta = {
+      generation: "b".repeat(64),
+      today: day1,
+      timeZone: "America/Chicago",
+    };
+
+    cache.store(meta1, "k1", bytes("one"));
+    cache.store(meta1, "k2", bytes("two"));
+    expect(cache.size).toBe(2);
+
+    // Same local day in America/Chicago (2026-11-04 23:59 CST = 2026-11-05 05:59 UTC) hits!
+    const beforeMidnight = new Date("2026-11-05T05:59:00Z");
+    expect(cache.lookup(meta1.generation, "k1", beforeMidnight)).toBeDefined();
+
+    // Crossing midnight in America/Chicago (2026-11-05 00:00 CST = 2026-11-05 06:00 UTC) expires!
+    const afterMidnight = new Date("2026-11-05T06:00:00Z");
+    expect(cache.lookup(meta1.generation, "k1", afterMidnight)).toBeUndefined();
+    expect(cache.has("k1")).toBe(false);
+
+    // Storing generation 2 never matches generation 1 lookups, and a late generation 1 write
+    // never overwrites or evicts generation 2's entry.
+    cache.store(meta2, "k2", bytes("gen2"));
+    cache.store(meta1, "k2", bytes("gen1-late"));
+    expect(new TextDecoder().decode(cache.lookup(meta2.generation, "k2", beforeMidnight)!)).toBe(
+      '{"v":"gen2"}',
+    );
+  });
 });
 
 describe("revision-keyed endpoint response caching", () => {
@@ -350,7 +395,7 @@ describe("revision-keyed endpoint response caching", () => {
   });
 
   beforeEach(async () => {
-    responseCacheFor(database.db, "search").clear();
+    daemonSearchCacheFor(database.db).clear();
     responseCacheFor(database.db, "shops").clear();
     await resetShops(database);
     await resetScryfall(database);
@@ -368,7 +413,7 @@ describe("revision-keyed endpoint response caching", () => {
   });
 
   afterEach(() => {
-    responseCacheFor(database.db, "search").clear();
+    daemonSearchCacheFor(database.db).clear();
     responseCacheFor(database.db, "shops").clear();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -395,7 +440,7 @@ describe("revision-keyed endpoint response caching", () => {
 
   it("bypasses caching for SQL searches when daemon is disabled so direct stock_line edits appear immediately", async () => {
     await publishRevision(database, 1);
-    const searchCache = responseCacheFor(database.db, "search");
+    const searchCache = daemonSearchCacheFor(database.db);
     const searchSpy = vi.spyOn(searchEngine, "searchWithTimeLimit");
     const ask = async () => {
       const { response } = await answerSearch(
@@ -435,6 +480,8 @@ describe("revision-keyed endpoint response caching", () => {
 
     vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
     let currentPrice = "2.00";
+    let currentGen = GENERATION;
+    const today = dayOfIso(new Date().toISOString().slice(0, 10));
     const daemonResult = (): searchEngine.SearchResult => ({
       ...baseline,
       cards: baseline.cards.map((card) => ({
@@ -446,7 +493,14 @@ describe("revision-keyed endpoint response caching", () => {
     });
     const searchSpy = vi
       .spyOn(searchEngine, "searchWithTimeLimit")
-      .mockImplementation(async () => daemonResult());
+      .mockImplementation(async (_db, _req, _ms, _admit, _sig, _parsed, onDaemonMeta) => {
+        onDaemonMeta?.({
+          generation: currentGen,
+          today,
+          timeZone: "UTC",
+        });
+        return daemonResult();
+      });
 
     const searchReq = () => new Request("http://127.0.0.1/api/search?q=Lightning+Bolt");
     const s1 = await answerSearch(database.db, searchReq());
@@ -475,7 +529,8 @@ describe("revision-keyed endpoint response caching", () => {
 
     // Once revision 2 is published, cache repopulates cleanly at revision 2.
     currentPrice = "9.99";
-    await publishRevision(database, 2, "cd".repeat(32));
+    currentGen = "cd".repeat(32);
+    await publishRevision(database, 2, currentGen);
     const s3 = await answerSearch(database.db, searchReq());
     const s4 = await answerSearch(database.db, searchReq());
     expect(searchSpy).toHaveBeenCalledTimes(3);
@@ -492,6 +547,7 @@ describe("revision-keyed endpoint response caching", () => {
     vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
 
     let calls = 0;
+    const today = dayOfIso(new Date().toISOString().slice(0, 10));
     const emptyBase = {
       ok: true as const,
       cards: [],
@@ -502,20 +558,27 @@ describe("revision-keyed endpoint response caching", () => {
       pageSize: 175,
       warnings: [],
     };
-    const searchSpy = vi.spyOn(searchEngine, "searchWithTimeLimit").mockImplementation(async () => {
-      calls++;
-      if (calls === 1) {
-        // Simulates timed-out correction lookup returning empty page without didYouMean.
-        return emptyBase;
-      }
-      return {
-        ...emptyBase,
-        didYouMean: {
-          name: "Lightning Bolt",
-          search: '"Lightning Bolt"',
-        },
-      };
-    });
+    const searchSpy = vi
+      .spyOn(searchEngine, "searchWithTimeLimit")
+      .mockImplementation(async (_db, _req, _ms, _admit, _sig, _parsed, onDaemonMeta) => {
+        calls++;
+        onDaemonMeta?.({
+          generation: GENERATION,
+          today,
+          timeZone: "UTC",
+        });
+        if (calls === 1) {
+          // Simulates timed-out correction lookup returning empty page without didYouMean.
+          return emptyBase;
+        }
+        return {
+          ...emptyBase,
+          didYouMean: {
+            name: "Lightning Bolt",
+            search: '"Lightning Bolt"',
+          },
+        };
+      });
 
     const req = () => new Request("http://127.0.0.1/api/search?q=Lightnig+Bolt");
     const first = inContract(
@@ -525,7 +588,7 @@ describe("revision-keyed endpoint response caching", () => {
     );
     if (!first.ok) throw new Error(first.refusal);
     expect(first.didYouMean).toBeUndefined();
-    expect(responseCacheFor(database.db, "search").size).toBe(0);
+    expect(daemonSearchCacheFor(database.db).size).toBe(0);
 
     // Second request recomputes and caches once didYouMean succeeds.
     const second = inContract(
@@ -536,7 +599,7 @@ describe("revision-keyed endpoint response caching", () => {
     if (!second.ok) throw new Error(second.refusal);
     expect(second.didYouMean?.name).toBe("Lightning Bolt");
     expect(searchSpy).toHaveBeenCalledTimes(2);
-    expect(responseCacheFor(database.db, "search").size).toBe(1);
+    expect(daemonSearchCacheFor(database.db).size).toBe(1);
 
     const third = inContract(
       "GET /api/search",
@@ -628,23 +691,40 @@ describe("revision-keyed endpoint response caching", () => {
     expect(shClosed.shops.find((s) => s.slug === TIMED_SHOP.slug)?.openNow).toBe("closed");
   });
 
-  it("coalesces 50 concurrent cold daemon search and shops bursts with 50/50 200 OK (0 503s)", async () => {
+  it("serves 50 concurrent warm daemon search requests with 0 engine calls and coalesces 50 concurrent cold shops requests", async () => {
     await publishRevision(database, 1);
     vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
+    const today = dayOfIso(new Date().toISOString().slice(0, 10));
 
-    const searchSpy = vi.spyOn(searchEngine, "searchWithTimeLimit").mockImplementation(async () => {
-      await new Promise((r) => setTimeout(r, 10));
-      return {
-        ok: true,
-        cards: [],
-        coverage: { status: "all-reported", countedShops: 1, shopsWithArrivals: 1 },
-        total: 1,
-        leftOut: 0,
-        page: 1,
-        pageSize: 175,
-        warnings: [],
-      };
-    });
+    const searchSpy = vi
+      .spyOn(searchEngine, "searchWithTimeLimit")
+      .mockImplementation(async (_db, _req, _ms, _admit, _sig, _parsed, onDaemonMeta) => {
+        await new Promise((r) => setTimeout(r, 10));
+        onDaemonMeta?.({
+          generation: GENERATION,
+          today,
+          timeZone: "UTC",
+        });
+        return {
+          ok: true,
+          cards: [],
+          coverage: { status: "all-reported", countedShops: 1, shopsWithArrivals: 1 },
+          total: 1,
+          leftOut: 0,
+          page: 1,
+          pageSize: 175,
+          warnings: [],
+        };
+      });
+
+    // Warm the daemon search cache with one request, then fire a 50-way concurrent burst.
+    const warm = await answerSearch(
+      database.db,
+      new Request("http://127.0.0.1/api/search?q=Lightning+Bolt"),
+    );
+    expect(warm.response.status).toBe(200);
+    expect(searchSpy).toHaveBeenCalledTimes(1);
 
     const searchAnswers = await Promise.all(
       Array.from({ length: 50 }, () =>
@@ -654,6 +734,7 @@ describe("revision-keyed endpoint response caching", () => {
     expect(searchSpy).toHaveBeenCalledTimes(1);
     expect(searchAnswers.map((a) => a.response.status)).toEqual(Array(50).fill(200));
 
+    // 50 concurrent cold /api/shops requests coalesce via singleflight into 1 DB query.
     const moment = new Date("2026-11-04T14:00:00Z");
     const shopAnswers = await Promise.all(
       Array.from({ length: 50 }, () =>

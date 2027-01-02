@@ -11,6 +11,7 @@ import {
   type Db,
   type TimedRead,
 } from "@/db/query";
+import type { DaemonSearchMeta } from "@/db/response-cache";
 import { cardPrinting, cardType } from "@/db/schema";
 import { readSearchFactsFreshness } from "@/db/search-facts";
 import {
@@ -125,6 +126,7 @@ export async function searchWithTimeLimit<Refused = never>(
   beforePostgres?: () => Refused | undefined,
   signal?: AbortSignal,
   parsed?: ReadText,
+  onDaemonMeta?: (meta: DaemonSearchMeta) => void,
 ): Promise<SearchResult | Refused> {
   if (signal?.aborted) throw new AbortedError();
   const deadline = performance.now() + timeLimitMs;
@@ -135,7 +137,15 @@ export async function searchWithTimeLimit<Refused = never>(
     throw new RangeError(`page ${page} of ${pageSize} cards isn't a page`);
   }
   if (area) assertArea(area);
-  const asked = { text, area, page, pageSize, includeUnstocked, read: parsed };
+  const asked = {
+    text,
+    area,
+    page,
+    pageSize,
+    includeUnstocked,
+    read: parsed,
+    onCacheMeta: onDaemonMeta,
+  };
   const fromDaemon = await searchWithDaemon(db, asked, context.hiddenTags, deadline, signal);
   if (fromDaemon) return fromDaemon;
 

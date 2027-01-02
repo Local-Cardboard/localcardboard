@@ -22,7 +22,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { recordShopClick } from "@/db/clicks";
 import { recordSearchChange, searchPublicationStatus } from "@/db/import-run";
 import { causeWithCode } from "@/db/query";
-import { readSearchFreshness, readShopsFreshness } from "@/db/response-cache";
+import { readShopsFreshness } from "@/db/response-cache";
 import { searchPublication } from "@/db/schema";
 import { publishedGeneration } from "@/db/search/daemon-client";
 import { search } from "@/db/search/engine";
@@ -2017,14 +2017,9 @@ describe("deploy/live/grants.sql least-privilege enforcement", { timeout: 60_000
       const gen = await publishedGeneration(database.db, performance.now() + 5_000);
       expect(gen).toMatch(/^[0-9a-f]{64}$/);
 
-      // Response-cache freshness readers run on lcb_api (pg_class, search_publication,
+      // Shops response-cache freshness reader runs on lcb_api (pg_class, search_publication,
       // shop, shop_weekly_event, stock_arrival).
-      const deadline = performance.now() + 5_000;
-      const [searchFresh, shopsFresh] = await Promise.all([
-        readSearchFreshness(database.db, deadline),
-        readShopsFreshness(database.db, deadline),
-      ]);
-      expect(searchFresh).toMatchObject({ generation: gen });
+      const shopsFresh = await readShopsFreshness(database.db, performance.now() + 5_000);
       expect(shopsFresh).toMatchObject({ generation: gen });
       expect(shopsFresh?.shopsFp.length).toBeGreaterThan(0);
 

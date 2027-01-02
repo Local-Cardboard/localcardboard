@@ -3,6 +3,7 @@ import { PgAsyncTransaction } from "drizzle-orm/pg-core";
 import type { Answer } from "@/lib/request-log";
 import { AbortedError, DeadlineExceeded, isTimedOut, readsBefore, type Db } from "./query";
 import { searchPublication } from "./schema";
+import { dayOfIso } from "./search/daemon-ops";
 import { shopsScheduleFingerprint } from "./shops";
 import { stockArrivalsFingerprint } from "./stock";
 
@@ -27,9 +28,10 @@ export interface CacheEpoch {
   readonly revision: bigint;
 }
 
-export interface SearchFreshness extends CacheEpoch {
+export interface DaemonSearchMeta {
   readonly generation: string;
-  readonly today: string;
+  readonly today: number;
+  readonly timeZone: string;
 }
 
 export interface ShopsFreshness extends CacheEpoch {
@@ -218,31 +220,6 @@ function createCoalescedReader<T>(
   };
 }
 
-// Minimal single-row freshness read on search_publication for daemon-backed /api/search.
-// Returns null whenever search_publication has no published generation or has pending
-// unpublished changes (revision !== published_revision), so SQL fallbacks and tests that
-// mutate tables directly bypass caching cleanly.
-export const readSearchFreshness = createCoalescedReader<SearchFreshness | null>(async (tx) => {
-  const [row] = await tx
-    .select({
-      filenode: sql<string>`(SELECT relfilenode FROM pg_class WHERE oid = 'public.search_publication'::regclass)::text`,
-      revision: sql<string>`${searchPublication.revision}::text`,
-      publishedRevision: sql<string>`${searchPublication.publishedRevision}::text`,
-      generation: searchPublication.generation,
-      today: sql<string>`current_date::text`,
-    })
-    .from(searchPublication)
-    .prepare()
-    .execute();
-  if (!row?.generation || row.revision !== row.publishedRevision) return null;
-  return {
-    filenode: row.filenode,
-    revision: BigInt(row.revision),
-    generation: row.generation,
-    today: row.today,
-  };
-});
-
 // Single-statement freshness read for /api/shops combining search_publication with exact MVCC
 // tuple fingerprints over the tiny shop, shop_weekly_event and stock_arrival tables so even
 // direct SQL edits (such as verify-restore's shop phone marker) invalidate immediately.
@@ -322,10 +299,6 @@ export class ResponseCache {
 
   get bytes(): number {
     return this.totalBytes;
-  }
-
-  get currentEpochSeq(): number {
-    return this.epochSeq;
   }
 
   clear(): void {
@@ -597,14 +570,120 @@ export class ResponseCache {
   }
 }
 
-export type CacheNamespace = "search" | "shops";
+interface SearchCacheEntry extends DaemonSearchMeta {
+  readonly requestKey: string;
+  readonly bytes: Uint8Array<ArrayBuffer>;
+}
+
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+
+function dayOfDateIn(timeZone: string, now: Date): number {
+  let format = dayFormats.get(timeZone);
+  if (!format) {
+    const day = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
+    try {
+      format = new Intl.DateTimeFormat("en-CA", { ...day, timeZone });
+    } catch {
+      format = new Intl.DateTimeFormat("en-CA", day);
+    }
+    if (dayFormats.size < 64) dayFormats.set(timeZone, format);
+  }
+  return dayOfIso(format.format(now));
+}
+
+// Bounded O(1) LRU cache for immutable daemon-backed /api/search responses, keyed by
+// (generation, requestKey) and validated against the live published generation and daemon
+// timeZone day. Keying by generation guarantees late writes from an older generation can
+// never overwrite or evict a newer generation's entries.
+export class DaemonSearchCache {
+  private readonly maxEntries: number;
+  private readonly maxBytes: number;
+  private readonly entries = new Map<string, SearchCacheEntry>();
+  private readonly requestCounts = new Map<string, number>();
+  private totalBytes = 0;
+
+  constructor({ maxEntries, maxBytes }: CacheLimits) {
+    this.maxEntries = maxEntries;
+    this.maxBytes = maxBytes;
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get bytes(): number {
+    return this.totalBytes;
+  }
+
+  has(requestKey: string): boolean {
+    return this.requestCounts.has(requestKey);
+  }
+
+  clear(): void {
+    this.entries.clear();
+    this.requestCounts.clear();
+    this.totalBytes = 0;
+  }
+
+  private removeEntry(compositeKey: string, entry: SearchCacheEntry): void {
+    this.entries.delete(compositeKey);
+    this.totalBytes -= entry.bytes.byteLength;
+    const count = (this.requestCounts.get(entry.requestKey) ?? 1) - 1;
+    if (count <= 0) this.requestCounts.delete(entry.requestKey);
+    else this.requestCounts.set(entry.requestKey, count);
+  }
+
+  lookup(
+    generation: string,
+    requestKey: string,
+    now = new Date(),
+  ): Uint8Array<ArrayBuffer> | undefined {
+    const compositeKey = `${generation}\0${requestKey}`;
+    const entry = this.entries.get(compositeKey);
+    if (!entry) return undefined;
+    if (entry.today !== dayOfDateIn(entry.timeZone, now)) {
+      this.removeEntry(compositeKey, entry);
+      return undefined;
+    }
+    this.entries.delete(compositeKey);
+    this.entries.set(compositeKey, entry);
+    return entry.bytes;
+  }
+
+  store(meta: DaemonSearchMeta, requestKey: string, bytes: Uint8Array<ArrayBuffer>): void {
+    if (bytes.byteLength > this.maxBytes) return;
+    const compositeKey = `${meta.generation}\0${requestKey}`;
+    const existing = this.entries.get(compositeKey);
+    if (existing !== undefined) {
+      this.removeEntry(compositeKey, existing);
+    }
+    while (
+      this.entries.size >= this.maxEntries ||
+      this.totalBytes + bytes.byteLength > this.maxBytes
+    ) {
+      const oldest = this.entries.entries().next().value;
+      if (!oldest) break;
+      this.removeEntry(oldest[0], oldest[1]);
+    }
+    this.entries.set(compositeKey, { ...meta, requestKey, bytes });
+    this.requestCounts.set(requestKey, (this.requestCounts.get(requestKey) ?? 0) + 1);
+    this.totalBytes += bytes.byteLength;
+  }
+}
+
+export type CacheNamespace = "shops";
 
 const CACHE_LIMITS: Record<CacheNamespace, CacheLimits> = {
-  search: { maxEntries: 256, maxBytes: 8 * 1024 * 1024 },
   shops: { maxEntries: 64, maxBytes: 1 * 1024 * 1024 },
 };
 
+const SEARCH_CACHE_LIMITS: CacheLimits = {
+  maxEntries: 256,
+  maxBytes: 8 * 1024 * 1024,
+};
+
 const cachesByDb = new WeakMap<Db, Partial<Record<CacheNamespace, ResponseCache>>>();
+const searchCachesByDb = new WeakMap<Db, DaemonSearchCache>();
 
 export function responseCacheFor(db: Db, namespace: CacheNamespace): ResponseCache {
   let byNamespace = cachesByDb.get(db);
@@ -616,6 +695,15 @@ export function responseCacheFor(db: Db, namespace: CacheNamespace): ResponseCac
   if (!cache) {
     cache = new ResponseCache(CACHE_LIMITS[namespace]);
     byNamespace[namespace] = cache;
+  }
+  return cache;
+}
+
+export function daemonSearchCacheFor(db: Db): DaemonSearchCache {
+  let cache = searchCachesByDb.get(db);
+  if (!cache) {
+    cache = new DaemonSearchCache(SEARCH_CACHE_LIMITS);
+    searchCachesByDb.set(db, cache);
   }
   return cache;
 }
