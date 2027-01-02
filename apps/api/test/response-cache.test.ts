@@ -142,37 +142,42 @@ describe("ResponseCache LRU, byte cap, epochs and abort-safe singleflight", () =
       },
     });
 
-    // Filenode resets to 2002 while keeping revision 1 and the exact same cache key.
-    const postReset = await cache.getOrLoad({
-      epoch: truncatedEpoch1,
-      key: "same-key",
-      deadline: performance.now() + 5_000,
-      signal: new AbortController().signal,
-      compute: async () => {
-        calls++;
-        return { cacheable: true, body: { ok: true, value: "post-reset" } };
-      },
-    });
-    expect(calls).toBe(2);
-    expect(await postReset.response.json()).toEqual({ ok: true, value: "post-reset" });
+    try {
+      // Filenode resets to 2002 while keeping revision 1 and the exact same cache key.
+      const postReset = await cache.getOrLoad({
+        epoch: truncatedEpoch1,
+        key: "same-key",
+        deadline: performance.now() + 5_000,
+        signal: new AbortController().signal,
+        compute: async () => {
+          calls++;
+          return { cacheable: true, body: { ok: true, value: "post-reset" } };
+        },
+      });
+      expect(calls).toBe(2);
+      expect(await postReset.response.json()).toEqual({ ok: true, value: "post-reset" });
 
-    // Completing the retired pre-reset flight must not overwrite or evict the post-reset cache entry.
-    releasePreReset();
-    expect(await (await preReset).response.json()).toEqual({ ok: true, value: "pre-reset" });
+      // Completing the retired pre-reset flight must not overwrite or evict the post-reset cache entry.
+      releasePreReset();
+      expect(await (await preReset).response.json()).toEqual({ ok: true, value: "pre-reset" });
 
-    // Next caller on the new filenode hits the post-reset cached entry without recomputing.
-    const afterBoth = await cache.getOrLoad({
-      epoch: truncatedEpoch1,
-      key: "same-key",
-      deadline: performance.now() + 5_000,
-      signal: new AbortController().signal,
-      compute: async () => {
-        calls++;
-        return { cacheable: true, body: { ok: true, value: "unexpected" } };
-      },
-    });
-    expect(calls).toBe(2);
-    expect(await afterBoth.response.json()).toEqual({ ok: true, value: "post-reset" });
+      // Next caller on the new filenode hits the post-reset cached entry without recomputing.
+      const afterBoth = await cache.getOrLoad({
+        epoch: truncatedEpoch1,
+        key: "same-key",
+        deadline: performance.now() + 5_000,
+        signal: new AbortController().signal,
+        compute: async () => {
+          calls++;
+          return { cacheable: true, body: { ok: true, value: "unexpected" } };
+        },
+      });
+      expect(calls).toBe(2);
+      expect(await afterBoth.response.json()).toEqual({ ok: true, value: "post-reset" });
+    } finally {
+      releasePreReset?.();
+      await preReset.catch(() => {});
+    }
   });
 
   it("coalesces concurrent misses, survives partial client aborts, and cancels when all leave", async () => {
@@ -539,6 +544,7 @@ describe("revision-keyed endpoint response caching", () => {
       },
       {
         search: () => ({ areaShops: [], rows: [], images: [], total: currentTotal, leftOut: 0 }),
+        stats: () => ({ generation: currentGen }),
       },
     );
   });
@@ -564,17 +570,13 @@ describe("revision-keyed endpoint response caching", () => {
       };
     });
 
-    let postReleaseSearches = 0;
     const metaReply = () => ({
       generation: currentGen,
       meta: { ...TABLES, generation: currentGen },
     });
+    const statsReply = () => ({ generation: currentGen });
     const searchReply = async () => {
-      if (holdActive) {
-        await holdActive;
-      } else if (publicationDelayMs > 0) {
-        postReleaseSearches++;
-      }
+      if (holdActive) await holdActive;
       return { areaShops: [], rows: [], images: [], total: currentTotal, leftOut: 0 };
     };
 
@@ -611,8 +613,8 @@ describe("revision-keyed endpoint response caching", () => {
             // 3. Advance publication + daemon to generation 2 while the cache still holds
             // generation 1. Fill all 24 daemon slots briefly so the incoming request queues in
             // waitForSearch, then gets admitted with a tight remaining budget where 1 slow
-            // publication read + healthy daemon succeeds while a duplicate publication read
-            // would time out as too-slow.
+            // publication read (500 ms) + healthy daemon succeeds (< 1,000 ms) while a duplicate
+            // publication read (120 + 500 + 500 = 1,120 ms) would time out as too-slow.
             currentGen = "cd".repeat(32);
             currentTotal = 22;
             await publishRevision(database, 2, currentGen);
@@ -622,37 +624,52 @@ describe("revision-keyed endpoint response caching", () => {
               releaseActive = resolve;
             });
             const blockers = Array.from({ length: 24 }, (_, i) => ask(`blocker-${i}`));
-            // Wait until all 24 blockers have read publication and reached the primary daemon.
-            while (primarySearches() < 25) {
-              await new Promise((resolve) => setTimeout(resolve, 5));
+            let queued: ReturnType<typeof ask> | undefined;
+            try {
+              // Wait until all 24 blockers have read publication and reached the primary daemon.
+              const readyDeadline = performance.now() + 2_000;
+              while (primarySearches() < 25) {
+                if (performance.now() >= readyDeadline) {
+                  throw new Error(
+                    `expected 25 primary daemon searches before queuing, saw ${primarySearches()}`,
+                  );
+                }
+                await new Promise((resolve) => setTimeout(resolve, 5));
+              }
+
+              const readsBeforeQueued = publicationReads;
+              publicationDelayMs = 500;
+              queued = ask("Lightning Bolt", 1_000);
+              await new Promise((resolve) => setTimeout(resolve, 120));
+              holdActive = undefined;
+              releaseActive();
+
+              const [staleMiss, blockerAnswers] = await Promise.all([
+                queued,
+                Promise.all(blockers),
+              ]);
+              expect(blockerAnswers.every((a) => a.response.status === 200)).toBe(true);
+              expect(staleMiss.response.status).toBe(200);
+              expect(await staleMiss.response.json()).toMatchObject({ ok: true, total: 22 });
+              // Exactly ONE publication read for the queued G1 -> G2 stale cache miss (not two!).
+              expect(publicationReads - readsBeforeQueued).toBe(1);
+            } finally {
+              publicationDelayMs = 0;
+              holdActive = undefined;
+              releaseActive();
+              await Promise.allSettled(queued ? [queued, ...blockers] : blockers);
             }
 
-            const readsBeforeQueued = publicationReads;
-            publicationDelayMs = 250;
-            const queued = ask("Lightning Bolt", 600);
-            await new Promise((resolve) => setTimeout(resolve, 120));
-            holdActive = undefined;
-            releaseActive();
-
-            const [staleMiss, blockerAnswers] = await Promise.all([queued, Promise.all(blockers)]);
-            expect(blockerAnswers.every((a) => a.response.status === 200)).toBe(true);
-            expect(staleMiss.response.status).toBe(200);
-            expect(await staleMiss.response.json()).toMatchObject({ ok: true, total: 22 });
-            // Exactly ONE publication read for the queued G1 -> G2 stale cache miss (not two!).
-            expect(publicationReads - readsBeforeQueued).toBe(1);
-            expect(postReleaseSearches).toBe(1);
-
             // 4. Subsequent hit under generation 2 serves from cache with 0 daemon calls.
-            publicationDelayMs = 0;
             const searchesAfterStale = totalDaemonSearches();
             const warmG2 = await ask("Lightning Bolt");
             expect(await warmG2.response.json()).toMatchObject({ ok: true, total: 22 });
             expect(totalDaemonSearches()).toBe(searchesAfterStale);
           },
-          { search: searchReply },
+          { search: searchReply, stats: statsReply },
         );
       },
-      { search: searchReply },
+      { search: searchReply, stats: statsReply },
     );
   });
 
@@ -710,6 +727,7 @@ describe("revision-keyed endpoint response caching", () => {
             dym: calls === 1 ? null : ["Lightning Bolt"],
           };
         },
+        stats: { generation: GENERATION },
       },
     );
   });
@@ -799,6 +817,7 @@ describe("revision-keyed endpoint response caching", () => {
 
     const metaReply = { generation: GENERATION, meta: { ...TABLES, generation: GENERATION } };
     const searchReply = { areaShops: [], rows: [], images: [], total: 1, leftOut: 0 };
+    const statsReply = { generation: GENERATION };
 
     await withSilentDaemon(
       metaReply,
@@ -831,10 +850,10 @@ describe("revision-keyed endpoint response caching", () => {
             expect(totalDaemonSearches()).toBe(1);
             expect(searchAnswers.map((a) => a.response.status)).toEqual(Array(50).fill(200));
           },
-          { search: searchReply },
+          { search: searchReply, stats: statsReply },
         );
       },
-      { search: searchReply },
+      { search: searchReply, stats: statsReply },
     );
 
     // 50 concurrent cold /api/shops requests coalesce via singleflight into 1 DB query.

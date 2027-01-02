@@ -968,22 +968,27 @@ describe("daemon search response caching inside lookUp", () => {
     );
 
     const first = get({ q: "stale-write-target" }, database.db);
-    await vi.advanceTimersByTimeAsync(10);
-    expect(daemonCalls).toBe(1);
+    try {
+      await vi.advanceTimersByTimeAsync(10);
+      expect(daemonCalls).toBe(1);
 
-    // Generation 2 publishes and finishes before the in-flight generation 1 lookup completes.
-    currentGen = gen2;
-    const second = await get({ q: "stale-write-target" }, database.db);
-    expect(daemonCalls).toBe(2);
-    expect(second.body).toMatchObject({ ok: true, total: 22 });
+      // Generation 2 publishes and finishes before the in-flight generation 1 lookup completes.
+      currentGen = gen2;
+      const second = await get({ q: "stale-write-target" }, database.db);
+      expect(daemonCalls).toBe(2);
+      expect(second.body).toMatchObject({ ok: true, total: 22 });
 
-    // Completing the older generation 1 lookup must not overwrite or evict generation 2's entry.
-    releaseFirst();
-    expect((await first).body).toMatchObject({ ok: true, total: 11 });
+      // Completing the older generation 1 lookup must not overwrite or evict generation 2's entry.
+      releaseFirst();
+      expect((await first).body).toMatchObject({ ok: true, total: 11 });
 
-    const third = await get({ q: "stale-write-target" }, database.db);
-    expect(daemonCalls).toBe(2);
-    expect(third.body).toMatchObject({ ok: true, total: 22 });
+      const third = await get({ q: "stale-write-target" }, database.db);
+      expect(daemonCalls).toBe(2);
+      expect(third.body).toMatchObject({ ok: true, total: 22 });
+    } finally {
+      releaseFirst?.();
+      await first.catch(() => {});
+    }
   });
 
   it("preserves FIFO admission, strict 480 cap, and visitor ordering with cache enabled", async () => {
