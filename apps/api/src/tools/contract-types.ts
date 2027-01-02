@@ -75,6 +75,7 @@ const ROUTE_SUMMARIES: Record<keyof typeof RESPONSES, string> = {
   "GET /api/suggest": "Suggest card names as the player types.",
   "GET /api/search": "Search for cards and the shops that have them.",
   "GET /api/cards/{cardKey}": "Get a card, or check a shop's price for it.",
+  "GET /api/cards/{cardKey}/printings": "List a card's printings, one page at a time.",
   "GET /api/printings/{printingId}": "Get one printing of a card.",
   "GET /api/shops": "List shops with their hours and events.",
   "POST /api/places": "Look up a city or ZIP code.",

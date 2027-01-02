@@ -8,13 +8,22 @@ import {
   cancelSpeculativeCardDetails,
   cardDetailsParamsFromHref,
   fetchCardDetails,
+  fetchCardPrintings,
   peekCardDetails,
   prefetchCardDetails,
 } from "../app/card-details/cache";
 import type { CardReply } from "../app/card-details/load";
 import { OpenCard } from "../app/open-card";
 import { askApi } from "./ask-api";
-import { draw, found, gone, matchList, openCard, openCardOnce } from "./tiny-browser";
+import {
+  draw,
+  found,
+  gone,
+  matchList,
+  openCard,
+  openCardOnce,
+  printingsPage,
+} from "./tiny-browser";
 
 describe("a card opened from a link", () => {
   // Search syntax has no escape for a quote mark. A reversible printing's name repeats a face, so
@@ -246,16 +255,45 @@ it("says when more printings didn't load, until asking again works", async () =>
   await page.wait();
   expect(page.shown().moreFailed).toBe(false);
   page.shown().onMore!();
+  expect(page.asked[1]).toMatchObject({ cursor: "b", printingsOnly: "1", printing: null });
   page.asked[1]!.drop();
   await page.wait();
   expect(page.shown()).toMatchObject({ status: "ready", more: true, moreFailed: true });
   page.shown().onMore!();
   await page.wait();
   expect(page.shown().moreFailed).toBe(false);
-  page.asked[2]!.answer(found("a", ["c"]));
+  page.asked[2]!.answer(printingsPage(["c", "d"]));
   await page.wait();
   expect(page.shown()).toMatchObject({ more: false, moreFailed: false });
-  expect(page.shown().printings.map(({ scryfallId }) => scryfallId)).toEqual(["a", "b", "c"]);
+  expect(page.shown().printings.map(({ scryfallId }) => scryfallId)).toEqual(["a", "b", "c", "d"]);
+});
+
+it("recovers from a 503 failure on remaining printings via single-shot printingsOnly", async () => {
+  const initial = Array.from({ length: 48 }, (_, i) => `p${i + 1}`);
+  const rest = Array.from({ length: 52 }, (_, i) => `p${i + 49}`);
+  const page = await openCardOnce("/?card=bolt&printing=p1", { card: true });
+  page.asked[0]!.answer(found("p1", initial, { nextCursor: "p48" }));
+  await page.wait();
+  expect(page.page.textContent).toContain("48+ printings");
+  // Reaching for the switcher fires one slim printingsOnly request.
+  page.page.all().find(({ tagName }) => tagName === "BUTTON")!.props.onPointerEnter!();
+  await page.wait();
+  expect(page.asked).toHaveLength(2);
+  expect(page.asked[1]).toMatchObject({ cursor: "p48", printingsOnly: "1", printing: null });
+  // Simulate a 503 failure -> moreFailed becomes true and stops auto-retrying.
+  page.asked[1]!.answer({ status: "failed", message: "Busy" }, false);
+  await page.wait();
+  expect(page.shown()).toMatchObject({ status: "ready", more: true, moreFailed: true });
+  expect(page.asked).toHaveLength(2);
+  // Retrying recovers cleanly in one shot.
+  page.shown().onMore!();
+  await page.wait();
+  expect(page.asked[2]).toMatchObject({ cursor: "p48", printingsOnly: "1" });
+  page.asked[2]!.answer(printingsPage(rest, null));
+  await page.wait();
+  expect(page.shown()).toMatchObject({ more: false, moreFailed: false });
+  expect(page.shown().printings).toHaveLength(100);
+  expect(page.page.textContent).toContain("100 printings");
 });
 
 describe("an open card when the player comes back to the page", () => {
@@ -642,4 +680,40 @@ it("clears a dropped loadMore failure from bfcache tracking when the card modal 
   vi.stubGlobal("location", { reload });
   browserWindow.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
   expect(reload).toHaveBeenCalledTimes(1);
+});
+
+it("caches printingsOnly replies for 30 s and invalidates them on return", async () => {
+  vi.useFakeTimers({ now: Date.UTC(2027, 0, 2, 12, 0, 0) });
+  const events = new EventTarget();
+  vi.stubGlobal("document", {});
+  vi.stubGlobal("addEventListener", events.addEventListener.bind(events));
+  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
+  onTestFinished(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const fetchSpy = vi.fn((_url: string, _init?: RequestInit) =>
+    Promise.resolve({ ok: true, json: () => Promise.resolve(printingsPage(["c", "d"])) }),
+  );
+  vi.stubGlobal("fetch", fetchSpy);
+  const params = { card: "bolt", mode: "live" as const, cursor: "b" };
+
+  const first = await fetchCardPrintings(params, { signal: new AbortController().signal });
+  expect(first).toMatchObject({ status: "printings", nextCursor: null });
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+    "/card-details?card=bolt&mode=live&cursor=b&printingsOnly=1",
+  );
+
+  // Re-opening within 30 s reuses the cached printings reply with 0 extra fetches.
+  const cached = await fetchCardPrintings(params, { signal: new AbortController().signal });
+  expect(cached).toEqual(first);
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+  // Returning to the tab invalidates cached printings so fresh stock counts are fetched.
+  events.dispatchEvent(new Event("return"));
+  const refreshed = await fetchCardPrintings(params, { signal: new AbortController().signal });
+  expect(refreshed).toMatchObject({ status: "printings" });
+  expect(fetchSpy).toHaveBeenCalledTimes(2);
 });

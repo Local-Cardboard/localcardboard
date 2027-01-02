@@ -764,6 +764,14 @@ export function pricedStockRows(printings: SQL, shopId: SQL): SQL {
         AND ${stockLine.scryfallId} = ANY(ARRAY(${printings}))) AS line`;
 }
 
+// How many counted shops have each printing in stock, in one index scan over the printings.
+export function printingShopCounts(printings: SQL, shops: SQL): SQL {
+  return sql`SELECT ${stockLine.scryfallId} AS scryfall_id,
+      count(DISTINCT ${stockLine.shopId})::int AS shop_count
+    FROM ${stockLine}
+    WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}
+    GROUP BY ${stockLine.scryfallId}`;
+}
 // Whether one printing has at least one in-stock listing at a counted shop, stopping at
 // its first matching line. OFFSET 0 and IS TRUE keep Postgres from pulling the subquery
 // into a join, so an ordered scan with LIMIT probes only until the page is full.

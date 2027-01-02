@@ -6,7 +6,7 @@ import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.s
 import { createElement, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { onTestFinished, vi } from "vitest";
-import type { CardReply } from "../app/card-details/load";
+import type { CardReply, PrintingsReply } from "../app/card-details/load";
 import { OpenCard } from "../app/open-card";
 import {
   type CardDetails,
@@ -296,12 +296,22 @@ export const gone = (
   nextCursor,
 });
 
+export const printingsPage = (
+  printings: string[],
+  nextCursor: string | null = null,
+): PrintingsReply => ({
+  status: "printings",
+  printings: printings.map(summaryOf),
+  nextCursor,
+});
+
 export interface Asked {
   printing: string | null;
   cursor: string | null;
+  printingsOnly: string | null;
   /** Answered, dropped or no longer wanted. */
   over: boolean;
-  answer: (reply: CardReply, ok?: boolean) => void;
+  answer: (reply: CardReply | PrintingsReply, ok?: boolean) => void;
   drop: () => void;
 }
 
@@ -350,6 +360,7 @@ export async function openCard(
       const one: Asked = {
         printing: searchParams.get("printing"),
         cursor: searchParams.get("cursor"),
+        printingsOnly: searchParams.get("printingsOnly"),
         over: false,
         answer(reply, ok = true) {
           one.over = true;

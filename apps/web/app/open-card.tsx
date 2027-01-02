@@ -21,6 +21,7 @@ import {
   cardDetailsPath,
   evictCardDetails,
   fetchCardDetails,
+  fetchCardPrintings,
   peekCardDetails,
   storeCardDetails,
 } from "./card-details/cache";
@@ -305,20 +306,21 @@ function useCardDetails(
     const stop = new AbortController();
     moreStop.current = stop;
     // Leaves out the chosen printing: if an import removed it, the API would refuse the page.
-    const reply = await fetchCardDetails({ card, mode, cursor }, { signal: stop.signal });
+    const reply = await fetchCardPrintings({ card, mode, cursor }, { signal: stop.signal });
     paging.current = false;
     if (stop.signal.aborted) {
       if (moreStop.current === stop) moreStop.current = undefined;
       return;
     }
-    if (reply.status !== "found") {
+    if (reply.status !== "printings" && reply.status !== "found") {
       // Keep stop until a retry or modal unmount aborts it and clears lostByPath in request.ts.
       setMoreFailed(true);
       return;
     }
     if (moreStop.current === stop) moreStop.current = undefined;
-    setPrintings((old) => merge(old, reply.details.printings));
-    setCursor(reply.details.nextCursor);
+    const next = reply.status === "printings" ? reply : reply.details;
+    setPrintings((old) => merge(old, next.printings));
+    setCursor(next.nextCursor);
   };
 
   return {
