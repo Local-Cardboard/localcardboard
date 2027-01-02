@@ -7,12 +7,14 @@ import { join } from "node:path";
 import { type SQL, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Db } from "@/db/query";
+import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { createHttpClient } from "@/lib/http-client";
 import { isScryfall, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
 import { createDevAssetsHandler, type DevPrinting, type DevRuling } from "@/tools/dev-assets";
 import { createDevAssetsServer } from "@/tools/dev-assets-server";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { deferred } from "./proofs/virtual-loop";
+import { TABLES_REPLY, verified, withSilentDaemon } from "./search-daemon-fixture";
 import {
   criteriaLines,
   editedLine,
@@ -331,6 +333,64 @@ describe("dev card asset server", () => {
     );
     expect(bySearchBody.count).toBe(2);
     expect(bySearchBody.total).toBeGreaterThanOrEqual(2);
+  });
+
+  it("routes /printings?q= through the search daemon when LCB_SEARCH_SOCKET is set and falls back to Postgres when unreachable", async () => {
+    const handle = makeHandler();
+    const boltRow = [
+      "4457ed35-7c10-48c8-9776-456485fdf070",
+      1,
+      "Lightning Bolt",
+      BOLT_M11_ID,
+      "m11",
+      "149",
+      "2010-07-16",
+      0,
+    ];
+    try {
+      vi.stubEnv("LCB_SEARCH_FALLBACK", "");
+      await verified(database, TABLES_REPLY.generation);
+      await withSilentDaemon(
+        TABLES_REPLY,
+        async (received) => {
+          const response = await handle(
+            new Request("http://127.0.0.1:3011/printings?q=t:instant&limit=2"),
+          );
+          expect(response.status).toBe(200);
+          expect(received).toContain("search");
+          const body = await readJson<{ total: number; count: number; printings: DevPrinting[] }>(
+            response,
+          );
+          expect(body.total).toBe(1);
+          expect(body.count).toBe(1);
+          expect(body.printings.map((printing) => printing.scryfallId)).toEqual([BOLT_M11_ID]);
+        },
+        { search: { areaShops: [], rows: [boltRow], images: [null], total: 1, leftOut: 0 } },
+      );
+
+      vi.stubEnv("LCB_SEARCH_SOCKET", join(cacheDir, "missing.sock"));
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const fallback = await handle(
+          new Request("http://127.0.0.1:3011/printings?q=t:instant&limit=2"),
+        );
+        expect(fallback.status).toBe(200);
+        const fallbackBody = await readJson<{ total: number; count: number }>(fallback);
+        expect(fallbackBody.count).toBe(2);
+        expect(fallbackBody.total).toBeGreaterThanOrEqual(2);
+        expect(warn).toHaveBeenCalledOnce();
+
+        const health = await handle(new Request("http://127.0.0.1:3011/health"));
+        expect(health.status).toBe(200);
+        expect(await readJson(health)).toEqual({ ok: true });
+      } finally {
+        warn.mockRestore();
+      }
+    } finally {
+      await database.rows(sql`DELETE FROM search_publication`);
+      closeSearchDaemons();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("returns both faces for a two-image printing and hides missing or content-warning printings", async () => {
