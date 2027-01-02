@@ -26,11 +26,14 @@ export async function askCardDetails(
   return { status: "failed" };
 }
 
+const PREFETCH_TTL_MS = 10_000;
+
 type Pending = {
   path: string;
   stop: AbortController;
   promise: Promise<CardReply>;
   timer: ReturnType<typeof setTimeout>;
+  expiresAt: number;
   settled: boolean;
 };
 
@@ -68,18 +71,25 @@ export function prefetchCardDetails(href: string) {
   const params: CardDetailsParams = { card, mode, ...(printing && { printing }) };
   const path = cardDetailsPath(params);
   // Deduplicate only a still-in-flight request for the same path; never reuse a settled/stale one.
-  if (pending?.path === path && !pending.settled) return;
+  if (pending?.path === path && !pending.settled && Date.now() < pending.expiresAt) return;
   clearPrefetchedCardDetails();
   const stop = new AbortController();
   const timer = setTimeout(() => {
     if (pending?.stop === stop) clearPrefetchedCardDetails();
-  }, 10_000);
+  }, PREFETCH_TTL_MS);
   const promise = askCardDetails(params, stop.signal);
-  const entry: Pending = { path, stop, promise, timer, settled: false };
+  const entry: Pending = {
+    path,
+    stop,
+    promise,
+    timer,
+    expiresAt: Date.now() + PREFETCH_TTL_MS,
+    settled: false,
+  };
   pending = entry;
+  // Keep `timer` running after settlement so an unconsumed settled reply expires on schedule.
   void promise.finally(() => {
     entry.settled = true;
-    clearTimeout(entry.timer);
   });
 }
 
@@ -90,7 +100,7 @@ export function takePrefetchedCardDetails(
 ): Promise<CardReply> | undefined {
   if (!pending) return undefined;
   const path = cardDetailsPath(params);
-  if (pending.path !== path) {
+  if (pending.path !== path || Date.now() >= pending.expiresAt) {
     clearPrefetchedCardDetails();
     return undefined;
   }
@@ -102,7 +112,11 @@ export function takePrefetchedCardDetails(
     onAbort();
   } else {
     signal.addEventListener("abort", onAbort, { once: true });
-    void entry.promise.finally(() => signal.removeEventListener("abort", onAbort));
+    // Detach only on successful settlement; keep abort wired on failure so closing the failed modal
+    // aborts `entry.stop` and clears `lostByPath` in `request.ts`.
+    void entry.promise.then((reply) => {
+      if (reply.status !== "failed") signal.removeEventListener("abort", onAbort);
+    });
   }
   return entry.promise;
 }

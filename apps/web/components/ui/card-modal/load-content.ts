@@ -106,7 +106,13 @@ export function useModal({
   useEffect(() => {
     if (Modal) return;
     let closed = false;
+    let patienceExpired = false;
+    let recovered = false;
+
     const recover = async (gone: boolean) => {
+      if (recovered) return;
+      recovered = true;
+      clearTimeout(timer);
       // If the modal shell already loaded while the body chunk stalled, mount the shell so
       // `useContent` can take over body recovery and retry instead of stranding the SSR hero.
       if (modal) {
@@ -123,6 +129,12 @@ export function useModal({
       if (answers) location.reload();
       else setFailed(true);
     };
+
+    const timer = setTimeout(() => {
+      patienceExpired = true;
+      void recover(false);
+    }, PATIENCE);
+
     const load = async () => {
       const contentReady = waitForContent ? loadContent() : Promise.resolve();
       const loadedModal = await loadModal();
@@ -131,12 +143,17 @@ export function useModal({
         await recover(true);
         return;
       }
-      await contentReady;
-      if (closed) return;
+      // If patience already expired while the shell was delayed, hand off to the shell immediately
+      // instead of blocking indefinitely on a stalled body chunk.
+      if (!patienceExpired) {
+        await contentReady;
+        if (closed) return;
+      }
+      clearTimeout(timer);
       setModal(() => loadedModal);
     };
     void load();
-    const timer = setTimeout(() => void recover(false), PATIENCE);
+
     return () => {
       closed = true;
       clearTimeout(timer);

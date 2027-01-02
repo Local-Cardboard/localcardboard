@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { startTransition, use, useState } from "react";
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
@@ -462,4 +463,14 @@ it("deprioritizes hidden background grid tiles and deduplicates preconnect when 
   expect(html).not.toContain('loading="eager"');
   expect(html).not.toContain('media="(min-width:');
   expect(html.match(/loading="lazy" decoding="async" fetchPriority="low"/g)).toHaveLength(4);
+});
+
+it("stacks the SSR card hero above isolated result tile articles in CSS", () => {
+  const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  const ssrRule = /\[data-ssr-card\]\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(ssrRule).toContain("position: fixed");
+  const ssrZ = Number(/z-index:\s*(\d+)/.exec(ssrRule)?.[1] ?? "0");
+  const tileButtonRule = /\[data-tile-fallback\]\s+button\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const tileZ = Number(/z-index:\s*(\d+)/.exec(tileButtonRule)?.[1] ?? "0");
+  expect(ssrZ).toBeGreaterThan(tileZ);
 });

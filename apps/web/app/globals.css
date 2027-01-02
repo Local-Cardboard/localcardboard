@@ -93,6 +93,12 @@ article li a,
   z-index: 1;
 }
 
+/* Keep the SSR hero above result tiles (which create stacking contexts via isolation: isolate). */
+[data-ssr-card] {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+}
 /* Base UI manages focus, dismissal and positioning. */
 [data-backdrop],
 [data-viewport] {
@@ -174,13 +180,15 @@ article li a,
   overflow: auto;
   overscroll-behavior: contain;
 }
-[data-ssr-printing-slot] {
-  min-height: 24px;
+[data-ssr-mana] {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
 }
-@media (any-pointer: coarse) {
-  [data-ssr-printing-slot] {
-    min-height: 44px;
-  }
+[data-ssr-symbol] {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
 }
 /* A short panel still needs room to keep the tab list at the scrollport's top. */
 [data-card-tabs] {

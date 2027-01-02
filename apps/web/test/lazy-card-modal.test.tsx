@@ -178,12 +178,16 @@ it("moves focus into the offline fallback dialog, traps Tab, dismisses on Escape
   expect(Object.is(document.activeElement, tile)).toBe(true);
 });
 
-it("dismisses the SSR hero view once on Escape or backdrop click while CardModal is still loading", async () => {
+it("focuses Close in the SSR hero, traps Tab, dismisses once on Escape/backdrop, restores focus, and mirrors header/printing layout", async () => {
   modal.stalled = true;
   const { OpenCard } = await import("../app/open-card");
   const location = new URL("https://web.test/?card=bolt&printing=a");
   const replace = vi.fn();
-  const reply = found("a", ["a"], {
+  const reply = found("a", ["a", "b"], {
+    setCode: "fdc",
+    setName: "Foundations Commander",
+    collectorNumber: "163",
+    setSymbol: "/api/set-symbols/fdc.svg",
     images: [
       {
         face: 0,
@@ -196,10 +200,113 @@ it("dismisses the SSR hero view once on Escape or backdrop click while CardModal
       },
     ],
   });
+  let toggle!: (open: boolean) => void;
+  const { useState } = await import("react");
+  function Harness() {
+    const [open, setOpen] = useState(false);
+    toggle = setOpen;
+    return (
+      <>
+        <button type="button">Background control</button>
+        {open && (
+          <AppRouterContext value={{ replace } as never}>
+            <SearchParamsContext value={location.searchParams}>
+              <OpenCard
+                mode="live"
+                initialCard={{ card: "bolt", printing: "a", mode: "live", reply }}
+              />
+            </SearchParamsContext>
+          </AppRouterContext>
+        )}
+      </>
+    );
+  }
+  const drawn = await draw(<Harness />, {
+    location,
+    history: { state: null, back: vi.fn(), replaceState: vi.fn() },
+    fetch: () => new Promise(() => {}),
+  });
+  onTestFinished(drawn.close);
+
+  const bg = drawn.page
+    .all()
+    .find((node) => node.tagName === "BUTTON" && node.textContent === "Background control")!;
+  bg.focus();
+  expect(Object.is(document.activeElement, bg)).toBe(true);
+
+  toggle(true);
+  await drawn.wait();
+
+  const hero = drawn.page.all().find((node) => node.getAttribute("data-ssr-card") !== null)!;
+  expect(hero).toBeDefined();
+  const closeButton = hero
+    .all()
+    .find((node) => node.tagName === "BUTTON" && node.textContent === "Close")!;
+
+  // Focus moves from background control onto Close; mana cost & multi-printing button geometry are mirrored.
+  expect(Object.is(document.activeElement, closeButton)).toBe(true);
+  expect(hero.all().some((node) => node.getAttribute("data-ssr-mana") !== null)).toBe(true);
+  expect(hero.all().some((node) => node.getAttribute("data-ssr-symbol") !== null)).toBe(true);
+  const printingButton = hero
+    .all()
+    .find((node) => node.tagName === "BUTTON" && node.textContent.includes("2 printings"));
+  expect(printingButton).toBeDefined();
+
+  // Tab and Shift+Tab stay confined to Close instead of reaching background controls.
+  for (const shiftKey of [false, true]) {
+    const tab = Object.assign(new Event("keydown"), {
+      key: "Tab",
+      shiftKey,
+      preventDefault: vi.fn(),
+    });
+    dispatchEvent(tab);
+    expect(tab.preventDefault).toHaveBeenCalledOnce();
+    expect(Object.is(document.activeElement, closeButton)).toBe(true);
+  }
+
+  // Pressing Escape restores focus to the background control and dismisses once.
+  const esc = Object.assign(new Event("keydown"), { key: "Escape", preventDefault: vi.fn() });
+  dispatchEvent(esc);
+  expect(esc.preventDefault).toHaveBeenCalledOnce();
+  expect(replace).toHaveBeenCalledOnce();
+  expect(Object.is(document.activeElement, bg)).toBe(true);
+
+  // Clicking the viewport backdrop afterwards does not double-fire close.
+  const viewport = drawn.page.all().find((node) => node.getAttribute("data-viewport") !== null)!;
+  (viewport.props.onClick as unknown as (e: unknown) => void)({
+    target: viewport,
+    currentTarget: viewport,
+  });
+  expect(replace).toHaveBeenCalledOnce();
+});
+
+it("omits the mana cost slot and uses a plain div printing row for single-printing costless cards", async () => {
+  modal.stalled = true;
+  const { OpenCard } = await import("../app/open-card");
+  const location = new URL("https://web.test/?card=land&printing=a");
+  const reply = found("a", ["a"], {
+    setCode: "lea",
+    setName: "Alpha",
+    collectorNumber: "295",
+    images: [
+      {
+        face: 0,
+        name: "Mountain",
+        urls: {
+          thumb: "https://img.test/t/a",
+          grid: "https://img.test/g/a",
+          display: "https://img.test/d/a",
+        },
+      },
+    ],
+  });
+  reply.details.card.manaCost = "";
+  reply.details.faces = [];
+
   const drawn = await draw(
-    <AppRouterContext value={{ replace } as never}>
+    <AppRouterContext value={{ replace: vi.fn() } as never}>
       <SearchParamsContext value={location.searchParams}>
-        <OpenCard mode="live" initialCard={{ card: "bolt", printing: "a", mode: "live", reply }} />
+        <OpenCard mode="live" initialCard={{ card: "land", printing: "a", mode: "live", reply }} />
       </SearchParamsContext>
     </AppRouterContext>,
     {
@@ -210,19 +317,10 @@ it("dismisses the SSR hero view once on Escape or backdrop click while CardModal
   );
   onTestFinished(drawn.close);
 
-  expect(drawn.page.all().some((node) => node.getAttribute("data-ssr-card") !== null)).toBe(true);
-
-  // Pressing Escape while the SSR hero is on screen closes immediately (once).
-  const esc = Object.assign(new Event("keydown"), { key: "Escape", preventDefault: vi.fn() });
-  dispatchEvent(esc);
-  expect(esc.preventDefault).toHaveBeenCalledOnce();
-  expect(replace).toHaveBeenCalledOnce();
-
-  // Clicking the viewport backdrop afterwards does not double-fire close.
-  const viewport = drawn.page.all().find((node) => node.getAttribute("data-viewport") !== null)!;
-  (viewport.props.onClick as unknown as (e: unknown) => void)({
-    target: viewport,
-    currentTarget: viewport,
-  });
-  expect(replace).toHaveBeenCalledOnce();
+  const hero = drawn.page.all().find((node) => node.getAttribute("data-ssr-card") !== null)!;
+  expect(hero.all().some((node) => node.getAttribute("data-ssr-mana") !== null)).toBe(false);
+  expect(
+    hero.all().some((node) => node.tagName === "BUTTON" && node.textContent.includes("printings")),
+  ).toBe(false);
+  expect(hero.textContent).toContain("Alpha LEA 295");
 });

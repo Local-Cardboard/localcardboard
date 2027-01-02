@@ -486,6 +486,39 @@ it("drops stale, mismatched, settled, or pre-return /card-details prefetches cle
   vi.unstubAllGlobals();
 });
 
+it("expires an unconsumed settled /card-details prefetch after its TTL while keeping fresh ones", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  const { takePrefetchedCardDetails } = await import("../app/card-details/prefetch");
+  const fetchSpy = vi.fn(() =>
+    Promise.resolve({ ok: true, json: () => Promise.resolve(found("a", ["a"])) }),
+  );
+  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
+  vi.stubGlobal("fetch", fetchSpy);
+
+  // Fresh settled prefetch (< 10 s) is consumed normally.
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  await vi.advanceTimersByTimeAsync(100);
+  const fresh = takePrefetchedCardDetails(
+    { card: "bolt", mode: "live", printing: "a" },
+    new AbortController().signal,
+  );
+  expect(fresh).toBeDefined();
+  expect(await fresh).toMatchObject({ status: "found" });
+
+  // A 60-second-old settled prefetch is expired and ignored.
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  await vi.advanceTimersByTimeAsync(60_000);
+  const stale = takePrefetchedCardDetails(
+    { card: "bolt", mode: "live", printing: "a" },
+    new AbortController().signal,
+  );
+  expect(stale).toBeUndefined();
+});
+
 it("asks for the sample contacts when it shows sample cards", async () => {
   const page = await openCardOnce("/?card=bolt&printing=a&mode=mock");
   expect(page.contacts).toHaveLength(1);

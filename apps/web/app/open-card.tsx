@@ -311,34 +311,71 @@ function useCardDetails(
 
 /**
  * SSR hero view for a shared card link so the browser paints the card image immediately before
- * Base UI's client portal mounts. Uses the same modal geometry for a zero-shift atomic handoff.
+ * Base UI's client portal mounts. Mirrors `<CardModal>`'s header, mana cost, and printing row
+ * geometry for a zero-shift atomic handoff, and confines keyboard focus while mounted on client.
  */
 function InitialCardHero({ details, onClose }: { details: CardDetails; onClose?: () => void }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const dismissed = useRef(false);
-  const closeEvent = useEffectEvent(() => {
-    if (dismissed.current || !onClose) return;
-    dismissed.current = true;
-    onClose();
-  });
 
-  useEffect(() => {
-    if (!onClose) return;
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      closeEvent();
-    };
-    addEventListener("keydown", onKeyDown);
-    return () => removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-
-  const front = details.printing.images[0];
-  if (!front) return null;
   const dismiss = () => {
     if (dismissed.current || !onClose) return;
     dismissed.current = true;
+    const previous = previousFocusRef.current;
+    if (previous && previous.isConnected !== false) previous.focus();
     onClose();
   };
+  const dismissEvent = useEffectEvent(dismiss);
+  const hasClose = Boolean(onClose);
+
+  useEffect(() => {
+    if (!hasClose) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeRef.current?.focus();
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        dismissEvent();
+        return;
+      }
+      if (event.key === "Tab") {
+        event.preventDefault();
+        closeRef.current?.focus();
+      }
+    };
+    addEventListener("keydown", onKeyDown);
+    return () => removeEventListener("keydown", onKeyDown);
+  }, [hasClose]);
+
+  const front = details.printing.images[0];
+  if (!front) return null;
+
+  const [frontFace] = details.faces;
+  const cost =
+    frontFace && details.printing.images.length > 1
+      ? frontFace.manaCost
+      : details.card.manaCost || frontFace?.manaCost;
+  const manaGlyphs = cost ? (cost.match(/\{[^}]+\}/g) ?? [cost]) : [];
+
+  const own = summarize(details);
+  const hasOwn = details.printings.some(({ scryfallId }) => scryfallId === own.scryfallId);
+  const printingCount = hasOwn ? details.printings.length : details.printings.length + 1;
+  const multiPrinting = printingCount > 1 || details.nextCursor !== null;
+  const setLabel = details.printing.setName ?? details.printing.setCode.toUpperCase();
+  const printingText = (
+    <>
+      {details.printing.setSymbol && <span data-ssr-symbol="" aria-hidden="true" />}
+      <span>
+        <span>{setLabel} </span>
+        <span>
+          {details.printing.setCode.toUpperCase()} {details.printing.collectorNumber}
+        </span>
+      </span>
+    </>
+  );
+
   return (
     <div data-ssr-card="">
       <div data-backdrop="" />
@@ -352,15 +389,33 @@ function InitialCardHero({ details, onClose }: { details: CardDetails; onClose?:
           <header>
             <div>
               <h2>{details.card.name}</h2>
+              {manaGlyphs.length > 0 && (
+                <p aria-hidden="true">
+                  {manaGlyphs.map((_, index) => (
+                    <span key={index} data-ssr-mana="" />
+                  ))}
+                </p>
+              )}
             </div>
-            <button type="button" onClick={dismiss}>
+            <button type="button" disabled aria-hidden="true">
+              Copy
+            </button>
+            <button ref={closeRef} type="button" onClick={dismiss}>
               Close
             </button>
           </header>
           <div data-card-body="">
-            <div data-ssr-printing-slot="" aria-hidden="true">
-              &nbsp;
-            </div>
+            {multiPrinting ? (
+              <button type="button" disabled aria-hidden="true">
+                {printingText}{" "}
+                <span>
+                  {printingCount}
+                  {details.nextCursor !== null ? "+" : ""} printings
+                </span>
+              </button>
+            ) : (
+              <div aria-hidden="true">{printingText}</div>
+            )}
             <span data-picture="">
               <img
                 src={front.urls.display}
