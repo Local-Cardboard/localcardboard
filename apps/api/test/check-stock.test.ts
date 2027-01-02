@@ -1186,6 +1186,38 @@ describe("records without an ID", () => {
   };
 
   it.each([
+    ["a complete line", Buffer.from([0xff, 0x0a])],
+    ["an unfinished character", Buffer.from([0xe2, 0x82])],
+  ] as const)("preserves invalid UTF-8 in %s when appending a miss", async (_, damaged) => {
+    writeFileSync(history(), damaged);
+    await expect(misses(T)).rejects.toThrow(/^line 1 of the stock alerts is not a valid record$/);
+    const after = readFileSync(history());
+    const prefix = damaged.at(-1) === 0x0a ? damaged : Buffer.concat([damaged, Buffer.from("\n")]);
+    expect(after.subarray(0, prefix.length)).toEqual(prefix);
+    expect(JSON.parse(after.toString("utf8", prefix.length))).toMatchObject({
+      event: "alert",
+      issue: "missed",
+      due: "2026-11-01",
+    });
+
+    // A later check must see the valid record past the damage and leave it alone.
+    await misses(plus(300_000));
+    expect(readFileSync(history())).toEqual(after);
+  });
+
+  it("rejects invalid UTF-8 in an ID before sending or closing the alert", async () => {
+    const damaged = Buffer.from(text(alert(T, { id: "bad-id" })));
+    damaged[damaged.indexOf("bad-id")] = 0xff;
+    writeFileSync(history(), damaged);
+    expect(await send(1)).toEqual({ good: false, heard: [] });
+    expect(existsSync(progress())).toBe(false);
+    await expect(heals(plus(300_000))).rejects.toThrow(
+      /^line 1 of the stock alerts is not a valid record$/,
+    );
+    expect(readFileSync(history())).toEqual(damaged);
+  });
+
+  it.each([
     ["no file", undefined],
     ["nothing", ""],
     ["blank lines", " \n\n\t\n"],

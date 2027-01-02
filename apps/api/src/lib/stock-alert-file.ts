@@ -184,12 +184,21 @@ interface Line {
   trouble?: Trouble;
 }
 
-function readLines(history: string) {
+function readLines(history: Buffer) {
+  // Replacing invalid bytes inside a JSON string can silently change an alert's ID.
+  // Decode one line at a time so a bad record doesn't hide the ones after it.
+  const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const lines: Line[] = [];
-  for (const [n, text] of history.split("\n").entries()) {
-    if (!text.trim()) continue;
-    const line: Line = { number: n + 1 };
+  let start = 0;
+  for (let number = 1; start < history.length; number++) {
+    const newline = history.indexOf("\n", start);
+    const end = newline < 0 ? history.length : newline;
+    const bytes = history.subarray(start, end);
+    start = end + 1;
+    const line: Line = { number };
     try {
+      const text = utf8.decode(bytes);
+      if (!text.trim()) continue;
       line.stored = stockAlertRecord.parse(JSON.parse(text));
     } catch {
       line.trouble = "invalid";
@@ -409,7 +418,7 @@ export interface StockHistory {
 // - The check goes on with every other record and then fails, unless a good record followed a line
 //   that is only damaged. The sender stops at the line. Nothing is repaired or made up.
 export function resolveStockHistory(
-  history: string,
+  history: Buffer,
   readProgress: () => StockAlertProgress | "unreadable" | undefined,
 ): StockHistory {
   const lines = readLines(history);
@@ -530,8 +539,8 @@ export function resolveStockHistory(
 }
 
 // Survives a power cut: the old file or the new one, and never the old one again once this returns.
-export function replaceFile(path: string, text: string) {
-  writeFileSync(path + ".next", text, { mode: 0o600, flush: true });
+export function replaceFile(path: string, contents: string | Buffer) {
+  writeFileSync(path + ".next", contents, { mode: 0o600, flush: true });
   renameSync(path + ".next", path);
   const directory = openSync(dirname(path), "r");
   try {

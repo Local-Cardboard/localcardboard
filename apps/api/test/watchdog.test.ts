@@ -1712,18 +1712,22 @@ describe("watchdog checks", () => {
     expect(received).toHaveLength(7);
   });
 
-  it("detects middle-line corruption in stock alert files without quoting raw contents and auto-resolves on repair", async () => {
+  it.each(["JSON", "UTF-8"])("reports damaged %s in a stock alert file", async (kind) => {
     const slug = "test-downtown";
     const jsonlPath = join(stockDir, `${slug}.jsonl`);
     const sentPath = join(stockDir, `${slug}.sent.json`);
     const canary = "CORRUPT_RAW_LINE_DO_NOT_QUOTE";
 
-    const corruptContent =
+    const corruptContent = Buffer.from(
       [
         stockRecord(slug, "alert", "2026-11-01T12:01:00.000Z", { id: "a-1" }),
-        `{broken ${canary}`,
+        kind === "JSON"
+          ? `{broken ${canary}`
+          : stockRecord(slug, "alert", "2026-11-01T12:03:00.000Z", { id: `x${canary}` }),
         stockRecord(slug, "recovery", "2026-11-01T12:06:00.000Z", { id: "r-1", closes: "a-1" }),
-      ].join("\n") + "\n";
+      ].join("\n") + "\n",
+    );
+    if (kind === "UTF-8") corruptContent[corruptContent.indexOf(canary) - 1] = 0xff;
     writeFileSync(jsonlPath, corruptContent);
     writeFileSync(
       sentPath,
@@ -1750,7 +1754,7 @@ describe("watchdog checks", () => {
     });
 
     expect(readdirSync(stockDir).toSorted()).toEqual(beforeFiles);
-    expect(readFileSync(jsonlPath, "utf8")).toBe(corruptContent);
+    expect(readFileSync(jsonlPath)).toEqual(corruptContent);
 
     expect(first.activeAlerts.map((a) => a.alert_uid)).toContain(`ops:stock-file:${slug}`);
     const fileNotice = received.find((n) => n.alert_uid === `ops:stock-file:${slug}`);
