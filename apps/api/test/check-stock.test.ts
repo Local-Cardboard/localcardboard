@@ -1445,12 +1445,79 @@ describe("records without an ID", () => {
     expect(await send(4)).toEqual({ good: true, heard: ["+" + plus(2), "-" + plus(2)] });
   });
 
-  it("delivers an older version's new alert after a repaired recovery", async () => {
+  // Leave the last opening and the checker's recovery, then roll back to a writer
+  // that gives new records no IDs. All times before the rollback are distinct.
+  const repaired = async () => {
     write("{", alert(), recovery(plus(1)), alert(plus(2)));
     await heals("2026-11-01T12:06:00Z");
-    const lines = readFileSync(history(), "utf8").split("\n");
+    const left = readFileSync(history(), "utf8").split("\n").slice(3).join("\n");
+    writeFileSync(history(), left);
+    return left;
+  };
+
+  it("keeps a new alert's ID through a second cleanup after repair", async () => {
+    const left = await repaired();
+    const later = alert(T, { due: "2026-11-02" });
+    writeFileSync(history(), left + text(...pairs(1), later));
+    expect(await send(4)).toEqual({
+      good: true,
+      heard: ["+" + plus(2), "-" + plus(2), "+" + plus(3), "-" + plus(3)],
+    });
+    writeFileSync(history(), left + text(later));
+    expect(await send(2)).toEqual({ good: true, heard: ["+" + plus(5)] });
+  });
+
+  it("does not bind a recovery across new damage after repair", async () => {
+    const left = await repaired();
     const later = plus(600_000);
-    writeFileSync(history(), lines.slice(3).join("\n") + text(alert(later)));
+    const damaged = left + text("{", alert(later));
+    writeFileSync(history(), damaged);
+    await expect(heals(plus(900_000))).rejects.toThrow("can't be told");
+    expect(readFileSync(history(), "utf8")).toBe(damaged);
+
+    const restored = alert(later, { due: "2026-11-02" });
+    writeFileSync(history(), left + text(restored, alert(later)));
+    const closed = await adds(() => heals(plus(900_000)));
+    expect(closed.map(({ closes }) => closes)).toEqual([later, plus(1, later)]);
+  });
+
+  it("reports an accepted rollback ID that overlaps a deleted pair after repair", async () => {
+    const left = await repaired();
+    await send(2);
+    writeFileSync(history(), left + text(alert()));
+    const heard: string[] = [];
+    sendAsEarlier(directory, downtown, (_, id) => heard.push(id));
+    expect(heard).toEqual([T]);
+    expect(await send(2)).toEqual({ good: false, heard: [] });
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("can't be told"));
+  });
+
+  it("sends a named recovery past damage after the surviving alert", async () => {
+    write("{", ...pairs(1), alert(), "{");
+    await expect(heals(plus(300_000))).rejects.toThrow("line 5");
+    writeFileSync(history(), readFileSync(history(), "utf8").split("\n").slice(3).join("\n"));
+    save({ sent: [plus(2)] });
+    expect(await send(2)).toEqual({ good: false, heard: ["-" + plus(2)] });
+  });
+
+  it("reports shifted rollback IDs when a copy used a time slot after repair", async () => {
+    const left = await repaired();
+    await send(2);
+    const later = plus(600_000);
+    const copy = alert(later, { id: "copy", copy: true });
+    const next = alert(later, { due: "2026-11-02" });
+    writeFileSync(history(), left + text(copy, alert(later), recovery(plus(700_000)), next));
+    const heard: string[] = [];
+    for (let i = 0; i < 3; i++) sendAsEarlier(directory, downtown, (_, id) => heard.push(id));
+    expect(heard).toEqual(["copy", plus(1, later), plus(1, later)]);
+    expect(await send(2)).toEqual({ good: false, heard: [] });
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("can't be told"));
+  });
+
+  it("delivers an older version's new alert after a repaired recovery", async () => {
+    const left = await repaired();
+    const later = plus(600_000);
+    writeFileSync(history(), left + text(alert(later)));
     expect(await send(5)).toEqual({
       good: true,
       heard: ["+" + plus(2), "-" + plus(2), "+" + later],
