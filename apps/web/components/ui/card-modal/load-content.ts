@@ -2,10 +2,37 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
+import type { CardModal as CardModalComponent } from "../card-modal";
 import type { CardModalProps } from "./context";
+
+type ModalComponent = typeof CardModalComponent;
+
+let modal: ModalComponent | undefined;
+let modalPending: Promise<ModalComponent | undefined> | undefined;
 
 let content: typeof import("./content").Content | undefined;
 let pending: Promise<void> | undefined;
+
+/**
+ * Starts loading the card modal shell once. Shared by hover warming, tile clicks, and `<OpenCard>`
+ * so Turbopack emits one `CardModal` chunk and concurrent callers share one in-flight import.
+ */
+export const loadModal = (): Promise<ModalComponent | undefined> => {
+  if (modal) return Promise.resolve(modal);
+  if (modalPending) return modalPending;
+  modalPending = import("../card-modal")
+    .then(
+      (code) => {
+        modal = code.CardModal;
+        return modal;
+      },
+      () => undefined,
+    )
+    .finally(() => {
+      modalPending = undefined;
+    });
+  return modalPending;
+};
 
 /**
  * Starts loading the card modal's body on user intent, without competing with initial images.
@@ -33,7 +60,13 @@ export const loadContent = () => {
  */
 export const ContentAhead = dynamic(
   () => {
-    void import("./content").catch(() => {});
+    void loadModal();
+    void import("./content").then(
+      (code) => {
+        content = code.Content;
+      },
+      () => {},
+    );
     // Never wait for the code here. React would hold every tap back until it came.
     return Promise.resolve(() => null);
   },
@@ -47,9 +80,65 @@ const pageAnswers = () =>
     () => false,
   );
 const reloaded = () =>
+  typeof performance !== "undefined" &&
   performance
     .getEntriesByType("navigation")
     .some((entry) => (entry as PerformanceNavigationTiming).type === "reload");
+
+/**
+ * Loads the card modal shell without suspending `<Opened>`, so `/card-details` runs in parallel
+ * and offline chunk failures fall back cleanly instead of throwing to the page error boundary.
+ */
+export function useModal({
+  hydrated,
+  waitForContent,
+}: {
+  hydrated: boolean;
+  waitForContent: boolean;
+}) {
+  const canUseSync = hydrated && (!waitForContent || content !== undefined);
+  const [Modal, setModal] = useState<ModalComponent | undefined>(() =>
+    canUseSync ? modal : undefined,
+  );
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (Modal) return;
+    let closed = false;
+    const recover = async (gone: boolean) => {
+      const reload = attempt > 0 || (gone && !reloaded());
+      const answers = reload && (await pageAnswers());
+      if (closed || modal) return;
+      if (answers) location.reload();
+      else setFailed(true);
+    };
+    const load = async () => {
+      const [loadedModal] = await Promise.all([
+        loadModal(),
+        waitForContent ? loadContent() : Promise.resolve(),
+      ]);
+      if (closed) return;
+      if (loadedModal) setModal(() => loadedModal);
+      else await recover(true);
+    };
+    void load();
+    const timer = setTimeout(() => void recover(false), PATIENCE);
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+    };
+  }, [Modal, waitForContent, attempt]);
+
+  return {
+    Modal,
+    failed,
+    retry: () => {
+      setFailed(false);
+      setAttempt((count) => count + 1);
+    },
+  };
+}
 
 /** The code for a card that is here, and what the modal shows if only that code didn't load. */
 export function useContent(given: CardModalProps) {

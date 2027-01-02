@@ -160,6 +160,14 @@ article li a,
   overflow: auto;
   overscroll-behavior: contain;
 }
+[data-ssr-printing-slot] {
+  min-height: 24px;
+}
+@media (any-pointer: coarse) {
+  [data-ssr-printing-slot] {
+    min-height: 44px;
+  }
+}
 /* A short panel still needs room to keep the tab list at the scrollport's top. */
 [data-card-tabs] {
   min-height: 100%;

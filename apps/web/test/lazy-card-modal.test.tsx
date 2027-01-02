@@ -66,3 +66,29 @@ it("reloads once when a stale deploy removed the CardModal chunk", async () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 });
+
+it("shows an offline fallback instead of crashing when CardModal fails to load offline, and recovers on retry", async () => {
+  modal.here = false;
+  const reload = vi.fn<() => void>();
+  const drawn = await mount("?card=bolt", {
+    location: Object.assign(new URL("https://web.test/?card=bolt"), { reload }),
+    performance: { getEntriesByType: () => [{ type: "navigate" }] },
+    fetch: () => Promise.reject(new Error("Offline")),
+  });
+  await vi.waitFor(async () => {
+    await drawn.wait();
+    expect(drawn.page.textContent).toContain("This card didn’t load");
+  });
+  expect(reload).not.toHaveBeenCalled();
+
+  modal.here = true;
+  const tryAgain = drawn.page
+    .all()
+    .find((node) => node.tagName === "BUTTON" && node.textContent === "Try again")!;
+  tryAgain.props.onClick!();
+  await vi.waitFor(async () => {
+    await drawn.wait();
+    expect(drawn.page.textContent).toBe("card modal");
+  });
+  expect(reload).not.toHaveBeenCalled();
+});

@@ -2,6 +2,7 @@ import type { CardFound } from "@localcardboard/contracts";
 import { NextRequest } from "next/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CardReply } from "../app/card-details/load";
+import { prefetchCardDetails } from "../app/card-details/prefetch";
 import { askApi } from "./ask-api";
 import { found, gone, matchList, openCard, openCardOnce } from "./tiny-browser";
 
@@ -89,20 +90,35 @@ describe("a card opened from a link", () => {
 });
 
 describe("the printing a player chose", () => {
-  // Result tiles link to a printing, so a wait there would slow down every card opened.
-  it("is asked for at once when a card opens, and once the player stops when they step", async () => {
+  // Opening a card, clicking a printing, and retrying ask right away; only rapid steps debounce.
+  it("is asked for at once on open, click, and retry, and debounced during rapid stepping", async () => {
     const page = await openCard("/?card=bolt&printing=a");
     onTestFinished(page.close);
-    await page.wait(40);
+    await page.wait();
     expect(page.asked.map(({ printing }) => printing)).toEqual(["a"]);
     page.asked[0]!.answer(found("a", ["a", "b", "c", "d"]));
     await page.wait();
-    for (const id of ["b", "c", "d"]) {
-      page.shown().onPrintingChange(id);
+
+    // First click asks immediately without an 80 ms wait.
+    page.shown().onPrintingChange("b");
+    await page.wait();
+    expect(page.asked.map(({ printing }) => printing)).toEqual(["a", "b"]);
+
+    // Rapid steps within 80 ms abort b, skip c, and ask only for d once stepping stops.
+    for (const id of ["c", "d"]) {
       await page.wait(40);
+      page.shown().onPrintingChange(id);
     }
+    expect(page.asked[1]!.over).toBe(true);
     await page.wait(80);
-    expect(page.asked.map(({ printing }) => printing)).toEqual(["a", "d"]);
+    expect(page.asked.map(({ printing }) => printing)).toEqual(["a", "b", "d"]);
+
+    // Clicking "Try again" asks immediately without waiting 80 ms.
+    page.asked[2]!.drop();
+    await page.wait();
+    page.shown().onRetry();
+    await page.wait();
+    expect(page.asked.map(({ printing }) => printing)).toEqual(["a", "b", "d", "d"]);
   });
 
   // React stops the last request only after it has drawn the new choice.
@@ -388,6 +404,46 @@ it("shows SSR-loaded initial card details and contacts immediately with no clien
     printing: "a",
     contacts: initialContacts,
   });
+});
+
+it("reuses a /card-details prefetch started on tile click without fetching twice, and aborts it on close", async () => {
+  let aborted = false;
+  let resolveFetch!: (reply: CardReply) => void;
+  const fetchSpy = vi.fn((_input: string, init?: { signal?: AbortSignal }) => {
+    init?.signal?.addEventListener("abort", () => {
+      aborted = true;
+    });
+    return new Promise((resolve) => {
+      resolveFetch = (reply) => resolve({ ok: true, json: () => Promise.resolve(reply) });
+    });
+  });
+  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
+  vi.stubGlobal("fetch", fetchSpy);
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  expect(fetchSpy.mock.calls[0]![0]).toBe("/card-details?card=bolt&mode=live&printing=a");
+  vi.unstubAllGlobals();
+
+  const page = await openCard("/?card=bolt&printing=a");
+  await page.wait();
+  // OpenCard consumed the in-flight prefetch instead of starting a second /card-details request.
+  expect(page.asked).toHaveLength(0);
+  resolveFetch(found("a", ["a", "b"]));
+  await page.wait();
+  expect(page.shown()).toMatchObject({ status: "ready", printing: "a" });
+  expect(aborted).toBe(false);
+  await page.close();
+
+  // Closing while a consumed prefetch is still in flight aborts it.
+  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
+  vi.stubGlobal("fetch", fetchSpy);
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=b");
+  vi.unstubAllGlobals();
+  const second = await openCard("/?card=bolt&printing=b");
+  await second.wait();
+  expect(second.asked).toHaveLength(0);
+  await second.close();
+  expect(aborted).toBe(true);
 });
 
 it("asks for the sample contacts when it shows sample cards", async () => {

@@ -1,39 +1,14 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { shownCardName } from "../components/ui/card-modal/card-link";
 import type { CardDetails, ModalPrinting, ShopContact } from "../components/ui/card-modal/context";
+import { useModal } from "../components/ui/card-modal/load-content";
 import { SearchBar } from "../components/ui/search-bar";
 import type { CardReply } from "./card-details/load";
+import { askCardDetails, takePrefetchedCardDetails } from "./card-details/prefetch";
 import { request, requestAgain, useReturns } from "./request";
-
-const CardModal = dynamic(() =>
-  import("../components/ui/card-modal").then(
-    (code) => code.CardModal,
-    async (error: unknown) => {
-      // After a new version of the site, the old chunk is gone. Reload once if the page answers.
-      const reloaded =
-        typeof performance !== "undefined" &&
-        performance
-          .getEntriesByType("navigation")
-          .some((entry) => (entry as PerformanceNavigationTiming).type === "reload");
-      if (
-        typeof window !== "undefined" &&
-        !reloaded &&
-        (await fetch(location.href, { method: "HEAD", signal: AbortSignal.timeout(10_000) }).then(
-          ({ ok }) => ok,
-          () => false,
-        ))
-      ) {
-        location.reload();
-        return () => null;
-      }
-      throw error;
-    },
-  ),
-);
 
 type Mode = "live" | "mock";
 type Contacts = Record<string, ShopContact>;
@@ -44,16 +19,6 @@ export type InitialCard = {
   mode: Mode;
   reply: Exclude<CardReply, { status: "failed" }>;
 };
-
-async function ask(params: Record<string, string>, signal?: AbortSignal): Promise<CardReply> {
-  try {
-    const reply = await request<CardReply>(`/card-details?${new URLSearchParams(params)}`, signal);
-    if (reply) return reply;
-  } catch {
-    // Also when the player moved on, and then nobody reads this.
-  }
-  return { status: "failed" };
-}
 
 const summarize = ({ printing, shops }: CardDetails): ModalPrinting => ({
   scryfallId: printing.scryfallId,
@@ -155,6 +120,8 @@ function useCardDetails(
   const paging = useRef(false);
   const moreStop = useRef<AbortController>(undefined);
   const asking = useRef<AbortController>(undefined);
+  const stepCooldown = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const stepDelay = useRef(0);
   /** Printings that loaded since the player last came back to the page. */
   const fresh = useRef(new Set<string>(initialDetails ? [initialDetails.printing.scryfallId] : []));
 
@@ -163,7 +130,7 @@ function useCardDetails(
 
   /** Asks for one printing's own details, without the list. */
   const askOne = (id: string, signal: AbortSignal) =>
-    ask({ card, mode, printing: id, size: "1" }, signal);
+    askCardDetails({ card, mode, printing: id, size: "1" }, signal);
   const keep = (details: CardDetails) => {
     const id = details.printing.scryfallId;
     setFound((old) => new Map(old).set(id, details));
@@ -182,7 +149,9 @@ function useCardDetails(
   const load = useEffectEvent(async (signal: AbortSignal) => {
     // Once the list is here, another printing needs only its own details.
     const listed = printings.length > 0;
-    const reply = await (listed && printing ? askOne(printing, signal) : ask(params, signal));
+    const reply = await (listed && printing
+      ? askOne(printing, signal)
+      : (takePrefetchedCardDetails(params, signal) ?? askCardDetails(params, signal)));
     if (signal.aborted) return;
     if (reply.status !== "found") {
       if (reply.status === "gone") {
@@ -212,8 +181,14 @@ function useCardDetails(
     if (loaded || resolvedInitial) return;
     const stop = new AbortController();
     asking.current = stop;
+    const delay = stepDelay.current;
+    stepDelay.current = 0;
+    if (delay === 0) {
+      void load(stop.signal);
+      return () => stop.abort();
+    }
     // Stepping quickly passes several printings. Ask only for the one it stops on.
-    const timer = setTimeout(() => void load(stop.signal), attempt === 0 ? 0 : 80);
+    const timer = setTimeout(() => void load(stop.signal), delay);
     return () => {
       clearTimeout(timer);
       stop.abort();
@@ -259,11 +234,26 @@ function useCardDetails(
     };
   }, [returns, printing, loaded]);
 
-  useEffect(() => () => moreStop.current?.abort(), []);
+  useEffect(
+    () => () => {
+      moreStop.current?.abort();
+      clearTimeout(stepCooldown.current);
+    },
+    [],
+  );
 
-  const choose = (id: string | undefined) => {
+  const choose = (id: string | undefined, immediate = false) => {
     // The last request's reply could still arrive before React draws this choice, and undo it.
     asking.current?.abort();
+    // Ask immediately on the first click or "Try again"; debounce only rapid consecutive steps.
+    const rapid = !immediate && stepCooldown.current !== undefined;
+    clearTimeout(stepCooldown.current);
+    stepCooldown.current = immediate
+      ? undefined
+      : setTimeout(() => {
+          stepCooldown.current = undefined;
+        }, 80);
+    stepDelay.current = rapid ? 80 : 0;
     setProblem(undefined);
     setPrinting(id);
     // Asks again even when this printing was already the chosen one.
@@ -278,7 +268,7 @@ function useCardDetails(
     const stop = new AbortController();
     moreStop.current = stop;
     // Leaves out the chosen printing: if an import removed it, the API would refuse the page.
-    const reply = await ask({ card, mode, cursor }, stop.signal);
+    const reply = await askCardDetails({ card, mode, cursor }, stop.signal);
     paging.current = false;
     if (moreStop.current === stop) moreStop.current = undefined;
     if (stop.signal.aborted) return;
@@ -300,21 +290,98 @@ function useCardDetails(
     status: loaded ? ("ready" as const) : (problem?.status ?? ("loading" as const)),
     message: problem?.status === "failed" ? problem.message : undefined,
     name: problem?.status === "gone" ? problem.name : undefined,
-    choose,
-    retry: () => choose(printing),
+    choose: (id: string) => choose(id),
+    retry: () => choose(printing, true),
   };
+}
+
+/**
+ * SSR hero view for a shared card link so the browser paints the card image immediately before
+ * Base UI's client portal mounts. Uses the same modal geometry for a zero-shift atomic handoff.
+ */
+function InitialCardHero({ details, onClose }: { details: CardDetails; onClose?: () => void }) {
+  const front = details.printing.images[0];
+  if (!front) return null;
+  return (
+    <div data-ssr-card="">
+      <div data-backdrop="" />
+      <div data-viewport="">
+        <div role="dialog" aria-modal="true" aria-label={details.card.name} data-card-ready="">
+          <header>
+            <div>
+              <h2>{details.card.name}</h2>
+            </div>
+            <button type="button" onClick={onClose}>
+              Close
+            </button>
+          </header>
+          <div data-card-body="">
+            <div data-ssr-printing-slot="" aria-hidden="true">
+              &nbsp;
+            </div>
+            <span data-picture="">
+              <img
+                src={front.urls.display}
+                fetchPriority="high"
+                alt={front.name}
+                draggable={false}
+              />
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Shown if the modal shell chunk itself couldn't load offline, avoiding a page error boundary. */
+function OfflineModalFallback({
+  name,
+  onRetry,
+  onClose,
+}: {
+  name?: string;
+  onRetry: () => void;
+  onClose: () => void;
+}) {
+  const title = name ? `${name} didn’t load` : "This card didn’t load";
+  return (
+    <>
+      <div data-backdrop="" />
+      <div data-viewport="">
+        <div role="dialog" aria-modal="true" aria-label={title}>
+          <header>
+            <div>
+              <h2>{title}</h2>
+            </div>
+            <button type="button" onClick={onClose}>
+              Close
+            </button>
+          </header>
+          <div>
+            <p>The connection may have dropped. Your search is still here.</p>
+            <button type="button" onClick={onRetry}>
+              Try again
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
 }
 
 function Opened({
   card,
   name,
   mode,
+  hydrated,
   initialCard,
   initialContacts,
 }: {
   card: string;
   name?: string;
   mode: Mode;
+  hydrated: boolean;
   initialCard?: InitialCard;
   initialContacts?: Contacts;
 }) {
@@ -328,6 +395,14 @@ function Opened({
     initialCard.mode === mode
       ? initialCard
       : undefined;
+  const initialDetails =
+    matchingInitial?.reply.status === "found" ? matchingInitial.reply.details : undefined;
+  const hasSsrHero = Boolean(initialDetails?.printing.images[0]?.urls.display);
+  const {
+    Modal,
+    failed: modalFailed,
+    retry: retryModal,
+  } = useModal({ hydrated, waitForContent: hasSsrHero });
   const returns = useReturns();
   const { choose, retry, ...shown } = useCardDetails(card, first, mode, returns, matchingInitial);
   /** The result tile that opened this card, if one did. */
@@ -395,8 +470,30 @@ function Opened({
     router.replace(`/?${next}`, { scroll: false });
   };
 
+  if (!Modal) {
+    if (modalFailed) {
+      return (
+        <OfflineModalFallback
+          name={shown.name ?? name}
+          onRetry={() => {
+            retryModal();
+            retry();
+          }}
+          onClose={close}
+        />
+      );
+    }
+    if (hasSsrHero && initialDetails) {
+      return <InitialCardHero details={initialDetails} onClose={close} />;
+    }
+    const preloadPicture = shown.details?.printing.images[0]?.urls.display;
+    return preloadPicture ? (
+      <link rel="preload" as="image" href={preloadPicture} fetchPriority="high" />
+    ) : null;
+  }
+
   return (
-    <CardModal
+    <Modal
       {...shown}
       name={shown.name ?? name}
       picture={printing === tile.printing ? tile.picture : undefined}
@@ -423,12 +520,22 @@ export function OpenCard({
   initialContacts?: Contacts;
 }) {
   // Null when the page renders outside Next, as in tests.
-  const card = (useSearchParams() as URLSearchParams | null)?.get("card");
+  const searchParams = useSearchParams() as URLSearchParams | null;
+  const card = searchParams?.get("card");
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
   // Once the initial card closes, never reuse its SSR snapshot if the player opens it again later.
   const [freshInitial, setFreshInitial] = useState(true);
   useEffect(() => {
     if (!card && freshInitial) setFreshInitial(false);
   }, [card, freshInitial]);
+  if (!searchParams) {
+    return initialCard?.reply.status === "found" ? (
+      <InitialCardHero details={initialCard.reply.details} />
+    ) : null;
+  }
   if (!card) return null;
   const name = shownCardName(card) ?? (initialCard?.card === card ? initialName : undefined);
   return (
@@ -437,6 +544,7 @@ export function OpenCard({
       card={card}
       name={name}
       mode={mode}
+      hydrated={hydrated}
       initialCard={freshInitial ? initialCard : undefined}
       initialContacts={freshInitial ? initialContacts : undefined}
     />
