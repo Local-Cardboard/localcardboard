@@ -2,7 +2,6 @@ export class RequestLine {
   private active = 0;
   private readonly waiting = new Map<(admit: boolean) => void, number>();
   private lastCame = -Infinity;
-  private readonly progressListeners = new Set<() => void>();
 
   private stalled?: ReturnType<typeof setTimeout>;
 
@@ -13,17 +12,6 @@ export class RequestLine {
 
   get idle() {
     return this.active === 0 && this.waiting.size === 0;
-  }
-
-  get waitingCount() {
-    return this.waiting.size;
-  }
-
-  onProgress(listener: () => void): () => void {
-    this.progressListeners.add(listener);
-    return () => {
-      this.progressListeners.delete(listener);
-    };
   }
 
   full(limit: number) {
@@ -54,7 +42,7 @@ export class RequestLine {
       const cancel = () => finish(false);
       const timer = setTimeout(cancel, left);
       const finish = (admit: boolean) => {
-        const removed = this.waiting.delete(finish);
+        this.waiting.delete(finish);
         if (!this.waiting.size) {
           clearTimeout(this.stalled);
           this.lastCame = -Infinity;
@@ -63,7 +51,6 @@ export class RequestLine {
         signal.removeEventListener("abort", cancel);
         const ready = admit && performance.now() < until;
         if (ready) this.active++;
-        if (removed && !admit) this.notifyProgress();
         resolve(ready);
       };
       signal.addEventListener("abort", cancel, { once: true });
@@ -87,12 +74,6 @@ export class RequestLine {
       wake(true);
     }
     this.watchProgress();
-    this.notifyProgress();
-  }
-
-  private notifyProgress() {
-    if (!this.progressListeners.size) return;
-    for (const listener of [...this.progressListeners]) listener();
   }
 
   private watchProgress() {

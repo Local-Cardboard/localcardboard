@@ -1,8 +1,10 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { answerOrRefuse } from "@/app/api/daemon-failure";
 import { AbortedError, type Db } from "@/db/query";
 import * as responseCache from "@/db/response-cache";
+import { DaemonUnavailable } from "@/db/search/daemon-client";
 import * as engine from "@/db/search/engine";
 import { timedOut } from "@/db/search/refusals";
 import { answerSearch } from "@/db/search/search-endpoint";
@@ -904,21 +906,8 @@ describe("players waiting for the same search", () => {
     expect((await aSame).status).toBe(503);
   });
 
-  it("preserves FIFO admission when an earlier request's freshness read finishes late (FullLineKeepsTheFirst)", async () => {
-    const currentRevision = revision;
-    let delayNextFreshness = false;
-    vi.spyOn(responseCache, "readSearchFreshness").mockImplementation(async () => {
-      if (delayNextFreshness) {
-        delayNextFreshness = false;
-        await delay(55);
-      }
-      return {
-        filenode: "1001",
-        revision: currentRevision,
-        generation: "ab".repeat(32),
-        today: "2026-11-04",
-      };
-    });
+  it("skips freshness probing when the line is full so FIFO admission and the 480 cap hold (FullLineKeepsTheFirst)", async () => {
+    const freshnessSpy = vi.spyOn(responseCache, "readSearchFreshness");
     vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { text }) => {
       await delay(text.startsWith("active-") ? 500 : 1);
       return { ...empty, total: 1 };
@@ -927,70 +916,35 @@ describe("players waiting for the same search", () => {
     // Occupy 24 active daemon slots and 479 waiting places (480 max waiting).
     const active = Array.from({ length: 24 }, (_, i) => get({ q: `active-${i}` }, database.db));
     await vi.advanceTimersByTimeAsync(1);
+    const probesBeforeFull = freshnessSpy.mock.calls.length;
     const queued = Array.from({ length: 479 }, (_, i) => get({ q: `queued-${i}` }, database.db));
     await vi.advanceTimersByTimeAsync(1);
 
-    // Earlier request's freshness read is delayed by 55 ms; later request finishes freshness immediately.
-    delayNextFreshness = true;
+    // Once active slots are full, incoming requests skip freshness probing synchronously:
+    // the 480th waiting place goes to the earlier request and the 481st (including skipped-probe
+    // unpaired brackets) gets 503 busy immediately without overflowing MAX_WAITING.
     const earlier = get({ q: "earlier-last-place" }, database.db);
-    await vi.advanceTimersByTimeAsync(1);
     const later = get({ q: "later-overflow" }, database.db);
+    const laterUnpaired = get({ q: "(unpaired" }, database.db);
+    expect(freshnessSpy.mock.calls.length).toBe(probesBeforeFull);
 
     await vi.advanceTimersByTimeAsync(2_000);
     expect((await earlier).status).toBe(200);
     expect((await later).status).toBe(503);
+    expect((await laterUnpaired).status).toBe(503);
     expect((await Promise.all(active)).every((r) => r.status === 200)).toBe(true);
     expect((await Promise.all(queued)).every((r) => r.status === 200)).toBe(true);
   });
 
-  it("applies the FIFO barrier to skipped-probe queries (unpaired brackets) when an earlier freshness read is pending", async () => {
+  it("never overflows MAX_WAITING when a slow freshness read finishes after 480 later callers filled the line", async () => {
     const currentRevision = revision;
-    let delayNextFreshness = false;
+    let releaseSlowFreshness!: () => void;
+    let holdNextFreshness = false;
     vi.spyOn(responseCache, "readSearchFreshness").mockImplementation(async () => {
-      if (delayNextFreshness) {
-        delayNextFreshness = false;
-        await delay(55);
-      }
-      return {
-        filenode: "1001",
-        revision: currentRevision,
-        generation: "ab".repeat(32),
-        today: "2026-11-04",
-      };
-    });
-    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { text }) => {
-      await delay(text.startsWith("active-") ? 500 : 1);
-      return { ...empty, total: 1 };
-    });
-
-    const active = Array.from({ length: 24 }, (_, i) => get({ q: `active-${i}` }, database.db));
-    await vi.advanceTimersByTimeAsync(1);
-    const queued = Array.from({ length: 479 }, (_, i) => get({ q: `queued-${i}` }, database.db));
-    await vi.advanceTimersByTimeAsync(1);
-
-    // Valid request starts a slow freshness read; unpaired-bracket query skips cache probing.
-    delayNextFreshness = true;
-    const earlier = get({ q: "earlier-valid" }, database.db);
-    await vi.advanceTimersByTimeAsync(1);
-    const laterSkippedProbe = get({ q: "(unpaired" }, database.db);
-
-    await vi.advanceTimersByTimeAsync(2_000);
-    // Earlier valid request claims place 480; later skipped-probe query gets busy (503).
-    expect((await earlier).status).toBe(200);
-    expect((await laterSkippedProbe).status).toBe(503);
-    expect((await Promise.all(active)).every((r) => r.status === 200)).toBe(true);
-    expect((await Promise.all(queued)).every((r) => r.status === 200)).toBe(true);
-  });
-
-  it("wakes later searches immediately on search-line progress even when an earlier freshness read stalls", async () => {
-    const currentRevision = revision;
-    let stallNextFreshness = false;
-    let releaseStalledFreshness!: () => void;
-    vi.spyOn(responseCache, "readSearchFreshness").mockImplementation(async () => {
-      if (stallNextFreshness) {
-        stallNextFreshness = false;
+      if (holdNextFreshness) {
+        holdNextFreshness = false;
         await new Promise<void>((resolve) => {
-          releaseStalledFreshness = resolve;
+          releaseSlowFreshness = resolve;
         });
       }
       return {
@@ -1001,31 +955,87 @@ describe("players waiting for the same search", () => {
       };
     });
     vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { text }) => {
-      await delay(text.startsWith("active-") ? 100 : 1);
+      await delay(text.startsWith("active-") ? 500 : 1);
       return { ...empty, total: 1 };
     });
 
-    const active = Array.from({ length: 24 }, (_, i) => get({ q: `active-${i}` }, database.db));
-    await vi.advanceTimersByTimeAsync(1);
-    const queued = Array.from({ length: 479 }, (_, i) => get({ q: `queued-${i}` }, database.db));
+    // Occupy 23 of 24 active daemon slots so one more request still probes freshness.
+    const first23 = Array.from({ length: 23 }, (_, i) => get({ q: `active-${i}` }, database.db));
     await vi.advanceTimersByTimeAsync(1);
 
-    // Earlier request stalls indefinitely in readSearchFreshness; later request finishes freshness immediately.
-    stallNextFreshness = true;
-    const stalled = get({ q: "stalled-freshness" }, database.db);
+    // Request starts a slow freshness read at t = 1 before active slot 24 is taken.
+    holdNextFreshness = true;
+    const slowProbe = get({ q: "slow-probe" }, database.db);
     await vi.advanceTimersByTimeAsync(1);
-    const later = get({ q: "woken-by-progress" }, database.db);
 
-    // Active searches finish at ~100 ms and the queue drains; later must succeed promptly without
-    // waiting 4 seconds for stalled-freshness.
-    await vi.advanceTimersByTimeAsync(300);
-    expect((await later).status).toBe(200);
+    // Slot 24 fills, and 480 newer requests fill RequestLine to 480/480.
+    const slot24 = get({ q: "active-23" }, database.db);
+    await vi.advanceTimersByTimeAsync(1);
+    const queued480 = Array.from({ length: 480 }, (_, i) => get({ q: `queued-${i}` }, database.db));
+    await vi.advanceTimersByTimeAsync(1);
 
-    releaseStalledFreshness();
-    await vi.advanceTimersByTimeAsync(200);
-    expect((await stalled).status).toBe(200);
-    expect((await Promise.all(active)).every((r) => r.status === 200)).toBe(true);
-    expect((await Promise.all(queued)).every((r) => r.status === 200)).toBe(true);
+    // When slowProbe's freshness read finishes, its line-entry time is after the 480 queued
+    // callers, so RequestLine rejects it as busy (503) instead of overflowing to 481.
+    releaseSlowFreshness();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect((await slowProbe).status).toBe(503);
+    expect((await slot24).status).toBe(200);
+    expect((await Promise.all(first23)).every((r) => r.status === 200)).toBe(true);
+    expect((await Promise.all(queued480)).every((r) => r.status === 200)).toBe(true);
+  });
+
+  it("preserves arrival order for same-visitor long searches when the standby line is at 479/480", async () => {
+    vi.stubEnv("LCB_SEARCH_CLIENT_SOURCE", "cloudflare-tunnel");
+    const visitorA = "192.0.2.55";
+    const ranFromA: string[] = [];
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { text }) => {
+      if (text.endsWith("-a/")) ranFromA.push(text);
+      await delay(text.startsWith("o:/active-") ? 500 : 1);
+      return { ...empty, total: 1 };
+    });
+    const askLong = (q: string, ip?: string) =>
+      answerSearch(
+        database.db,
+        new Request(searchRequest({ q }), {
+          headers: ip ? { "CF-Connecting-IP": ip } : undefined,
+        }),
+      ).then(({ response }) => response.status);
+
+    // Fill 24 active long-search slots and 479 waiting places with distinct unattributed searches.
+    const active = Array.from({ length: 24 }, (_, i) => askLong(`o:/active-${i}/`));
+    await vi.advanceTimersByTimeAsync(1);
+    const queued = Array.from({ length: 479 }, (_, i) => askLong(`o:/queued-${i}/`));
+    await vi.advanceTimersByTimeAsync(1);
+
+    // Two long searches from the same visitor arrive at 479/480: both skip freshness
+    // synchronously, so the earlier takes visitorA's turn and place 480 and runs first.
+    const firstFromA = askLong("o:/first-a/", visitorA);
+    const secondFromA = askLong("o:/second-a/", visitorA);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await firstFromA).toBe(200);
+    expect(await secondFromA).toBe(200);
+    expect(ranFromA).toEqual(["o:/first-a/", "o:/second-a/"]);
+    expect((await Promise.all(active)).every((s) => s === 200)).toBe(true);
+    expect((await Promise.all(queued)).every((s) => s === 200)).toBe(true);
+  });
+
+  it("preserves SearchDaemon.orOutOfTime reply grace under LCB_SEARCH_FALLBACK=off so frozen daemons return 503 unavailable", async () => {
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, _asked, ms) => {
+      // Simulates SearchDaemon.orOutOfTime() classifying a silent daemon after its reply grace.
+      await delay(ms + 100);
+      throw new DaemonUnavailable(`the search daemon didn't answer in ${ms + 100} ms`);
+    });
+
+    const pending = answerOrRefuse(() =>
+      answerSearch(database.db, searchRequest({ q: "frozen-daemon" }), 1_000),
+    );
+    await vi.advanceTimersByTimeAsync(1_200);
+    const answer = await pending;
+    expect(answer.response.status).toBe(503);
+    expect(await answer.response.json()).toMatchObject({ ok: false, refusal: "unavailable" });
   });
 
   it("never lets a new caller join an already-canceled active run", async () => {
