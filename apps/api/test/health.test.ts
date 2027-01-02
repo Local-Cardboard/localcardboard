@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { GET } from "@/app/api/health/route";
 import type { Db } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
-import { MESSAGES } from "@/db/search/daemon-connection";
+import { MESSAGES, MIN_MESSAGES } from "@/db/search/daemon-connection";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { daemonCheck } from "@/lib/health/daemon";
@@ -197,13 +197,41 @@ describe("GET /api/health", () => {
     });
   });
 
+  it("answers 200 and daemon ok while the daemon still speaks MIN_MESSAGES during a rolling upgrade", async () => {
+    const legacy = Object.fromEntries(
+      Object.entries(WORKING).map(([op, reply]) => [op, { ...reply, messages: MIN_MESSAGES }]),
+    );
+    await withStandInDaemon(legacy, async () => {
+      const health = createHealth({
+        checks: [postgresCheck(() => database.db), daemonCheck(() => database.db)],
+        wait: never,
+      });
+      expect(await read(health)).toEqual({
+        status: 200,
+        caching: "no-store",
+        body: {
+          ok: true,
+          searches: "daemon",
+          checks: [
+            { name: "postgres", status: "ok" },
+            { name: "daemon", status: "ok" },
+          ],
+        },
+        late: false,
+      });
+    });
+  });
+
   const { images: _images, ...pageWithoutImages } = PAGE;
   const { arrived: _arrived, ...shopsWithoutFlags } = TABLES.shops;
   it.each([
     [
       "replies of another release",
       Object.fromEntries(
-        Object.entries(WORKING).map(([op, reply]) => [op, { ...reply, messages: MESSAGES - 1 }]),
+        Object.entries(WORKING).map(([op, reply]) => [
+          op,
+          { ...reply, messages: MIN_MESSAGES - 1 },
+        ]),
       ),
     ],
     [

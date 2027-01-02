@@ -97,39 +97,51 @@ pub fn write(
         out.pop();
     }
     out.extend_from_slice(between);
-    for row in rows {
-        let code = c.image_code[row.printing as usize];
-        let tag = code >> IMAGE_TAG_SHIFT;
-        let payload = code & IMAGE_PAYLOAD_MASK;
-        match tag {
-            IMAGE_TAG_NONE => {
-                add(out, 5, |room| {
-                    room.put_some(b"null,", 5);
-                });
-            }
-            IMAGE_TAG_SINGLE => {
-                let mut buf = [0u8; 24];
-                let len = write_u64(&mut buf, payload);
-                buf[len] = b',';
-                add(out, len + 1, |room| {
-                    room.put(&buf[..len + 1]);
-                });
-            }
-            IMAGE_TAG_DFC => {
-                let mut buf = [0u8; 24];
-                buf[0] = b'-';
-                let len = 1 + write_u64(&mut buf[1..], payload + 1);
-                buf[len] = b',';
-                add(out, len + 1, |room| {
-                    room.put(&buf[..len + 1]);
-                });
-            }
-            _ => {
-                let images = item(c.image_off, c.image_json, payload as u32);
-                add(out, images.len() + 1, |room| {
-                    room.put(images);
-                    room.put_some(b",", 1);
-                });
+    if c.image_code.is_empty() {
+        // Legacy LCBNAT07 snapshot: `image.off` / `image.json` holds one pre-escaped JSON
+        // string (or `null`) per printing.
+        for row in rows {
+            let images = item(c.image_off, c.image_json, row.printing);
+            add(out, images.len() + 1, |room| {
+                room.put(images);
+                room.put_some(b",", 1);
+            });
+        }
+    } else {
+        for row in rows {
+            let code = c.image_code[row.printing as usize];
+            let tag = code >> IMAGE_TAG_SHIFT;
+            let payload = code & IMAGE_PAYLOAD_MASK;
+            match tag {
+                IMAGE_TAG_NONE => {
+                    add(out, 5, |room| {
+                        room.put_some(b"null,", 5);
+                    });
+                }
+                IMAGE_TAG_SINGLE => {
+                    let mut buf = [0u8; 24];
+                    let len = write_u64(&mut buf, payload);
+                    buf[len] = b',';
+                    add(out, len + 1, |room| {
+                        room.put(&buf[..len + 1]);
+                    });
+                }
+                IMAGE_TAG_DFC => {
+                    let mut buf = [0u8; 24];
+                    buf[0] = b'-';
+                    let len = 1 + write_u64(&mut buf[1..], payload + 1);
+                    buf[len] = b',';
+                    add(out, len + 1, |room| {
+                        room.put(&buf[..len + 1]);
+                    });
+                }
+                _ => {
+                    let images = item(c.image_off, c.image_json, payload as u32);
+                    add(out, images.len() + 1, |room| {
+                        room.put(images);
+                        room.put_some(b",", 1);
+                    });
+                }
             }
         }
     }
@@ -389,6 +401,25 @@ mod tests {
         );
         assert_eq!(written(&[0], |_| 2..4), "<a0,2,null]|null");
         assert_eq!(written(&[], |_| 0..0), "|");
+
+        // Legacy LCBNAT07 layout (empty image_code) emits `image.off` / `image.json` verbatim.
+        card.image_code.clear();
+        card.image_off = vec![0, 4, 10];
+        card.image_json = br#"null"[{}]""#.to_vec();
+        let (legacy_c, s) = (&card.view(), &stock.view());
+        let legacy_rows = [
+            Row {
+                printing: 1,
+                prices_end: 0,
+            },
+            Row {
+                printing: 0,
+                prices_end: 0,
+            },
+        ];
+        let mut out = Vec::new();
+        write(&mut out, legacy_c, s, &[0], &legacy_rows, &[], b"|");
+        assert_eq!(String::from_utf8(out).unwrap(), r#"<b0],<a0]|"[{}]",null"#);
     }
 
     #[test]

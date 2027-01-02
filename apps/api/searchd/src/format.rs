@@ -15,6 +15,8 @@ use crate::{Error, Result, bail};
 
 pub const MAGIC: &[u8; 8] = b"LCBNAT08";
 pub const VERSION: u32 = 8;
+pub const LEGACY_MAGIC: &[u8; 8] = b"LCBNAT07";
+pub const LEGACY_VERSION: u32 = 7;
 pub const DATA_START: u64 = 64 * 1024;
 const HEADER_LEN: usize = 16;
 pub(crate) const ALIGN: u64 = 64;
@@ -142,6 +144,7 @@ pub struct Writer {
     sections: BTreeMap<String, Section>,
     jobs: usize,
     copied_card_part: bool,
+    version: u32,
 }
 
 impl Writer {
@@ -156,7 +159,13 @@ impl Writer {
             sections: BTreeMap::new(),
             jobs: jobs.max(1),
             copied_card_part: false,
+            version: VERSION,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_legacy_version(&mut self) {
+        self.version = LEGACY_VERSION;
     }
 
     fn pad(&mut self) -> Result<()> {
@@ -248,6 +257,7 @@ impl Writer {
         self.at = directory.card_end;
         self.card_end = Some(directory.card_end);
         self.copied_card_part = true;
+        self.version = directory.version;
         Ok(())
     }
 
@@ -255,8 +265,13 @@ impl Writer {
         let Some(card_end) = self.card_end else {
             bail!("the card part was never ended")
         };
+        let magic = match self.version {
+            VERSION => MAGIC,
+            LEGACY_VERSION => LEGACY_MAGIC,
+            v => bail!("unsupported snapshot version {v}"),
+        };
         let directory = Directory {
-            version: VERSION,
+            version: self.version,
             generation,
             counts,
             card_end,
@@ -271,7 +286,7 @@ impl Writer {
         }
         let file = self.file.into_inner().map_err(|e| Error(e.to_string()))?;
         let mut header = Vec::with_capacity(HEADER_LEN + json.len());
-        header.extend_from_slice(MAGIC);
+        header.extend_from_slice(magic);
         header.extend_from_slice(&(json.len() as u32).to_le_bytes());
         header.extend_from_slice(&crc32fast::hash(&json).to_le_bytes());
         header.extend_from_slice(&json);
@@ -423,9 +438,14 @@ fn verify_copied_card_part(written: &Path, directory: &Directory) -> Result<()> 
 }
 
 pub fn parse_directory(head: &[u8]) -> Result<Directory> {
-    if head.len() < HEADER_LEN || &head[..8] != MAGIC {
-        bail!("not an LCBNAT08 snapshot");
+    if head.len() < HEADER_LEN {
+        bail!("not an LCBNAT08 or LCBNAT07 snapshot");
     }
+    let expected_version = match &head[..8] {
+        m if m == MAGIC => VERSION,
+        m if m == LEGACY_MAGIC => LEGACY_VERSION,
+        _ => bail!("not an LCBNAT08 or LCBNAT07 snapshot"),
+    };
     let len = u32::from_le_bytes(head[8..12].try_into().unwrap()) as usize;
     let crc = u32::from_le_bytes(head[12..16].try_into().unwrap());
     let Some(json) = head.get(HEADER_LEN..HEADER_LEN + len) else {
@@ -435,8 +455,11 @@ pub fn parse_directory(head: &[u8]) -> Result<Directory> {
         bail!("the snapshot's directory fails its checksum");
     }
     let directory: Directory = serde_json::from_slice(json)?;
-    if directory.version != VERSION {
-        bail!("snapshot version {} isn't {VERSION}", directory.version);
+    if directory.version != expected_version {
+        bail!(
+            "snapshot version {} doesn't match header version {expected_version}",
+            directory.version
+        );
     }
     Ok(directory)
 }
@@ -594,6 +617,18 @@ impl Snapshot {
         cast_section(name, section, self.raw(name)?)
     }
 
+    /// Reads a section added in `VERSION` (LCBNAT08). Legacy `LCBNAT07` snapshots must omit
+    /// it and receive an empty slice.
+    pub fn section_since_v8<T: Elem>(&self, name: &str) -> Result<&[T]> {
+        if self.directory.version == LEGACY_VERSION {
+            if self.directory.sections.contains_key(name) {
+                bail!("LCBNAT07 snapshot must not hold section {name}");
+            }
+            return Ok(&[]);
+        }
+        self.section(name)
+    }
+
     pub fn verify_checksums(&self) -> Result<()> {
         self.verify_sections(|_| true)
     }
@@ -723,11 +758,45 @@ mod tests {
             Snapshot::open(&out).is_err(),
             "a damaged directory was read"
         );
-        file.write_all_at(b"LCBNAT07", 0).unwrap();
+        file.write_all_at(b"LCBNAT06", 0).unwrap();
         let error = Snapshot::open(&out)
             .err()
-            .expect("a version 7 snapshot was read");
-        assert_eq!(error.0, "not an LCBNAT08 snapshot");
+            .expect("a version 6 snapshot was read");
+        assert_eq!(error.0, "not an LCBNAT08 or LCBNAT07 snapshot");
+
+        // Rewriting a fresh v8 snapshot's magic to LCBNAT07 fails version agreement.
+        write_sample(&out, &[1, 2, 4]);
+        let file = OpenOptions::new().write(true).open(&out).unwrap();
+        file.write_all_at(LEGACY_MAGIC, 0).unwrap();
+        let error = Snapshot::open(&out)
+            .err()
+            .expect("a mismatched LCBNAT07/v8 header was read");
+        assert_eq!(error.0, "snapshot version 8 doesn't match header version 7");
+    }
+
+    #[test]
+    fn reads_back_legacy_lcbnat07_snapshots() {
+        let scratch = TempDir::new();
+        let out = scratch.join("legacy.bin");
+        write_atomically(&out, |w| {
+            w.set_legacy_version();
+            w.put("p.price", &[100i64, -1, 2500])?;
+            w.end_card_part()?;
+            w.put("stock.finish", &[1u8, 2, 4])?;
+            w.put_raw("meta_json", "json", 2, b"{}")?;
+            Ok((Generation::named(7), counts(3)))
+        })
+        .unwrap();
+        let snapshot = Snapshot::open(&out).unwrap();
+        assert_eq!(snapshot.directory().version, LEGACY_VERSION);
+        assert_eq!(snapshot.section::<i64>("p.price").unwrap(), [100, -1, 2500]);
+        assert!(
+            snapshot
+                .section_since_v8::<u64>("image.code")
+                .unwrap()
+                .is_empty()
+        );
+        snapshot.verify_checksums().unwrap();
     }
 
     fn header(directory: &Value) -> Vec<u8> {

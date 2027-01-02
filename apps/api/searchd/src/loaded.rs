@@ -40,6 +40,7 @@ fn card_counts(counts: &Counts) -> Counts {
 /// from the stock before the reload. Those belong in `LoadedSnapshot`.
 pub struct CardPart {
     snapshot: Snapshot,
+    version: u32,
     card_end: u64,
     card_counts: Counts,
     card_sections: BTreeMap<String, Section>,
@@ -107,6 +108,7 @@ impl CardPart {
             && card_end.is_multiple_of(format::ALIGN)
             && CardView::NAMES
                 .iter()
+                .filter(|&&name| CardView::has_section(directory.version, name))
                 .all(|&name| card_sections.contains_key(name));
         let min_sets = card
             .p_own_set
@@ -120,6 +122,7 @@ impl CardPart {
         let cost_index = CostIndex::of(&card, card.p_f_cost);
         let perm_cost_index = CostIndex::of(&card, card.p_f_perm_cost);
         Ok(CardPart {
+            version: directory.version,
             card_end,
             card_counts: card_counts(&directory.counts),
             card_sections,
@@ -171,6 +174,7 @@ impl CardPart {
 
     fn can_reuse(&self, directory: &Directory, file_len: u64) -> bool {
         if !self.reusable
+            || directory.version != self.version
             || directory.card_end != self.card_end
             || directory.card_end >= file_len
             || card_counts(&directory.counts) != self.card_counts
@@ -928,6 +932,7 @@ impl CardPart {
         let CardPart {
             // Made when the card part is opened.
             snapshot: _,
+            version: _,
             card_end: _,
             card_counts: _,
             card_sections: _,

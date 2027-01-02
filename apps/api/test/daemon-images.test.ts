@@ -127,8 +127,33 @@ describe("hydrateImages", () => {
     ).toEqual([validNonTemplate, { face: 4, name: "Tail", urls: scryfallUrls("back", SID, 99) }]);
   });
 
-  it("rejects malformed image descriptors", () => {
-    expect(() => hydrateImages("not-valid" as unknown as CompactImages, "Forest", SID)).toThrow(
+  it("parses legacy JSON-encoded image strings for MESSAGES 3 and LCBNAT07 snapshots", () => {
+    const valid = { face: 0, name: "Forest", urls: scryfallUrls("front", SID, 1783902767) };
+    const blocked = {
+      face: 1,
+      name: "Blocked",
+      urls: {
+        thumb: "https://example.com/thumb.webp",
+        grid: "https://example.com/grid.webp",
+        display: "https://example.com/display.webp",
+      },
+    };
+    const encoded = JSON.stringify([valid, blocked]);
+    expect(hydrateImages(encoded, "Forest", SID, true)).toEqual([valid]);
+    expect(hydrateImages(encoded, "Forest", SID, false)).toEqual([valid]);
+    expect(hydrateImages(null, "Forest", SID, true)).toEqual([]);
+  });
+
+  it("rejects malformed image descriptors and compact descriptors under MESSAGES 3", () => {
+    for (const bad of ["not-valid", "{}", 1.5, Number.NaN, true, {}, [[0, 2, 123]], [[0, 0, -5]]]) {
+      expect(() => hydrateImages(bad as unknown as CompactImages, "Forest", SID)).toThrow(
+        /malformed printing images/,
+      );
+    }
+    expect(() => hydrateImages(1783902767, "Forest", SID, true)).toThrow(
+      /malformed printing images/,
+    );
+    expect(() => hydrateImages([[0, 0, 1783902767]], "Forest", SID, true)).toThrow(
       /malformed printing images/,
     );
   });

@@ -12,7 +12,7 @@ import {
 } from "@/db/fold";
 import { METRES_PER_MILE, milesFromMetres, type Area } from "@/db/geography";
 import { isTimedOut, type Db } from "@/db/query";
-import { CARD_IMAGE_BASE, isCardImage } from "@/db/shown-printings";
+import { CARD_IMAGE_BASE, isCardImage, shownImages } from "@/db/shown-printings";
 import { stockCoverage } from "@/db/stock";
 import type { CardImage } from "@/lib/contract";
 import { readColours, readProducedMana, withoutMarks } from "@/lib/search/colours";
@@ -37,7 +37,7 @@ import {
   type Send,
   type Tables,
 } from "./daemon-client";
-import { RequestTooDeep } from "./daemon-connection";
+import { MIN_MESSAGES, RequestTooDeep } from "./daemon-connection";
 import {
   aSetNamed,
   blockRelated,
@@ -247,8 +247,9 @@ class Query {
       if (!Array.isArray(images) || images.length !== rows.length) {
         throw new Error("the search daemon sent a page without printing images");
       }
+      const legacyOnly = reply.messages === MIN_MESSAGES;
       const cards = rows.map((row, i) =>
-        cardOf(row, images[i] as CompactImages, slug, name, distance),
+        cardOf(row, images[i] as CompactImages, slug, name, distance, legacyOnly),
       );
       const total = reply.total as number;
       const leftOut = reply.leftOut as number;
@@ -821,7 +822,7 @@ type CompactImageFace =
   | [face: number, side: 0 | 1, ts: number, name?: string]
   | { face: number; name: string; urls: { thumb: unknown; grid: unknown; display: unknown } };
 
-export type CompactImages = null | number | CompactImageFace[];
+export type CompactImages = null | number | string | CompactImageFace[];
 
 function isCardImageUrl(url: unknown): url is string {
   return typeof url === "string" && isCardImage(url);
@@ -841,9 +842,13 @@ export function hydrateImages(
   picture: CompactImages,
   printingName: string,
   scryfallId: string,
+  legacyOnly = false,
 ): CardImage[] {
   if (picture === null) return [];
-  if (typeof picture === "number") {
+  if (!legacyOnly && typeof picture === "number") {
+    if (!Number.isSafeInteger(picture)) {
+      throw new Error("the search daemon sent malformed printing images");
+    }
     if (picture >= 0) {
       return [
         {
@@ -879,7 +884,19 @@ export function hydrateImages(
       },
     ];
   }
-  if (!Array.isArray(picture)) {
+  if (typeof picture === "string") {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(picture);
+    } catch (error) {
+      throw new Error("the search daemon sent malformed printing images", { cause: error });
+    }
+    if (!Array.isArray(parsed)) {
+      throw new Error("the search daemon sent malformed printing images");
+    }
+    return shownImages(parsed as CardImage[]);
+  }
+  if (legacyOnly || !Array.isArray(picture)) {
     throw new Error("the search daemon sent malformed printing images");
   }
   const out: CardImage[] = [];
@@ -887,6 +904,17 @@ export function hydrateImages(
     const entry = picture[i]!;
     if (Array.isArray(entry)) {
       const [face, side, ts, faceName] = entry;
+      if (
+        typeof face !== "number" ||
+        !Number.isSafeInteger(face) ||
+        (side !== 0 && side !== 1) ||
+        typeof ts !== "number" ||
+        !Number.isSafeInteger(ts) ||
+        ts < 0 ||
+        (faceName !== undefined && typeof faceName !== "string")
+      ) {
+        throw new Error("the search daemon sent malformed printing images");
+      }
       out.push({
         face,
         name: faceName ?? printingName,
@@ -895,6 +923,8 @@ export function hydrateImages(
     } else if (
       entry &&
       typeof entry === "object" &&
+      typeof entry.face === "number" &&
+      typeof entry.name === "string" &&
       entry.urls &&
       typeof entry.urls === "object" &&
       isCardImageUrl(entry.urls.thumb) &&
@@ -923,6 +953,7 @@ function cardOf(
   slug: string[],
   name: string[],
   distance: Float64Array,
+  legacyOnly: boolean,
 ): SearchCard {
   const shops: SearchCard["shops"] = [];
   for (let z = 8; z < row.length; z += 2) {
@@ -948,7 +979,7 @@ function cardOf(
       setCode: row[4] as string,
       collectorNumber: row[5] as string,
       releasedAt: row[6] as string,
-      images: hydrateImages(picture, cardName, scryfallId),
+      images: hydrateImages(picture, cardName, scryfallId, legacyOnly),
     },
     inStock: row[7] === 1,
     shops,
