@@ -278,7 +278,12 @@ describe("the nightly search publisher", () => {
 });
 
 describe.runIf(linux)("deploy/live/services.sh install", () => {
-  async function runInstall(options: { snapshot?: string; activeServices?: boolean }) {
+  async function runInstall(options: {
+    snapshot?: string;
+    activeServices?: boolean;
+    failEnable?: boolean;
+    socketNeverBinds?: boolean;
+  }) {
     const root = temporaryFolder("lcb-live-services-");
     const current = join(root, "current");
     const app = join(current, "apps/api");
@@ -386,25 +391,34 @@ exit 9`,
       "systemctl",
       `echo "systemctl $*" >>"${calls}"
 case $1 in
+  enable)
+    if [[ "${options.failEnable ? "1" : "0"}" == 1 ]]; then
+      echo "Failed to enable unit: Unit file lcb-backup.timer is masked." >&2
+      exit 1
+    fi
+    ;;
   stop)
     if [[ $2 == lcb-searchd.service ]]; then
       if [[ -S "${sock}" ]]; then echo "search-sock-cleared" >>"${calls}"; fi
       rm -f "${sock}"
     fi
     ;;
-  enable)
-    for arg in "$@"; do
-      if [[ $arg == lcb-searchd.service ]] && [[ " $* " == *" --now "* ]]; then
-        [[ ! -e "${sock}" ]] || { echo "stale socket still present" >&2; exit 1; }
+  start)
+    if [[ $2 == lcb-searchd.service ]]; then
+      [[ ! -e "${sock}" ]] || { echo "stale socket still present" >&2; exit 1; }
+      if [[ "${options.socketNeverBinds ? "1" : "0"}" != 1 ]]; then
         ${makeSocket} "${sock}"
         echo "search-sock-bound" >>"${calls}"
       fi
-    done
+    fi
     ;;
-  restart|start|daemon-reload) ;;
+  restart|daemon-reload) ;;
   *) exit 9 ;;
 esac`,
     );
+    if (options.socketNeverBinds) {
+      stub("timeout", `shift; exec /usr/bin/timeout 0.15 "$@"`);
+    }
     stub(
       "curl",
       `url=\${!#}
@@ -444,25 +458,36 @@ esac`,
     expect(snapshot).toBe("LCBNAT07");
     expect(log).not.toContain("snapshot-build");
 
+    const enableAll = log.findIndex(
+      (line) =>
+        line.startsWith("systemctl enable ") &&
+        !line.includes(" --now ") &&
+        line.includes("lcb-searchd.service") &&
+        line.includes("lcb-player-api.service") &&
+        line.includes("lcb-backup.timer"),
+    );
     const stopDaemon = log.indexOf("systemctl stop lcb-searchd.service");
     const clearedSock = log.indexOf("search-sock-cleared");
-    const startDaemon = log.findIndex(
-      (line) => line.startsWith("systemctl enable --now ") && line.includes("lcb-searchd.service"),
-    );
+    const startDaemon = log.indexOf("systemctl start lcb-searchd.service");
     const boundSock = log.indexOf("search-sock-bound");
-    const enableApi = log.indexOf("systemctl enable lcb-player-api.service");
     const restartApi = log.indexOf("systemctl restart lcb-player-api.service");
+    const startOthers = log.findIndex(
+      (line) =>
+        line.startsWith("systemctl start ") &&
+        line.includes("lcb-photon.service") &&
+        line.includes("lcb-backup.timer"),
+    );
     const startPublish = log.indexOf("systemctl start lcb-search-publish.service");
     const health = log.indexOf("curl http://127.0.0.1:3000/api/health");
 
-    expect(stopDaemon).toBeGreaterThan(-1);
+    expect(enableAll).toBeGreaterThan(-1);
+    expect(stopDaemon).toBeGreaterThan(enableAll);
     expect(clearedSock).toBeGreaterThan(stopDaemon);
     expect(startDaemon).toBeGreaterThan(clearedSock);
     expect(boundSock).toBeGreaterThan(startDaemon);
-    expect(log[startDaemon]).not.toContain("lcb-player-api.service");
-    expect(enableApi).toBeGreaterThan(boundSock);
-    expect(restartApi).toBeGreaterThan(enableApi);
-    expect(startPublish).toBeGreaterThan(restartApi);
+    expect(restartApi).toBeGreaterThan(boundSock);
+    expect(startOthers).toBeGreaterThan(restartApi);
+    expect(startPublish).toBeGreaterThan(startOthers);
     expect(health).toBeGreaterThan(startPublish);
   });
 
@@ -497,5 +522,38 @@ esac`,
         line.includes("lcb-player-api.service"),
     );
     expect(apiStarts).toEqual(["systemctl restart lcb-player-api.service"]);
+  });
+
+  it("never stops lcb-searchd when systemctl enable fails (e.g. a masked timer)", async () => {
+    const { result, log } = await runInstall({
+      snapshot: "LCBNAT07",
+      activeServices: true,
+      failEnable: true,
+    });
+    expect(result.status).not.toBe(0);
+    expect(log).not.toContain("systemctl stop lcb-searchd.service");
+    expect(log).not.toContain("search-sock-cleared");
+  });
+
+  it("enables and starts/restarts lcb-player-api even if search.sock times out", async () => {
+    const { result, log } = await runInstall({
+      snapshot: "LCBNAT07",
+      activeServices: true,
+      socketNeverBinds: true,
+    });
+    expect(result.status).toBe(124);
+    expect(
+      log.some(
+        (line) => line.startsWith("systemctl enable ") && line.includes("lcb-player-api.service"),
+      ),
+    ).toBe(true);
+    expect(log).toContain("systemctl restart lcb-player-api.service");
+    expect(
+      log.some(
+        (line) => line.startsWith("systemctl start ") && line.includes("lcb-photon.service"),
+      ),
+    ).toBe(true);
+    expect(log).not.toContain("systemctl start lcb-search-publish.service");
+    expect(log).not.toContain("curl http://127.0.0.1:3000/api/health");
   });
 });
