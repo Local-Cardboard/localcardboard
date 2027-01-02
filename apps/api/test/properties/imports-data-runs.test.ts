@@ -8,7 +8,7 @@ import fc from "fast-check";
 import { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { connectForImport } from "@/db/import-client";
-import { runImport, type ImportSource, type SourceFile } from "@/db/import-run";
+import { importRunLock, runImport, type ImportSource, type SourceFile } from "@/db/import-run";
 import { rows } from "@/db/query";
 import { importRun } from "@/db/schema";
 import type { ImportDb } from "@/db/staging";
@@ -482,6 +482,9 @@ describe.runIf(hasRealPostgres)("an import whose connection is cut as it commits
           }),
         );
         await other;
+        // With no reconnect, the original COMMIT can still land between the two
+        // reads below. Wait for the session to release the source lock first.
+        await database.rows(sql`SELECT pg_advisory_xact_lock(${importRunLock(name)})`);
 
         const kept = (await logged(name)).filter((run) => run.fileUri === "cut");
         const warned =
@@ -505,6 +508,7 @@ describe.runIf(hasRealPostgres)("an import whose connection is cut as it commits
       {
         ...runs(12),
         examples: [
+          [{ when: "sent", bytes: 0, reconnects: false }, false, false],
           [{ when: "answered", bytes: 0, reconnects: true }, false, true],
           [{ when: "answered", bytes: 0, reconnects: false }, false, false],
         ],

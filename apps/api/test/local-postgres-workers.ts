@@ -112,8 +112,9 @@ export async function countConnections(url: string): Promise<ConnectionCount> {
 export async function workerBudgetFor(
   choice: TestDatabaseChoice,
   env: Record<string, string | undefined>,
+  machine?: { cpus: number; memoryBytes: number },
 ): Promise<WorkerBudget> {
-  const cpus = availableParallelism();
+  const cpus = machine?.cpus ?? availableParallelism();
   if (choice.kind === "pglite") {
     const override = env.LCB_PGLITE_WORKERS?.trim();
     if (override && /^\d+$/.test(override)) {
@@ -123,7 +124,9 @@ export async function workerBudgetFor(
       }
     }
     const cpuCap = Math.min(cpus, MAX_PGLITE_WORKERS);
-    return { limit: pgliteWorkersForMemory(effectiveMemoryBytes(), cpuCap) };
+    return {
+      limit: pgliteWorkersForMemory(machine?.memoryBytes ?? effectiveMemoryBytes(), cpuCap),
+    };
   }
   const cap = Math.min(cpus, MAX_WORKERS);
   const fallback = { limit: cap };

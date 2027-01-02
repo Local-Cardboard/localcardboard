@@ -28,7 +28,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { z } from "zod";
 import type { CardFound } from "@localcardboard/contracts";
 import { answerCard } from "@/db/card-endpoint";
@@ -50,7 +50,8 @@ import {
 } from "../db";
 import { onLinux } from "../linux-only";
 import { loadPrintings, searchLine, testShops } from "../search-fixtures";
-import { createDatabase, dropDatabase, workerDatabaseUrl } from "../worker-databases";
+import { databaseName } from "../test-database";
+import { dropDatabase, workerDatabaseUrl } from "../worker-databases";
 
 const full = process.env.LCB_PROOFS === "full";
 const linux = onLinux("proofs/updater-alerts.test.ts", "the dev machine's updater");
@@ -176,12 +177,32 @@ describe.runIf(hasRealPostgres)("a run of the migrations", () => {
   it.runIf(full)(
     "is one transaction, with the history and every table in it",
     async () => {
-      const url = workerDatabaseUrl(base, "9");
-      await createDatabase(base, url);
-      const inPublic = "= 'public'::regnamespace";
-      const made = `pg_class WHERE relnamespace ${inPublic}`;
+      // Start from the run's base: DATABASE_URL already has a worker suffix and may
+      // have no room for another. Workers use slots 1–8.
+      const run = inject("testDatabase");
+      if (run.kind === "pglite") throw new Error("This proof needs Postgres");
+      const url = workerDatabaseUrl(run.url, "9");
+      const name = databaseName(new URL(url));
+      const server = postgres(base, { max: 1, onnotice: () => {} });
+      let created = false;
       try {
+        await server`CREATE DATABASE ${server.identifier(name)}`;
+        created = true;
+        await server`ALTER DATABASE ${server.identifier(name)} SET synchronous_commit = on`;
+        await server`ALTER DATABASE ${server.identifier(name)} SET jit = off`;
         await onDatabase(url, async (client, migrationsFolder, folder) => {
+          // template1 can supply PostGIS to roles that cannot install it. Compare
+          // object identities and writers so inherited rows alone are excluded.
+          const objects = `
+            SELECT 'relation' AS kind, oid, 0 AS column_number, xmin::text AS writer
+              FROM pg_class WHERE relnamespace = 'public'::regnamespace
+            UNION ALL SELECT 'function', oid, 0, xmin::text FROM pg_proc
+              WHERE pronamespace = 'public'::regnamespace
+            UNION ALL SELECT 'trigger', oid, 0, xmin::text FROM pg_trigger WHERE NOT tgisinternal
+            UNION ALL SELECT 'column', attrelid, attnum, xmin::text FROM pg_attribute
+              WHERE attrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace)`;
+          await client.query(`CREATE TEMP TABLE inherited_objects AS ${objects}`);
+          const made = `(${objects} EXCEPT SELECT * FROM inherited_objects) AS made`;
           const names = readMigrationFiles({ migrationsFolder }).map(({ name }) => name);
           expect(names.length).toBeGreaterThan(80);
           const config = join(folder, "drizzle.config.ts");
@@ -209,17 +230,16 @@ describe.runIf(hasRealPostgres)("a run of the migrations", () => {
           expect(status, stderr).toBe(0);
           expect(await count(client, history)).toBe(names.length);
           const writers = `(SELECT xmin::text FROM ${history}
-            UNION SELECT xmin::text FROM ${made}
-            UNION SELECT xmin::text FROM pg_proc WHERE pronamespace ${inPublic}
-            UNION SELECT xmin::text FROM pg_trigger WHERE NOT tgisinternal
-            UNION SELECT xmin::text FROM pg_attribute WHERE attrelid IN (SELECT oid FROM ${made})
-          ) AS writer`;
+            UNION SELECT writer FROM ${made}) AS writers`;
           expect(await count(client, writers)).toBe(1);
         });
       } finally {
-        const server = postgres(base, { max: 1, onnotice: () => {} });
-        await dropDatabase(server, new URL(url).pathname.slice(1));
-        await server.end();
+        try {
+          // Only drop the database this proof created, never one that was already there.
+          if (created) await dropDatabase(server, name);
+        } finally {
+          await server.end();
+        }
       }
     },
     600_000,
