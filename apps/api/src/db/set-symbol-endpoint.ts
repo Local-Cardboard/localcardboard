@@ -198,7 +198,9 @@ async function loadSymbolShared(
     if (now >= deadline) throw new DeadlineExceeded();
     const cache = cacheFor(db);
     let entry = cache.inFlight.get(flightKey);
-    if (entry && entry.deadline <= now) {
+    const superseded =
+      entry !== undefined && entry.startSeq < (cache.latestCompletedStartSeq.get(name) ?? 0);
+    if (entry && (entry.deadline <= now || superseded)) {
       cache.inFlight.delete(flightKey);
       entry = undefined;
     }
@@ -341,6 +343,10 @@ export async function answerSetSymbol(db: Db, request: Request, file: string): P
   const newestSeq = loadedCache.latestCompletedStartSeq.get(name) ?? 0;
   if (startSeq >= newestSeq) {
     rememberEntry(loadedCache.latestCompletedStartSeq, name, startSeq);
+    const pendingUnversioned = loadedCache.inFlight.get(name);
+    if (pendingUnversioned !== undefined && pendingUnversioned.startSeq < startSeq) {
+      loadedCache.inFlight.delete(name);
+    }
     if (requestedVersion === null) {
       rememberEntry(loadedCache.unversioned, name, {
         symbol,

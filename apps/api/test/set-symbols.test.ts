@@ -565,13 +565,16 @@ describe("set symbols", () => {
         return result;
       },
     } as unknown as Db;
-    const ask = async (path: string) => {
+    const ask = async (path: string, init?: RequestInit) => {
       const url = new URL(path, "http://localhost");
       const file = url.pathname.split("/").at(-1)!;
-      return (await answerSetSymbol(twoSlotDb, new Request(url), file)).response;
+      return (await answerSetSymbol(twoSlotDb, new Request(url, init), file)).response;
     };
 
     try {
+      const [initialRow] = await database.db.select({ version: setSymbol.version }).from(setSymbol);
+      const oldEtag = `"${initialRow!.version}"`;
+
       const delayedOld = ask("/api/set-symbols/m11.svg");
       await oldReadDone;
 
@@ -586,6 +589,15 @@ describe("set symbols", () => {
       expect(versioned.headers.get("ETag")).toBe(`"${newVersion}"`);
       expect(versioned.headers.get("Cache-Control")).toContain("immutable");
       expect(await versioned.text()).toBe(svg("new-v2"));
+
+      // Before releasing the delayed pre-commit flight, a new unversioned request with v1's
+      // If-None-Match must NOT join the superseded flight (which would return stale 304).
+      const concurrentUnversioned = await ask("/api/set-symbols/m11.svg", {
+        headers: { "If-None-Match": oldEtag },
+      });
+      expect(concurrentUnversioned.status).toBe(200);
+      expect(concurrentUnversioned.headers.get("ETag")).toBe(`"${newVersion}"`);
+      expect(await concurrentUnversioned.text()).toBe(svg("new-v2"));
 
       // Completing the delayed pre-commit read afterward must not poison the unversioned cache.
       deliverOld();
