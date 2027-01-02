@@ -8,6 +8,7 @@
 | `GET /api/suggest` | Suggest card names as the player types. |
 | `GET /api/search` | Search for cards and the shops that have them. |
 | `GET /api/cards/{cardKey}` | Get a card, or check a shop's price for it. |
+| `GET /api/cards/{cardKey}/printings` | List a card's printings, one page at a time. |
 | `GET /api/printings/{printingId}` | Get one printing of a card. |
 | `GET /api/shops` | List shops with their hours and events. |
 | `POST /api/places` | Look up a city or ZIP code. |
@@ -28,10 +29,10 @@
 | 200 | `unreadable-link` | `POST /api/deck` |
 | 200 | `unreadable-list` | `POST /api/deck` |
 | 200 | `unreadable-place` | `POST /api/places` |
-| 400 | `bad-request` | `GET /api/search`, `GET /api/cards/{cardKey}`, `GET /api/printings/{printingId}`, `GET /api/shops`, `POST /api/places`, `POST /api/deck` |
-| 400 | `invalid-cursor` | `GET /api/cards/{cardKey}`, `GET /api/printings/{printingId}` |
+| 400 | `bad-request` | `GET /api/search`, `GET /api/cards/{cardKey}`, `GET /api/cards/{cardKey}/printings`, `GET /api/printings/{printingId}`, `GET /api/shops`, `POST /api/places`, `POST /api/deck` |
+| 400 | `invalid-cursor` | `GET /api/cards/{cardKey}`, `GET /api/cards/{cardKey}/printings`, `GET /api/printings/{printingId}` |
 | 404 | `not-found-or-private` | `POST /api/deck` |
-| 404 | `not-found` | `GET /api/cards/{cardKey}`, `GET /api/printings/{printingId}`, `GET /api/go` |
+| 404 | `not-found` | `GET /api/cards/{cardKey}`, `GET /api/cards/{cardKey}/printings`, `GET /api/printings/{printingId}`, `GET /api/go` |
 | 404 | `private` | `POST /api/deck` |
 | 409 | `already-submitted` | `POST /api/deck` |
 | 409 | `printing-unavailable` | `GET /api/cards/{cardKey}` |
@@ -41,10 +42,10 @@
 | 502 | `shape` | `POST /api/deck` |
 | 502 | `trouble` | `POST /api/deck` |
 | 502 | `upstream-too-large` | `POST /api/deck` |
-| 503 | `busy` | `GET /api/search`, `GET /api/cards/{cardKey}`, `GET /api/printings/{printingId}`, `POST /api/deck` |
+| 503 | `busy` | `GET /api/search`, `GET /api/cards/{cardKey}`, `GET /api/cards/{cardKey}/printings`, `GET /api/printings/{printingId}`, `POST /api/deck` |
 | 503 | `paused` | `POST /api/deck` |
-| 503 | `timed-out` | `GET /api/cards/{cardKey}`, `GET /api/printings/{printingId}`, `GET /api/shops`, `GET /api/go`, `POST /api/deck` |
-| 503 | `unavailable` | `GET /api/suggest`, `GET /api/search`, `GET /api/cards/{cardKey}`, `GET /api/printings/{printingId}`, `GET /api/shops`, `POST /api/places`, `GET /api/go`, `POST /api/deck` |
+| 503 | `timed-out` | `GET /api/cards/{cardKey}`, `GET /api/cards/{cardKey}/printings`, `GET /api/printings/{printingId}`, `GET /api/shops`, `GET /api/go`, `POST /api/deck` |
+| 503 | `unavailable` | `GET /api/suggest`, `GET /api/search`, `GET /api/cards/{cardKey}`, `GET /api/cards/{cardKey}/printings`, `GET /api/printings/{printingId}`, `GET /api/shops`, `POST /api/places`, `GET /api/go`, `POST /api/deck` |
 | 503 | `unconfigured` | `POST /api/deck` |
 | 503 | `upstream-busy` | `POST /api/deck` |
 

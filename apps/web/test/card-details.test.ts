@@ -212,3 +212,88 @@ it("reports a failure without sample stock, then recovers", async () => {
   });
   expect(await (await ask("card=bolt")).json()).toMatchObject({ status: "found" });
 });
+
+it("loads remaining printings in one slim request when printingsOnly=1, keeping set symbols same-origin", async () => {
+  const { printings } = found();
+  const request = stubApi(Response.json({ ok: true, printings, nextCursor: null }));
+  const response = await ask("card=bolt&cursor=first&printingsOnly=1&mode=live");
+  expect(request.mock.calls[0]?.[0].href).toBe(
+    `${API}/api/cards/bolt/printings?pageSize=1000&printingListings=none&cursor=first`,
+  );
+  // Off-host API keeps normal compression negotiation (no Accept-Encoding: identity).
+  expect(request.mock.calls[0]?.[1]?.headers).toEqual({});
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const body = await response.json();
+  expect(body).toEqual({
+    status: "printings",
+    printings: [
+      expect.objectContaining({
+        setSymbol: SYMBOL,
+        thumbnail: `${API}/i/t.webp?v=2`,
+      }),
+      expect.objectContaining({ setSymbol: null, thumbnail: null }),
+    ],
+    nextCursor: null,
+  });
+  for (const one of body.printings) expect(one).not.toHaveProperty("listings");
+
+  // Loopback API gets Accept-Encoding: identity and never leaks loopback origin in setSymbol.
+  const loopback = "http://127.0.0.1:3000";
+  const external = "https://cdn.example/sets/clu.svg?v=1";
+  const loopbackPrintings = [
+    { ...printings[0]!, setSymbol: `${loopback}${SYMBOL}` },
+    { ...printings[1]!, setSymbol: external },
+  ];
+  vi.stubEnv("API_BASE_URL", loopback);
+  const loopbackReq = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({ ok: true, printings: loopbackPrintings, nextCursor: null }),
+    );
+  vi.stubGlobal("fetch", loopbackReq);
+  const loopbackBody = await (await ask("card=bolt&cursor=first&printingsOnly=1&mode=live")).json();
+  expect(loopbackReq.mock.calls[0]?.[1]?.headers).toEqual({ "Accept-Encoding": "identity" });
+  expect(loopbackBody.printings[0].setSymbol).toBe(SYMBOL);
+  expect(loopbackBody.printings[1].setSymbol).toBe(external);
+});
+
+it("restarts slim printings without a cursor on invalid-cursor, and reports 503 / dropped errors", async () => {
+  const { printings } = found();
+  const stale = { ok: false, refusal: "invalid-cursor", message: "Start again" };
+  const retryReq = stubApi(
+    Response.json(stale, { status: 400 }),
+    Response.json({ ok: true, printings, nextCursor: null }),
+  );
+  expect(await (await ask("card=bolt&cursor=old&printingsOnly=1")).json()).toMatchObject({
+    status: "printings",
+    nextCursor: null,
+  });
+  expect(retryReq.mock.calls.map(([url]) => url.searchParams.get("cursor"))).toEqual(["old", null]);
+
+  const busy = { ok: false, refusal: "busy", message: "Try again soon", retryAfterSeconds: 1 };
+  stubApi(
+    new Error("offline"),
+    Response.json(busy, { status: 503 }),
+    Response.json({ ok: true, printings, nextCursor: null }),
+  );
+  expect(await (await ask("card=bolt&cursor=c1&printingsOnly=1")).json()).toEqual({
+    status: "failed",
+  });
+  expect(await (await ask("card=bolt&cursor=c1&printingsOnly=1")).json()).toEqual({
+    status: "failed",
+    message: "Try again soon",
+  });
+  expect(await (await ask("card=bolt&cursor=c1&printingsOnly=1")).json()).toMatchObject({
+    status: "printings",
+  });
+
+  const unsafe = stubApi();
+  expect(await (await ask("card=..%2Fshops&cursor=c1&printingsOnly=1")).json()).toEqual({
+    status: "missing",
+  });
+  expect(unsafe).not.toHaveBeenCalled();
+
+  expect(await (await ask("card=bolt&cursor=c1&printingsOnly=1&mode=mock")).json()).toMatchObject({
+    status: "printings",
+  });
+});

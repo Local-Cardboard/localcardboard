@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type {
+  CardPrintingsResponse,
   CardResponse,
   PrintingListing,
   PrintingShop,
@@ -25,6 +26,7 @@ import {
   hasCountedStock,
   printingListingsByPrinting,
   printingShopCount,
+  printingShopCounts,
   stockArrivals,
   stockCoverage,
   type CardStockRow,
@@ -322,5 +324,129 @@ export async function readCardPage(
     ...page,
     shops: shopsWithCopies(found, now),
     ...(offer && { offer: readOffer(offer, found.matches) }),
+  };
+}
+
+interface PrintingsPageOptions {
+  area?: Area;
+  cursor: string | null;
+  pageSize: number;
+  printingListings?: PrintingListingsOption;
+  now: Date;
+}
+
+interface PrintingsPageRow {
+  found: boolean;
+  has_more: boolean;
+  printings: SummaryRow[];
+}
+
+export async function readCardPrintings(
+  db: Db,
+  cardKeyValue: string,
+  { area, cursor, pageSize, printingListings = "none", now }: PrintingsPageOptions,
+): Promise<CardPrintingsResponse> {
+  const listed = sql`listed`;
+  const cursorFilter =
+    cursor === null
+      ? sql``
+      : sql`WHERE position > (SELECT position FROM ranked WHERE scryfall_id = ${cursor}::uuid)`;
+  const withListings = printingListings !== "none";
+  const printingStock = withListings
+    ? sql`'listings', COALESCE(pl.listings, '[]'::json)`
+    : sql`'shopCount', pr.shop_count`;
+  const pageListings = withListings
+    ? sql`,
+      page_listings AS MATERIALIZED (${printingListingsByPrinting(sql`SELECT scryfall_id FROM page_rows`, listed)})`
+    : sql``;
+  const joinListings = withListings
+    ? sql`LEFT JOIN page_listings pl ON pl.scryfall_id = pr.scryfall_id`
+    : sql``;
+  // Resolve set_symbol once per distinct set_id on the page using pure-string URI parsing,
+  // and read image_spec / set_name from card_printing_image (zero-TOAST once backfilled)
+  // with the same single jsonb_to_record fallback as readCardPage for unbackfilled rows.
+  const pageSetsCte = sql`page_sets AS MATERIALIZED (
+        SELECT cs.scryfall_id AS set_id,
+          ${setSymbolPathForUri(sql`cs.icon_svg_uri`)} AS set_symbol
+        FROM ${cardSet} cs
+        WHERE cs.scryfall_id = ANY(ARRAY(
+          SELECT DISTINCT set_id FROM page_rows WHERE set_id IS NOT NULL
+        ))
+      )`;
+  const printingsPage = sql`
+      WITH candidates AS MATERIALIZED (
+        SELECT ${cardPrinting.scryfallId} AS scryfall_id,
+          ${cardPrinting.setId} AS set_id,
+          ${cardPrinting.lang} AS lang,
+          ${cardPrinting.data} AS data,
+          ${defaultPickColumns}
+        FROM ${cardPrinting} WHERE ${isShown} AND ${isOfCard(cardKeyValue)}
+      ), listed AS MATERIALIZED ${countedShops({ area })},
+      stock_counts AS MATERIALIZED (${printingShopCounts(sql`SELECT scryfall_id FROM candidates`, listed)}),
+      ranked AS MATERIALIZED (
+        SELECT c.scryfall_id, c.set_id, c.set_code, c.collector_number, c.released_at, c.lang, c.data,
+          row_number() OVER (ORDER BY
+            sc.scryfall_id IS NULL,
+            ${defaultPickOrderAt(now)}, c.scryfall_id) AS position,
+          COALESCE(sc.shop_count, 0) AS shop_count
+        FROM candidates c
+        LEFT JOIN stock_counts sc USING (scryfall_id)
+      ),
+      page_plus AS MATERIALIZED (
+        SELECT position, scryfall_id, set_id, set_code, collector_number, released_at, lang, data, shop_count
+        FROM ranked
+        ${cursorFilter}
+        ORDER BY position LIMIT ${pageSize + 1}
+      ),
+      page_rows AS MATERIALIZED (
+        SELECT position, scryfall_id, set_id, set_code, collector_number, released_at, lang, data, shop_count
+        FROM page_plus
+        ORDER BY position LIMIT ${pageSize}
+      ),
+      ${pageSetsCte}${pageListings}
+      SELECT
+        EXISTS (SELECT FROM ranked) AS found,
+        (SELECT count(*) > ${pageSize} FROM page_plus) AS has_more,
+        (SELECT COALESCE(json_agg(json_build_object(
+          ${printingStock},
+          'scryfallId', pr.scryfall_id,
+          'setCode', pr.set_code,
+          'setName', CASE WHEN pi.scryfall_id IS NOT NULL THEN pi.set_name ELSE d.set_name END,
+          'setSymbol', ps.set_symbol,
+          'collectorNumber', pr.collector_number,
+          'releasedAt', pr.released_at,
+          'language', pr.lang,
+          'thumbnail', ${printingThumbnailSql({
+            scryfallId: sql`pr.scryfall_id`,
+            imageSpec: sql`pi.image_spec`,
+            fallback: sql`COALESCE(d.image_uris->>'thumb', d.card_faces->0->'image_uris'->>'thumb')`,
+          })}
+        ) ORDER BY pr.position), '[]'::json)
+        FROM page_rows pr
+        LEFT JOIN ${cardPrintingImage} pi ON pi.scryfall_id = pr.scryfall_id
+        LEFT JOIN page_sets ps ON ps.set_id = pr.set_id
+        LEFT JOIN LATERAL jsonb_to_record(
+          CASE WHEN pi.scryfall_id IS NULL OR pi.image_spec IS NULL THEN pr.data END
+        ) AS d(set_name text, image_uris jsonb, card_faces jsonb) ON true
+        ${joinListings}) AS printings
+    `;
+  const query = db
+    .select({ page: sql<PrintingsPageRow>`row_to_json(printings_page)` })
+    .from(sql`(${printingsPage}) AS printings_page`);
+  const [row] = await query.prepare().execute();
+  const found = row?.page;
+  if (!found?.found) return NOT_FOUND;
+  const { printings } = found;
+  if (!printings.length) {
+    return {
+      ok: false,
+      refusal: "invalid-cursor",
+      message: "This cursor no longer points into the card's printings. Start again without it.",
+    };
+  }
+  return {
+    ok: true,
+    printings: printings.map(summaryOf),
+    nextCursor: found.has_more ? printings.at(-1)!.scryfallId : null,
   };
 }

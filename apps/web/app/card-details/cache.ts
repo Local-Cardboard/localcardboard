@@ -1,7 +1,7 @@
 "use client";
 
 import { fetchJson, trackForeground } from "../request";
-import type { CardReply } from "./load";
+import type { CardReply, PrintingsReply } from "./load";
 
 export type CardDetailsParams = {
   card: string;
@@ -11,18 +11,27 @@ export type CardDetailsParams = {
   size?: string;
 };
 
-type FoundReply = Extract<CardReply, { status: "found" }>;
+type CardPrintingsParams = {
+  card: string;
+  mode: "live" | "mock";
+  cursor?: string;
+  size?: string;
+};
 
-type CacheEntry = {
-  reply: FoundReply;
+type FoundReply = Extract<CardReply, { status: "found" }>;
+type PrintingsResult = PrintingsReply | CardReply;
+type CachedPrintingsReply = Extract<PrintingsResult, { status: "printings" | "found" }>;
+
+type CacheEntry<T> = {
+  reply: T;
   storedAt: number;
 };
 
-type FlightOutcome = { ok: true; reply: CardReply | undefined } | { ok: false; error: unknown };
+type FlightOutcome<T> = { ok: true; reply: T | undefined } | { ok: false; error: unknown };
 
-type InFlight = {
+type InFlight<T> = {
   controller: AbortController;
-  outcome: Promise<FlightOutcome>;
+  outcome: Promise<FlightOutcome<T>>;
   waiters: number;
   background: boolean;
   finished: boolean;
@@ -31,9 +40,14 @@ type InFlight = {
   expiryTimer?: ReturnType<typeof setTimeout>;
 };
 
+type CacheBucket<TReply, TCached extends TReply> = {
+  entries: Map<string, CacheEntry<TCached>>;
+  inflight: Map<string, InFlight<TReply>>;
+};
+
 type CacheStore = {
-  entries: Map<string, CacheEntry>;
-  inflight: Map<string, InFlight>;
+  cards: CacheBucket<CardReply, FoundReply>;
+  printings: CacheBucket<PrintingsResult, CachedPrintingsReply>;
   epoch: number;
 };
 
@@ -45,11 +59,15 @@ const SPECULATIVE_FLIGHT_TTL_MS = 10_000;
 const stores = new WeakMap<object, CacheStore>();
 let fallbackStore: CacheStore | undefined;
 
-function createStore(): CacheStore {
-  return { entries: new Map(), inflight: new Map(), epoch: 0 };
+function createBucket<TReply, TCached extends TReply>(): CacheBucket<TReply, TCached> {
+  return { entries: new Map(), inflight: new Map() };
 }
 
-function clearExpiry(flight: InFlight) {
+function createStore(): CacheStore {
+  return { cards: createBucket(), printings: createBucket(), epoch: 0 };
+}
+
+function clearExpiry<T>(flight: InFlight<T>) {
   if (flight.expiryTimer !== undefined) {
     clearTimeout(flight.expiryTimer);
     flight.expiryTimer = undefined;
@@ -57,33 +75,42 @@ function clearExpiry(flight: InFlight) {
   flight.expiresAt = undefined;
 }
 
-function isFlightExpired(flight: InFlight): boolean {
+function isFlightExpired<T>(flight: InFlight<T>): boolean {
   return flight.waiters === 0 && flight.expiresAt !== undefined && Date.now() >= flight.expiresAt;
 }
 
-function abortUnclaimedFlight(store: CacheStore, key: string, flight: InFlight) {
+function abortUnclaimedFlight<TReply, TCached extends TReply>(
+  bucket: CacheBucket<TReply, TCached>,
+  key: string,
+  flight: InFlight<TReply>,
+) {
   if (flight.waiters !== 0 || flight.finished) return;
   clearExpiry(flight);
-  if (store.inflight.get(key) === flight) store.inflight.delete(key);
+  if (bucket.inflight.get(key) === flight) bucket.inflight.delete(key);
   flight.controller.abort();
 }
 
-function abortIdleFlights(store: CacheStore) {
-  for (const [key, flight] of [...store.inflight]) {
-    abortUnclaimedFlight(store, key, flight);
+function abortIdleFlights<TReply, TCached extends TReply>(bucket: CacheBucket<TReply, TCached>) {
+  for (const [key, flight] of [...bucket.inflight]) {
+    abortUnclaimedFlight(bucket, key, flight);
   }
 }
 
-function invalidateStore(store: CacheStore) {
-  store.epoch++;
-  store.entries.clear();
-  for (const [key, flight] of [...store.inflight]) {
-    store.inflight.delete(key);
+function clearBucket<TReply, TCached extends TReply>(bucket: CacheBucket<TReply, TCached>) {
+  bucket.entries.clear();
+  for (const [key, flight] of [...bucket.inflight]) {
+    bucket.inflight.delete(key);
     if (flight.waiters === 0 && !flight.finished) {
       clearExpiry(flight);
       flight.controller.abort();
     }
   }
+}
+
+function invalidateStore(store: CacheStore) {
+  store.epoch++;
+  clearBucket(store.cards);
+  clearBucket(store.printings);
 }
 
 function getStore(): CacheStore {
@@ -105,7 +132,10 @@ function getStore(): CacheStore {
       });
       // Leaving a card or navigating back cancels unconsumed speculative prefetches without
       // discarding fresh 30 s LRU cache entries used for instant modal re-opens.
-      addEventListener("popstate", () => abortIdleFlights(target));
+      addEventListener("popstate", () => {
+        abortIdleFlights(target.cards);
+        abortIdleFlights(target.printings);
+      });
     }
   }
   return store;
@@ -140,43 +170,61 @@ export function cardDetailsPath(params: CardDetailsParams): string {
   return `/card-details?${query}`;
 }
 
-function readEntry(store: CacheStore, key: string): FoundReply | undefined {
-  const entry = store.entries.get(key);
+/** Canonical slim `/card-details?printingsOnly=1` URL for remaining-printings requests and cache keys. */
+function cardPrintingsPath(params: CardPrintingsParams): string {
+  const query = new URLSearchParams();
+  query.set("card", params.card);
+  query.set("mode", params.mode);
+  if (params.cursor) query.set("cursor", params.cursor);
+  if (params.size) query.set("size", params.size);
+  query.set("printingsOnly", "1");
+  return `/card-details?${query}`;
+}
+
+function readEntry<TReply, TCached extends TReply>(
+  bucket: CacheBucket<TReply, TCached>,
+  key: string,
+): TCached | undefined {
+  const entry = bucket.entries.get(key);
   if (!entry) return undefined;
   const age = Date.now() - entry.storedAt;
   if (age < 0 || age >= TTL_MS) {
-    store.entries.delete(key);
+    bucket.entries.delete(key);
     return undefined;
   }
   // Refresh LRU recency.
-  store.entries.delete(key);
-  store.entries.set(key, entry);
+  bucket.entries.delete(key);
+  bucket.entries.set(key, entry);
   return entry.reply;
 }
 
-function writeEntry(store: CacheStore, key: string, reply: FoundReply) {
-  store.entries.delete(key);
-  store.entries.set(key, { reply, storedAt: Date.now() });
-  while (store.entries.size > MAX_ENTRIES) {
-    const oldest = store.entries.keys().next().value;
+function writeEntry<TReply, TCached extends TReply>(
+  bucket: CacheBucket<TReply, TCached>,
+  key: string,
+  reply: TCached,
+) {
+  bucket.entries.delete(key);
+  bucket.entries.set(key, { reply, storedAt: Date.now() });
+  while (bucket.entries.size > MAX_ENTRIES) {
+    const oldest = bucket.entries.keys().next().value;
     if (oldest === undefined) break;
-    store.entries.delete(oldest);
+    bucket.entries.delete(oldest);
   }
 }
 
 /** Synchronously checks for a fresh cached `/card-details` reply so modals can paint immediately. */
 export function peekCardDetails(params: CardDetailsParams): FoundReply | undefined {
-  return readEntry(getStore(), cardDetailsPath(params));
+  return readEntry(getStore().cards, cardDetailsPath(params));
 }
 
 /** Stores a freshly loaded or refreshed `found` reply in the bounded LRU cache. */
 export function storeCardDetails(params: CardDetailsParams, reply: FoundReply) {
-  writeEntry(getStore(), cardDetailsPath(params), reply);
+  writeEntry(getStore().cards, cardDetailsPath(params), reply);
 }
 
 /** Evicts an entry when a refresh learns that the card or printing is gone or missing. */
 export function evictCardDetails(params: CardDetailsParams) {
-  getStore().entries.delete(cardDetailsPath(params));
+  getStore().cards.entries.delete(cardDetailsPath(params));
 }
 
 /**
@@ -186,23 +234,25 @@ export function evictCardDetails(params: CardDetailsParams) {
 export function cancelSpeculativeCardDetails(params?: CardDetailsParams) {
   const store = getStore();
   if (!params) {
-    abortIdleFlights(store);
+    abortIdleFlights(store.cards);
     return;
   }
   const key = cardDetailsPath(params);
-  const flight = store.inflight.get(key);
-  if (flight) abortUnclaimedFlight(store, key, flight);
+  const flight = store.cards.inflight.get(key);
+  if (flight) abortUnclaimedFlight(store.cards, key, flight);
 }
 
-function startFlight(
+function startFlight<TReply, TCached extends TReply>(
   store: CacheStore,
+  bucket: CacheBucket<TReply, TCached>,
   key: string,
+  isCacheable: (reply: TReply | undefined) => reply is TCached,
   background: boolean,
   register: boolean,
-): InFlight {
+): InFlight<TReply> {
   const controller = new AbortController();
   const epoch = store.epoch;
-  const flight: InFlight = {
+  const flight: InFlight<TReply> = {
     controller,
     outcome: Promise.resolve({ ok: true, reply: undefined }),
     waiters: 0,
@@ -213,18 +263,18 @@ function startFlight(
   if (background) {
     flight.expiresAt = Date.now() + SPECULATIVE_FLIGHT_TTL_MS;
     flight.expiryTimer = setTimeout(
-      () => abortUnclaimedFlight(store, key, flight),
+      () => abortUnclaimedFlight(bucket, key, flight),
       SPECULATIVE_FLIGHT_TTL_MS,
     );
   }
   // Always capture the raw outcome without foreground tracking here; foreground callers attach
   // their own AbortSignal via trackForeground() so joined prefetches recover on bfcache restore
   // and closing a failed modal clears its lost-request entry cleanly.
-  flight.outcome = (async (): Promise<FlightOutcome> => {
+  flight.outcome = (async (): Promise<FlightOutcome<TReply>> => {
     try {
-      const reply = await fetchJson<CardReply>(key, controller.signal);
-      if (!controller.signal.aborted && reply?.status === "found" && store.epoch === epoch) {
-        writeEntry(store, key, reply);
+      const reply = await fetchJson<TReply>(key, controller.signal);
+      if (!controller.signal.aborted && isCacheable(reply) && store.epoch === epoch) {
+        writeEntry(bucket, key, reply);
       }
       return { ok: true, reply };
     } catch (error) {
@@ -233,13 +283,19 @@ function startFlight(
   })().finally(() => {
     clearExpiry(flight);
     flight.finished = true;
-    if (register && store.inflight.get(key) === flight) {
-      store.inflight.delete(key);
+    if (register && bucket.inflight.get(key) === flight) {
+      bucket.inflight.delete(key);
     }
   });
-  if (register) store.inflight.set(key, flight);
+  if (register) bucket.inflight.set(key, flight);
   return flight;
 }
+
+const isFoundCard = (reply: CardReply | undefined): reply is FoundReply =>
+  reply?.status === "found";
+
+const isCacheablePrintings = (reply: PrintingsResult | undefined): reply is CachedPrintingsReply =>
+  reply?.status === "printings" || reply?.status === "found";
 
 /**
  * Starts a single-flight speculative `/card-details` fetch if not already cached or in flight.
@@ -249,47 +305,45 @@ export function prefetchCardDetails(params: CardDetailsParams) {
   if (typeof fetch !== "function") return;
   const store = getStore();
   const key = cardDetailsPath(params);
-  const existing = store.inflight.get(key);
+  const existing = store.cards.inflight.get(key);
   if (existing && isFlightExpired(existing)) {
-    abortUnclaimedFlight(store, key, existing);
+    abortUnclaimedFlight(store.cards, key, existing);
   }
-  if (readEntry(store, key)) return;
-  const active = store.inflight.get(key);
+  if (readEntry(store.cards, key)) return;
+  const active = store.cards.inflight.get(key);
   if (active && !active.controller.signal.aborted) return;
-  abortIdleFlights(store);
-  void startFlight(store, key, true, true);
+  abortIdleFlights(store.cards);
+  void startFlight(store, store.cards, key, isFoundCard, true, true);
 }
 
-/**
- * Loads `/card-details` through the 30 s LRU + single-flight cache.
- * Never caches failed, aborted, gone, or missing responses; `bypassCache` forces a fresh fetch.
- */
-export async function fetchCardDetails(
-  params: CardDetailsParams,
+async function fetchFromBucket<TReply extends { status: string }, TCached extends TReply>(
+  store: CacheStore,
+  bucket: CacheBucket<TReply, TCached>,
+  key: string,
+  isCacheable: (reply: TReply | undefined) => reply is TCached,
+  fallback: TReply,
   options?: { signal?: AbortSignal; bypassCache?: boolean },
-): Promise<CardReply> {
+): Promise<TReply> {
   const { signal, bypassCache = false } = options ?? {};
-  if (signal?.aborted) return { status: "failed" };
+  if (signal?.aborted) return fallback;
 
-  const store = getStore();
-  const key = cardDetailsPath(params);
-  let flight: InFlight;
+  let flight: InFlight<TReply>;
 
   if (bypassCache) {
-    store.entries.delete(key);
-    const existing = store.inflight.get(key);
-    if (existing) abortUnclaimedFlight(store, key, existing);
+    bucket.entries.delete(key);
+    const existing = bucket.inflight.get(key);
+    if (existing) abortUnclaimedFlight(bucket, key, existing);
     // Register the retry flight when no other active waiter owns the slot.
-    const canRegister = !store.inflight.has(key);
-    flight = startFlight(store, key, false, canRegister);
+    const canRegister = !bucket.inflight.has(key);
+    flight = startFlight(store, bucket, key, isCacheable, false, canRegister);
   } else {
-    const hit = readEntry(store, key);
+    const hit = readEntry(bucket, key);
     if (hit) return hit;
-    const existing = store.inflight.get(key);
+    const existing = bucket.inflight.get(key);
     if (existing && isFlightExpired(existing)) {
-      abortUnclaimedFlight(store, key, existing);
+      abortUnclaimedFlight(bucket, key, existing);
     }
-    const active = store.inflight.get(key);
+    const active = bucket.inflight.get(key);
     if (active && !active.controller.signal.aborted) {
       // Once a foreground modal joins a prefetch, clear the speculative deadline and promote it
       // so the foreground caller's AbortSignal owns its lifecycle.
@@ -297,12 +351,12 @@ export async function fetchCardDetails(
       active.background = false;
       flight = active;
     } else {
-      flight = startFlight(store, key, false, true);
+      flight = startFlight(store, bucket, key, isCacheable, false, true);
     }
   }
 
   flight.waiters++;
-  const waiter = new Promise<CardReply>((resolve, reject) => {
+  const waiter = new Promise<TReply>((resolve, reject) => {
     let settled = false;
     const onAbort = () => {
       if (settled) return;
@@ -310,10 +364,10 @@ export async function fetchCardDetails(
       flight.waiters--;
       if (flight.waiters === 0 && !flight.background && !flight.finished) {
         clearExpiry(flight);
-        if (store.inflight.get(key) === flight) store.inflight.delete(key);
+        if (bucket.inflight.get(key) === flight) bucket.inflight.delete(key);
         flight.controller.abort();
       }
-      resolve({ status: "failed" });
+      resolve(fallback);
     };
     if (signal?.aborted) {
       onAbort();
@@ -329,7 +383,7 @@ export async function fetchCardDetails(
         reject(outcome.error);
         return;
       }
-      resolve(outcome.reply ?? { status: "failed" });
+      resolve(outcome.reply ?? fallback);
     });
   });
 
@@ -337,6 +391,44 @@ export async function fetchCardDetails(
     return await trackForeground(key, waiter, signal);
   } catch {
     // Also when the player moved on, and then nobody reads this.
-    return { status: "failed" };
+    return fallback;
   }
+}
+
+/**
+ * Loads `/card-details` through the 30 s LRU + single-flight cache.
+ * Never caches failed, aborted, gone, or missing responses; `bypassCache` forces a fresh fetch.
+ */
+export function fetchCardDetails(
+  params: CardDetailsParams,
+  options?: { signal?: AbortSignal; bypassCache?: boolean },
+): Promise<CardReply> {
+  const store = getStore();
+  return fetchFromBucket(
+    store,
+    store.cards,
+    cardDetailsPath(params),
+    isFoundCard,
+    { status: "failed" },
+    options,
+  );
+}
+
+/**
+ * Loads remaining printings (`/card-details?printingsOnly=1`) through the same 30 s LRU,
+ * single-flight, `return`/bfcache invalidation, and foreground Safari bfcache tracking.
+ */
+export function fetchCardPrintings(
+  params: CardPrintingsParams,
+  options?: { signal?: AbortSignal; bypassCache?: boolean },
+): Promise<PrintingsResult> {
+  const store = getStore();
+  return fetchFromBucket(
+    store,
+    store.printings,
+    cardPrintingsPath(params),
+    isCacheablePrintings,
+    { status: "failed" },
+    options,
+  );
 }

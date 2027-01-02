@@ -4,6 +4,7 @@ import { globSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GET as cardPrintings } from "@/app/api/cards/[cardKey]/printings/route";
 import { GET as card } from "@/app/api/cards/[cardKey]/route";
 import { answerOrRefuse } from "@/app/api/daemon-failure";
 import { POST as deck } from "@/app/api/deck/route";
@@ -75,6 +76,10 @@ interface Route {
 
 const cardAt = (cardKey: string, query = "") =>
   card(at(`/api/cards/${cardKey}${query}`), { params: Promise.resolve({ cardKey }) });
+const cardPrintingsAt = (cardKey: string, query = "") =>
+  cardPrintings(at(`/api/cards/${cardKey}/printings${query}`), {
+    params: Promise.resolve({ cardKey }),
+  });
 const printingAt = (printingId: string) =>
   printing(at(`/api/printings/${printingId}`), { params: Promise.resolve({ printingId }) });
 const symbolAt = (file: string) =>
@@ -101,6 +106,12 @@ const routes: Record<string, Route> = {
     what: "Card details are unavailable",
     valid: () => cardAt(ID),
     invalid: [() => cardAt("bolt"), () => cardAt(ID, "?cursor=1")],
+  },
+  "cards/[cardKey]/printings": {
+    contract: "GET /api/cards/{cardKey}/printings",
+    what: "Card details are unavailable",
+    valid: () => cardPrintingsAt(ID),
+    invalid: [() => cardPrintingsAt("bolt"), () => cardPrintingsAt(ID, "?cursor=1")],
   },
   "printings/[printingId]": {
     contract: "GET /api/printings/{printingId}",

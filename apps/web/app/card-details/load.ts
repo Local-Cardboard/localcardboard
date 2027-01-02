@@ -15,6 +15,12 @@ export type CardReply =
   | { status: "missing" }
   | { status: "failed"; message?: string };
 
+/** A page of a card's remaining printings without repeating the selected printing or shop copies. */
+export type PrintingsReply =
+  | { status: "printings"; printings: ModalPrinting[]; nextCursor: string | null }
+  | { status: "missing" }
+  | { status: "failed"; message?: string };
+
 type Wanted = {
   card: string;
   printing?: string;
@@ -23,6 +29,39 @@ type Wanted = {
   /** Printings per page. */
   size?: string;
 };
+
+type PrintingsWanted = Pick<Wanted, "card" | "cursor" | "size">;
+
+function fetchApi(url: URL, origin: string, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(8000);
+  return fetch(url, {
+    cache: "no-store",
+    headers: headersForApi(origin),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+}
+
+function makeResolvers(base: string | URL) {
+  const baseOrigin = new URL(base).origin;
+  const resolve = (reference: string) => new URL(reference, base).href;
+  const resolveSetSymbol = (reference: string) => {
+    const resolved = new URL(reference, base);
+    return resolved.origin === baseOrigin &&
+      /^\/api\/set-symbols\/[a-z0-9_]+\.svg$/.test(resolved.pathname)
+      ? `${resolved.pathname}${resolved.search}`
+      : resolved.href;
+  };
+  return { resolve, resolveSetSymbol };
+}
+
+function resolvePrintings(printings: PrintingSummary[], base: string | URL): ModalPrinting[] {
+  const { resolve, resolveSetSymbol } = makeResolvers(base);
+  return printings.map(({ listings: _listings, ...one }) => ({
+    ...one,
+    setSymbol: one.setSymbol && resolveSetSymbol(one.setSymbol),
+    thumbnail: one.thumbnail && resolve(one.thumbnail),
+  }));
+}
 
 /** Keep displayed formats plus any format where the card is allowed, so extra-card detection stays exact. */
 function slimLegalities(legalities: Partial<Record<string, string>>) {
@@ -48,23 +87,10 @@ export async function loadCard(
     url.searchParams.set("printingListings", "none");
     if (wanted.printing) url.searchParams.set("printing", wanted.printing);
     if (wanted.cursor) url.searchParams.set("cursor", wanted.cursor);
-    const timeout = AbortSignal.timeout(8000);
-    const response = await fetch(url, {
-      cache: "no-store",
-      headers: headersForApi(origin),
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
+    const response = await fetchApi(url, origin, signal);
     const reply: Reply<"GET /api/cards/{cardKey}"> = await response.json();
     const base = response.url || url;
-    const baseOrigin = new URL(base).origin;
-    const resolve = (reference: string) => new URL(reference, base).href;
-    const resolveSetSymbol = (reference: string) => {
-      const resolved = new URL(reference, base);
-      return resolved.origin === baseOrigin &&
-        /^\/api\/set-symbols\/[a-z0-9_]+\.svg$/.test(resolved.pathname)
-        ? `${resolved.pathname}${resolved.search}`
-        : resolved.href;
-    };
+    const { resolve, resolveSetSymbol } = makeResolvers(base);
     const resolveImage = (image: CardImage) => ({
       ...image,
       urls: {
@@ -73,12 +99,6 @@ export async function loadCard(
         display: resolve(image.urls.display),
       },
     });
-    const resolvePrintings = (printings: PrintingSummary[]) =>
-      printings.map(({ listings: _listings, ...one }) => ({
-        ...one,
-        setSymbol: one.setSymbol && resolveSetSymbol(one.setSymbol),
-        thumbnail: one.thumbnail && resolve(one.thumbnail),
-      }));
 
     if (reply.ok === true && response.ok) {
       const { card, printing, faces, rulings, shops, coverage, printings, nextCursor } = reply;
@@ -130,7 +150,7 @@ export async function loadCard(
           rulings,
           shops: shops.map((shop) => ({ ...shop, goPath: resolve(shop.goPath) })),
           coverage,
-          printings: resolvePrintings(printings),
+          printings: resolvePrintings(printings, base),
           nextCursor,
         },
       };
@@ -141,7 +161,7 @@ export async function loadCard(
           return {
             status: "gone",
             name: reply.name,
-            printings: resolvePrintings(reply.printings),
+            printings: resolvePrintings(reply.printings, base),
             nextCursor: reply.nextCursor,
           };
         case "invalid-cursor":
@@ -166,6 +186,62 @@ export async function loadCard(
     }
   } catch {
     // The modal says what didn't load and offers a retry.
+  }
+  return { status: "failed" };
+}
+
+export async function loadCardPrintings(
+  wanted: PrintingsWanted,
+  origin?: string,
+  signal?: AbortSignal,
+): Promise<PrintingsReply> {
+  if (!origin) {
+    const sample = sampleCard(wanted.card);
+    if (sample.status === "found") {
+      return {
+        status: "printings",
+        printings: sample.details.printings,
+        nextCursor: sample.details.nextCursor,
+      };
+    }
+    return sample.status === "missing" ? { status: "missing" } : { status: "failed" };
+  }
+  // The ID goes into a path, so take nothing that could change which address we call.
+  if (!/^[\w-]+$/.test(wanted.card)) return { status: "missing" };
+
+  try {
+    const url = new URL(`/api/cards/${wanted.card}/printings`, origin);
+    url.searchParams.set("pageSize", wanted.size ?? "1000");
+    url.searchParams.set("printingListings", "none");
+    if (wanted.cursor) url.searchParams.set("cursor", wanted.cursor);
+    const response = await fetchApi(url, origin, signal);
+    const reply: Reply<"GET /api/cards/{cardKey}/printings"> = await response.json();
+    const base = response.url || url;
+
+    if (reply.ok === true && response.ok) {
+      return {
+        status: "printings",
+        printings: resolvePrintings(reply.printings, base),
+        nextCursor: reply.nextCursor,
+      };
+    }
+    if (reply.ok === false) {
+      switch (reply.refusal) {
+        case "invalid-cursor":
+          // The printings changed while the player was looking, so start again.
+          if (wanted.cursor) {
+            return await loadCardPrintings({ ...wanted, cursor: undefined }, origin, signal);
+          }
+          return { status: "failed", message: reply.message };
+        case "bad-request":
+        case "not-found":
+          return { status: "missing" };
+        default:
+          return { status: "failed", message: reply.message };
+      }
+    }
+  } catch {
+    // The modal says some printings didn't load and offers a retry.
   }
   return { status: "failed" };
 }
