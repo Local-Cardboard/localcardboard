@@ -287,25 +287,43 @@ it("keeps that image under the large one until that can be drawn, for its own pr
   expect(page.shown().picture).toBe(urls("a").grid);
   page.asked[0]!.answer(card("a", ["a", "b"]));
   await page.wait();
-  expect(names(page)).toEqual(["thumb/a", "grid/a", "display/a"]);
+  expect(names(page)).toEqual(["grid/a", "display/a"]);
   await arrive(page);
-  expect(names(page)).toEqual(["thumb/a", "display/a"]);
+  expect(names(page)).toEqual(["display/a"]);
 
   page.shown().onPrintingChange("b");
   await page.wait(80);
   expect(page.shown().picture).toBeUndefined();
   page.asked[1]!.answer(card("b", ["b"]));
   await page.wait(200);
-  expect(names(page)).toEqual(["thumb/b", "display/b"]);
+  expect(names(page)).toEqual(["display/b"]);
   // Going back and forward opens b from this entry.
   expect(page.history.state).toEqual({ fromResults: true });
+});
+
+it("keeps a printing-picker thumbnail under the large image until it decodes, then removes it", async () => {
+  const page = await opened(null);
+  const first = card("a", ["a", "b"]);
+  first.details.printings[1]!.thumbnail = urls("b").thumb;
+  page.asked[0]!.answer(first);
+  await page.wait();
+  await arrive(page);
+
+  page.shown().onPrintingChange("b");
+  await page.wait();
+  expect(names(page)).toEqual(["thumb/b"]);
+  page.asked[1]!.answer(card("b", ["b"]));
+  await page.wait();
+  expect(names(page)).toEqual(["thumb/b", "display/b"]);
+  await arrive(page);
+  expect(names(page)).toEqual(["display/b"]);
 });
 
 it("shows no other image for a card opened from a link", async () => {
   const page = await opened(null);
   page.asked[0]!.answer(card("a", ["a"]));
   await page.wait();
-  expect(names(page)).toEqual(["thumb/a", "display/a"]);
+  expect(names(page)).toEqual(["display/a"]);
 });
 
 it("covers a broken large picture with the good ones, until it loads after all", async () => {
@@ -320,7 +338,7 @@ it("covers a broken large picture with the good ones, until it loads after all",
   expect(raised()).toEqual([]);
   large(page).onError();
   await page.wait();
-  expect(raised()).toEqual(["thumb/a", "grid/a"]);
+  expect(raised()).toEqual(["grid/a"]);
   // A failed front and its fallback pictures must all disappear on the back.
   await turn(page);
   expect(
@@ -330,9 +348,146 @@ it("covers a broken large picture with the good ones, until it loads after all",
   ).toEqual(["display/back"]);
   expect(raised()).toEqual([]);
   await turn(page);
-  expect(raised()).toEqual(["thumb/a", "grid/a"]);
+  expect(raised()).toEqual(["grid/a"]);
   await arrive(page);
   expect(raised()).toEqual([]);
+});
+
+it("unmounts a broken thumbnail fallback so it never covers the display image's alt text", async () => {
+  const page = await opened(null);
+  page.asked[0]!.answer(card("a", ["a"]));
+  await page.wait();
+  expect(names(page)).toEqual(["display/a"]);
+
+  // Display fails -> tries thumbnail fallback.
+  large(page).onError();
+  await page.wait();
+  expect(names(page)).toEqual(["thumb/a", "display/a"]);
+  const thumb = pictures(page).find(({ name }) => name === "thumb/a")!;
+  expect(thumb["data-fallback"]).toBe(true);
+
+  // Thumbnail also fails (e.g. dropped connection / 503) -> removes broken overlay.
+  thumb.onError();
+  await page.wait();
+  expect(names(page)).toEqual(["display/a"]);
+});
+
+it("ignores a stale decode completion after switching to another printing", async () => {
+  const page = await opened(null);
+  const first = card("a", ["a", "b"]);
+  first.details.printings[1]!.thumbnail = urls("b").thumb;
+  page.asked[0]!.answer(first);
+  await page.wait();
+
+  let resolveStaleDecode!: () => void;
+  large(page).onLoad({
+    currentTarget: {
+      decode: () =>
+        new Promise<void>((resolve) => {
+          resolveStaleDecode = resolve;
+        }),
+    },
+  });
+
+  // Switch to printing b before a's decode resolves.
+  page.shown().onPrintingChange("b");
+  await page.wait();
+  page.asked[1]!.answer(card("b", ["b"]));
+  await page.wait();
+  expect(names(page)).toEqual(["thumb/b", "display/b"]);
+
+  // Stale decode for a resolves now: b's preview thumbnail must stay until b itself decodes.
+  resolveStaleDecode();
+  await page.wait();
+  expect(names(page)).toEqual(["thumb/b", "display/b"]);
+});
+
+it("ignores a stale decode from an earlier visit after rapid A -> B -> A switching", async () => {
+  const page = await opened({ fromResults: true, picture: urls("a").grid });
+  page.asked[0]!.answer(card("a", ["a", "b"]));
+  await page.wait();
+  expect(names(page)).toEqual(["grid/a", "display/a"]);
+
+  let resolveVisit1!: () => void;
+  large(page).onLoad({
+    currentTarget: {
+      decode: () =>
+        new Promise<void>((resolve) => {
+          resolveVisit1 = resolve;
+        }),
+    },
+  });
+
+  // Switch A -> B -> A before visit #1's decode resolves.
+  page.shown().onPrintingChange("b");
+  await page.wait();
+  page.asked[1]!.answer(card("b", ["b"]));
+  await page.wait();
+
+  page.shown().onPrintingChange("a");
+  await page.wait();
+  expect(names(page)).toEqual(["grid/a", "display/a"]);
+
+  // Resolving visit #1's stale decode must not prematurely mark visit #2 drawn.
+  resolveVisit1();
+  await page.wait();
+  expect(names(page)).toEqual(["grid/a", "display/a"]);
+
+  // Visit #2's own decode marks it drawn and removes the grid image cleanly.
+  await arrive(page);
+  expect(names(page)).toEqual(["display/a"]);
+});
+
+it("handles failed front + failed thumb + DFC flip cleanly without retrying the broken thumb", async () => {
+  const images = ["front", "back"].map((id, face) => ({ face, name: id, urls: urls(id) }));
+  const page = await opened(null);
+  page.asked[0]!.answer(found("a", ["a"], { images }));
+  await page.wait();
+
+  large(page).onError();
+  await page.wait();
+  expect(names(page)).toEqual(["thumb/front", "display/front"]);
+
+  pictures(page)
+    .find(({ name }) => name === "thumb/front")!
+    .onError();
+  await page.wait();
+  expect(names(page)).toEqual(["display/front"]);
+
+  // Flip to back face and back to front: back renders cleanly and broken thumb stays unmounted.
+  await turn(page);
+  expect(
+    pictures(page)
+      .filter((p) => !p.hidden)
+      .map((p) => p.name),
+  ).toEqual(["display/back"]);
+
+  await turn(page);
+  expect(names(page)).toEqual(["display/front"]);
+});
+
+it("does not retry a printing-picker thumbnail that already failed before details arrived", async () => {
+  const page = await opened(null);
+  const first = card("a", ["a", "b"]);
+  first.details.printings[1]!.thumbnail = urls("b").thumb;
+  page.asked[0]!.answer(first);
+  await page.wait();
+
+  page.shown().onPrintingChange("b");
+  await page.wait();
+  expect(names(page)).toEqual(["thumb/b"]);
+
+  // Thumbnail fails while waiting for /card-details?size=1.
+  pictures(page)
+    .find(({ name }) => name === "thumb/b")!
+    .onError();
+  await page.wait();
+  expect(names(page)).toEqual([]);
+
+  // When printing b's details arrive with the exact same thumb URL, do not remount it.
+  page.asked[1]!.answer(card("b", ["b"]));
+  await page.wait();
+  expect(names(page)).toEqual(["display/b"]);
 });
 
 it("prioritizes the front card image and holds off on the back face until it draws or turns over", async () => {
@@ -344,25 +499,20 @@ it("prioritizes the front card image and holds off on the back face until it dra
   const priorities = () => pictures(page).map(({ name, fetchPriority }) => [name, fetchPriority]);
 
   // Front loads with high priority; back does not compete before front draws or the player turns it.
-  expect(priorities()).toEqual([
-    ["thumb/front", undefined],
-    ["display/front", "high"],
-  ]);
+  expect(priorities()).toEqual([["display/front", "high"]]);
 
   // Turning over before front finishes mounts the back immediately with high priority.
   await turn(page);
   expect(priorities()).toEqual([
-    ["thumb/front", undefined],
     ["display/front", "high"],
     ["display/back", "high"],
   ]);
 
   // Turning back before front draws hides the back again; once front draws, back loads at low priority.
   await turn(page);
-  expect(names(page)).toEqual(["thumb/front", "display/front"]);
+  expect(names(page)).toEqual(["display/front"]);
   await arrive(page);
   expect(priorities()).toEqual([
-    ["thumb/front", undefined],
     ["display/front", "high"],
     ["display/back", "low"],
   ]);

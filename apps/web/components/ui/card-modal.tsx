@@ -6,9 +6,20 @@ import type { CardModalProps } from "./card-modal/context";
 import { Header } from "./card-modal/frame";
 import { useContent } from "./card-modal/load-content";
 
-function Waiting({ picture, name }: { picture?: string; name: string }) {
+function Waiting({
+  picture,
+  preloadPicture,
+  name,
+}: {
+  picture?: string;
+  preloadPicture?: string;
+  name: string;
+}) {
   return (
     <>
+      {preloadPicture && (
+        <link rel="preload" as="image" href={preloadPicture} fetchPriority="high" />
+      )}
       <Header>
         <Dialog.Title>{name}</Dialog.Title>
       </Header>
@@ -113,7 +124,11 @@ export function CardModal(given: CardModalProps) {
             ) : details && Content ? (
               <Content {...props} details={details} />
             ) : (
-              <Waiting picture={props.picture} name={title} />
+              <Waiting
+                picture={props.picture}
+                preloadPicture={details?.printing.images[0]?.urls.display}
+                name={title}
+              />
             )}
           </Dialog.Popup>
         </Dialog.Viewport>

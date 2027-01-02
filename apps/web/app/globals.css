@@ -93,6 +93,12 @@ article li a,
   z-index: 1;
 }
 
+/* Keep the SSR hero above result tiles (which create stacking contexts via isolation: isolate). */
+[data-ssr-card] {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+}
 /* Base UI manages focus, dismissal and positioning. */
 [data-backdrop],
 [data-viewport] {
@@ -107,6 +113,7 @@ article li a,
   place-items: center;
 }
 [data-viewport] > [role="dialog"],
+[data-offline-dialog],
 [data-popup],
 [data-printings] {
   box-sizing: border-box;
@@ -117,9 +124,19 @@ article li a,
   overflow: auto;
   overscroll-behavior: contain;
 }
-[data-viewport] > [role="dialog"] {
+[data-viewport] > [role="dialog"],
+[data-offline-dialog] {
   width: min(95vw, 42rem);
   max-height: 95dvh;
+}
+[data-offline-dialog] {
+  padding: 0;
+}
+[data-offline-dialog] > div {
+  padding: 0.5rem;
+}
+[data-offline-dialog]::backdrop {
+  background: rgb(0 0 0 / 40%);
 }
 [data-popup],
 [data-printings] {
@@ -142,23 +159,36 @@ article li a,
   height: 95dvh;
   overflow: hidden;
 }
-[data-viewport] header {
+[data-viewport] header,
+[data-offline-dialog] header {
   display: flex;
   align-items: start;
   justify-content: space-between;
 }
-[data-viewport] header > div {
+[data-viewport] header > div,
+[data-offline-dialog] header > div {
   flex: 1;
   min-width: 0;
   max-height: 30dvh;
   overflow: auto;
 }
-[data-viewport] header h2 {
+[data-viewport] header h2,
+[data-offline-dialog] header h2 {
   margin: 0;
 }
 [data-card-body] {
   overflow: auto;
   overscroll-behavior: contain;
+}
+[data-ssr-mana] {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+}
+[data-ssr-symbol] {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
 }
 /* A short panel still needs room to keep the tab list at the scrollport's top. */
 [data-card-tabs] {

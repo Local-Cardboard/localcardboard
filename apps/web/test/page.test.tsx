@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { startTransition, use, useState } from "react";
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
@@ -349,8 +350,12 @@ it("skips the default Lightning Bolt search on a shared card link and loads the 
   expect(paths).not.toContain("/api/search");
   expect(paths).toContain("/api/cards/bolt");
   expect(html).not.toContain("CLU #141");
-  // The browser connects to the large picture's host while it waits for JavaScript.
+  // The browser connects to the large picture's host, preloads it, and paints the SSR hero before JS runs.
   expect(html).toContain('<link rel="preconnect" href="https://pictures.test"/>');
+  expect(html).toMatch(
+    /<link rel="preload" as="image" href="https:\/\/pictures\.test\/display\/bolt\.webp\?1" fetchPriority="high"\/>/i,
+  );
+  expect(html).toContain('<img src="https://pictures.test/display/bolt.webp?1"');
 });
 
 it("connects to no picture host without a shared card's picture", async () => {
@@ -448,12 +453,24 @@ it("deprioritizes hidden background grid tiles and deduplicates preconnect when 
   );
   const html = await render({ q: "bolt", card: "bolt-0", printing: "p0" });
   expect(html.match(/rel="preconnect" href="https:\/\/pictures\.test"/g)).toHaveLength(1);
-  // Only the visible modal card gets high priority; hidden background tiles stay lazy and low.
+  // Only the visible modal card (hoisted preload + SSR hero img) gets high priority; hidden
+  // background tiles stay lazy and low.
   expect(html).toContain(
-    '<link rel="preload" href="https://pictures.test/display/p0.webp" as="image" fetchPriority="high"/>',
+    '<link rel="preload" as="image" href="https://pictures.test/display/p0.webp" fetchPriority="high"/>',
   );
-  expect(html.match(/fetchPriority="high"/g)).toHaveLength(1);
+  expect(html).toContain('<img src="https://pictures.test/display/p0.webp" fetchPriority="high"');
+  expect(html.match(/fetchPriority="high"/g)).toHaveLength(2);
   expect(html).not.toContain('loading="eager"');
   expect(html).not.toContain('media="(min-width:');
   expect(html.match(/loading="lazy" decoding="async" fetchPriority="low"/g)).toHaveLength(4);
+});
+
+it("stacks the SSR card hero above isolated result tile articles in CSS", () => {
+  const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  const ssrRule = /\[data-ssr-card\]\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(ssrRule).toContain("position: fixed");
+  const ssrZ = Number(/z-index:\s*(\d+)/.exec(ssrRule)?.[1] ?? "0");
+  const tileButtonRule = /\[data-tile-fallback\]\s+button\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const tileZ = Number(/z-index:\s*(\d+)/.exec(tileButtonRule)?.[1] ?? "0");
+  expect(ssrZ).toBeGreaterThan(tileZ);
 });

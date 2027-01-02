@@ -1,7 +1,8 @@
 "use client";
 
 import type { MouseEvent, ReactNode } from "react";
-import { loadContent } from "./load-content";
+import { prefetchCardDetails } from "../../../app/card-details/prefetch";
+import { loadContent, loadModal } from "./load-content";
 
 type TileImage = Pick<HTMLImageElement, "complete" | "naturalWidth" | "src"> &
   Partial<Pick<HTMLImageElement, "currentSrc" | "srcset" | "getAttribute">>;
@@ -30,14 +31,9 @@ export function isPlainClick(event: MouseEvent) {
   );
 }
 
-let warmed = false;
 /** Starts loading the card modal's own code once a player shows they may open a card. */
 export const warmModal = () => {
-  if (warmed) return;
-  warmed = true;
-  void import("../card-modal").catch(() => {
-    warmed = false;
-  });
+  void loadModal();
 };
 
 /**
@@ -53,7 +49,9 @@ export function openCardLink(href: string, tile?: TileImage | null) {
   const failed = tile?.complete && tile.naturalWidth === 0;
   const responsive = Boolean(tile?.srcset || tile?.getAttribute?.("srcset"));
   const picture = failed ? undefined : tile?.currentSrc || (responsive ? undefined : tile?.src);
+  warmModal();
   void loadContent();
+  prefetchCardDetails(href);
   history.pushState({ fromResults: true, picture }, "", href);
 }
 

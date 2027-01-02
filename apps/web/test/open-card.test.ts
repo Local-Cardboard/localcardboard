@@ -2,6 +2,7 @@ import type { CardFound } from "@localcardboard/contracts";
 import { NextRequest } from "next/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CardReply } from "../app/card-details/load";
+import { clearPrefetchedCardDetails, prefetchCardDetails } from "../app/card-details/prefetch";
 import { askApi } from "./ask-api";
 import { found, gone, matchList, openCard, openCardOnce } from "./tiny-browser";
 
@@ -89,20 +90,35 @@ describe("a card opened from a link", () => {
 });
 
 describe("the printing a player chose", () => {
-  // Result tiles link to a printing, so a wait there would slow down every card opened.
-  it("is asked for at once when a card opens, and once the player stops when they step", async () => {
+  // Opening a card, clicking a printing, and retrying ask right away; only rapid steps debounce.
+  it("is asked for at once on open, click, and retry, and debounced during rapid stepping", async () => {
     const page = await openCard("/?card=bolt&printing=a");
     onTestFinished(page.close);
-    await page.wait(40);
+    await page.wait();
     expect(page.asked.map(({ printing }) => printing)).toEqual(["a"]);
     page.asked[0]!.answer(found("a", ["a", "b", "c", "d"]));
     await page.wait();
-    for (const id of ["b", "c", "d"]) {
-      page.shown().onPrintingChange(id);
+
+    // First click asks immediately without an 80 ms wait.
+    page.shown().onPrintingChange("b");
+    await page.wait();
+    expect(page.asked.map(({ printing }) => printing)).toEqual(["a", "b"]);
+
+    // Rapid steps within 80 ms abort b, skip c, and ask only for d once stepping stops.
+    for (const id of ["c", "d"]) {
       await page.wait(40);
+      page.shown().onPrintingChange(id);
     }
+    expect(page.asked[1]!.over).toBe(true);
     await page.wait(80);
-    expect(page.asked.map(({ printing }) => printing)).toEqual(["a", "d"]);
+    expect(page.asked.map(({ printing }) => printing)).toEqual(["a", "b", "d"]);
+
+    // Clicking "Try again" asks immediately without waiting 80 ms.
+    page.asked[2]!.drop();
+    await page.wait();
+    page.shown().onRetry();
+    await page.wait();
+    expect(page.asked.map(({ printing }) => printing)).toEqual(["a", "b", "d", "d"]);
   });
 
   // React stops the last request only after it has drawn the new choice.
@@ -388,6 +404,119 @@ it("shows SSR-loaded initial card details and contacts immediately with no clien
     printing: "a",
     contacts: initialContacts,
   });
+});
+
+it("reuses a /card-details prefetch started on tile click without fetching twice, and aborts it on close", async () => {
+  let aborted = false;
+  let resolveFetch!: (reply: CardReply) => void;
+  const fetchSpy = vi.fn((_input: string, init?: { signal?: AbortSignal }) => {
+    init?.signal?.addEventListener("abort", () => {
+      aborted = true;
+    });
+    return new Promise((resolve) => {
+      resolveFetch = (reply) => resolve({ ok: true, json: () => Promise.resolve(reply) });
+    });
+  });
+  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
+  vi.stubGlobal("fetch", fetchSpy);
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  expect(fetchSpy.mock.calls[0]![0]).toBe("/card-details?card=bolt&mode=live&printing=a");
+  vi.unstubAllGlobals();
+
+  const page = await openCard("/?card=bolt&printing=a");
+  await page.wait();
+  // OpenCard consumed the in-flight prefetch instead of starting a second /card-details request.
+  expect(page.asked).toHaveLength(0);
+  resolveFetch(found("a", ["a", "b"]));
+  await page.wait();
+  expect(page.shown()).toMatchObject({ status: "ready", printing: "a" });
+  expect(aborted).toBe(false);
+  await page.close();
+
+  // Closing while a consumed prefetch is still in flight aborts it.
+  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
+  vi.stubGlobal("fetch", fetchSpy);
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=b");
+  vi.unstubAllGlobals();
+  const second = await openCard("/?card=bolt&printing=b");
+  await second.wait();
+  expect(second.asked).toHaveLength(0);
+  await second.close();
+  expect(aborted).toBe(true);
+});
+
+it("drops stale, mismatched, settled, or pre-return /card-details prefetches cleanly", async () => {
+  const signals: AbortSignal[] = [];
+  const fetchSpy = vi.fn((_input: string, init?: { signal?: AbortSignal }) => {
+    if (init?.signal) signals.push(init.signal);
+    return Promise.resolve({ ok: false, json: () => Promise.resolve({ status: "failed" }) });
+  });
+
+  // 1. A settled (failed) unconsumed prefetch is NOT reused on a second click for the same card.
+  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
+  vi.stubGlobal("fetch", fetchSpy);
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  await new Promise((resolve) => setImmediate(resolve));
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  expect(fetchSpy).toHaveBeenCalledTimes(2);
+  clearPrefetchedCardDetails();
+
+  // 2. Mismatched mode/card/printing aborts the old prefetch and lets OpenCard fetch fresh.
+  const slowFetch = vi.fn((_input: string, init?: { signal?: AbortSignal }) => {
+    if (init?.signal) signals.push(init.signal);
+    return new Promise(() => {});
+  });
+  vi.stubGlobal("fetch", slowFetch);
+  prefetchCardDetails("/?q=bolt&mode=mock&card=bolt&printing=a");
+  vi.unstubAllGlobals();
+
+  const page = await openCard("/?card=bolt&printing=a"); // mode=live != mode=mock
+  await page.wait();
+  expect(signals.at(-1)!.aborted).toBe(true);
+  expect(page.asked).toHaveLength(1);
+  await page.close();
+
+  // 3. Clearing on navigation / return aborts an unconsumed prefetch.
+  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
+  vi.stubGlobal("fetch", slowFetch);
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=c");
+  clearPrefetchedCardDetails();
+  expect(signals.at(-1)!.aborted).toBe(true);
+  vi.unstubAllGlobals();
+});
+
+it("expires an unconsumed settled /card-details prefetch after its TTL while keeping fresh ones", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  const { takePrefetchedCardDetails } = await import("../app/card-details/prefetch");
+  const fetchSpy = vi.fn(() =>
+    Promise.resolve({ ok: true, json: () => Promise.resolve(found("a", ["a"])) }),
+  );
+  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
+  vi.stubGlobal("fetch", fetchSpy);
+
+  // Fresh settled prefetch (< 10 s) is consumed normally.
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  await vi.advanceTimersByTimeAsync(100);
+  const fresh = takePrefetchedCardDetails(
+    { card: "bolt", mode: "live", printing: "a" },
+    new AbortController().signal,
+  );
+  expect(fresh).toBeDefined();
+  expect(await fresh).toMatchObject({ status: "found" });
+
+  // A 60-second-old settled prefetch is expired and ignored.
+  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  await vi.advanceTimersByTimeAsync(60_000);
+  const stale = takePrefetchedCardDetails(
+    { card: "bolt", mode: "live", printing: "a" },
+    new AbortController().signal,
+  );
+  expect(stale).toBeUndefined();
 });
 
 it("asks for the sample contacts when it shows sample cards", async () => {
