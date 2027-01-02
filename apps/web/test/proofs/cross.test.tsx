@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadCard } from "../../app/card-details/load";
+import { loadCard, loadCardPrintings } from "../../app/card-details/load";
 import { CardProvider } from "../../components/ui/card-modal/context";
 import { Shops } from "../../components/ui/card-modal/shops";
 import { cardProps, sampleDetails } from "../card";
@@ -85,6 +85,20 @@ describe("the card details", () => {
       expect(size).toBeGreaterThanOrEqual(1);
       expect(size).toBeLessThanOrEqual(most);
     }
+
+    const printingsSizes: string[] = [];
+    vi.stubGlobal("fetch", async (url: URL) => {
+      printingsSizes.push(url.searchParams.get("pageSize")!);
+      return Response.json({ ok: false, refusal: "not-found", message: "No." }, { status: 404 });
+    });
+    await loadCardPrintings({ card: "x", cursor: "c1" }, "http://api.test");
+    expect(printingsSizes).toEqual(["1000"]);
+    const mostPrintings = Number(
+      /MOST_PRINTINGS_WITHOUT_LISTINGS = ([\d_]+)/
+        .exec(api("db/card-endpoint.ts"))![1]!
+        .replaceAll("_", ""),
+    );
+    expect(Number(printingsSizes[0])).toBeLessThanOrEqual(mostPrintings);
   });
 });
 

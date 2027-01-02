@@ -170,6 +170,7 @@ fn every_length_of_price_fits_its_room() {
         assert!(listing.1 >= 0 || text[15] < TOO_LONG);
     }
     (card.row_off, card.row_json) = (vec![0, 1], b"[".to_vec());
+    card.image_code = vec![crate::layout::IMAGE_TAG_EXTRA << crate::layout::IMAGE_TAG_SHIFT];
     (card.image_off, card.image_json) = (vec![0, 1], b"i".to_vec());
     let (c, s) = (&card.view(), &stock.view());
     let writes = |prices: &[u32]| {

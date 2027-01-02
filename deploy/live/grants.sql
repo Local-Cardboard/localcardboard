@@ -72,6 +72,11 @@ REVOKE ALL PRIVILEGES ON TABLE public.card_name
 REVOKE ALL PRIVILEGES ON SCHEMA public
   FROM :"api_role", :"import_role", :"publisher_role", :"monitor_role", :"backup_role";
 
+-- Keep the SECURITY DEFINER trigger function non-executable by PUBLIC and runtime roles
+-- even after a `pg_restore --no-acl` recreates it with default PUBLIC EXECUTE.
+REVOKE ALL ON FUNCTION public.sync_card_printing_image()
+  FROM PUBLIC, :"api_role", :"import_role", :"publisher_role", :"monitor_role", :"backup_role";
+
 DO $$
 DECLARE
   db_name                text := current_database();
@@ -117,6 +122,7 @@ BEGIN
     EXECUTE format('REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM %I', service_login);
     EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.card_name FROM %I', service_login);
     EXECUTE format('REVOKE ALL PRIVILEGES ON SCHEMA public FROM %I', service_login);
+    EXECUTE format('REVOKE ALL ON FUNCTION public.sync_card_printing_image() FROM %I', service_login);
     EXECUTE format('REVOKE ALL PRIVILEGES ON DATABASE %I FROM %I', db_name, service_login);
     IF has_drizzle THEN
       EXECUTE format('REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA drizzle FROM %I', service_login);
@@ -147,6 +153,7 @@ GRANT SELECT ON
   public.shop,
   public.shop_weekly_event,
   public.card_printing,
+  public.card_printing_image,
   public.card_set,
   public.set_symbol,
   public.card_keyword,
@@ -184,6 +191,7 @@ GRANT SELECT, INSERT, UPDATE ON public.moxfield_pace TO :"api_role";
 --        * SELECT on all snapshot/search relations (already covered below)
 --    - Trigger side-effects covered:
 --        * card_printing / card_set / digital_printing / card_price -> search_facts_state
+--        * card_printing -> card_printing_image (sync_card_printing_image)
 --        * card_printing -> stock_line (card_printing_sync_stock_card_key)
 --        * stock_line -> card_printing (stock_line_set_card_key)
 --    - ZERO access to shop_click, deck_submission, moxfield_pace, card_symbol, drizzle
@@ -218,6 +226,7 @@ GRANT SELECT, INSERT, DELETE ON
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON
   public.card_printing_hash,
+  public.card_printing_image,
   public.digital_printing,
   public.card_name_index,
   public.card_name_vocab,
@@ -243,6 +252,7 @@ GRANT USAGE ON SCHEMA public TO :"publisher_role";
 
 GRANT SELECT ON
   public.card_printing,
+  public.card_printing_image,
   public.card_set,
   public.card_keyword,
   public.digital_printing,

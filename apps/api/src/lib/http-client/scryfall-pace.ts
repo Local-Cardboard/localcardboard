@@ -30,8 +30,15 @@ export function isScryfall(url: string): boolean {
 }
 
 export interface ScryfallPace {
-  send<T>(request: () => Promise<T>): Promise<T>;
+  send<T>(request: () => Promise<T>, signal?: AbortSignal): Promise<T>;
   pause(ms: number): Promise<void>;
+}
+
+function abortError(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) return signal.reason;
+  const error = new Error("The operation was aborted");
+  error.name = "AbortError";
+  return error;
 }
 
 interface ScryfallPaceOptions {
@@ -43,10 +50,40 @@ interface ScryfallPaceOptions {
 export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
   const { dir } = options;
   const now = options.now ?? monotonicNow;
-  const sleep = options.sleep ?? ((ms: number) => delay(ms));
+  const customSleep = options.sleep;
 
-  async function sleepUntil(time: number) {
-    for (let wait = time - now(); wait > 0; wait = time - now()) await sleep(wait);
+  async function sleepMs(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) throw abortError(signal);
+    if (!customSleep) {
+      await delay(ms, undefined, signal ? { signal } : undefined);
+      return;
+    }
+    if (!signal) {
+      await customSleep(ms);
+      return;
+    }
+    const sleeping = customSleep(ms);
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => reject(abortError(signal));
+      signal.addEventListener("abort", onAbort, { once: true });
+      sleeping.then(
+        () => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        },
+        (error: unknown) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  async function sleepUntil(time: number, signal?: AbortSignal) {
+    for (let wait = time - now(); wait > 0; wait = time - now()) {
+      await sleepMs(wait, signal);
+    }
+    if (signal?.aborted) throw abortError(signal);
   }
 
   async function readFolder(): Promise<{ pausedUntil: number; done: string[] }> {
@@ -78,10 +115,15 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
     return at - turn * TURN_MS < SEND_WINDOW_MS ? turn : turn + 1;
   }
 
-  async function claimTurns(span: number): Promise<number> {
+  async function claimTurns(span: number, signal?: AbortSignal): Promise<number> {
     for (let first = firstOpenTurn(); ;) {
+      if (signal?.aborted) throw abortError(signal);
       const files = turnFiles(first, span);
-      const made = await makeEach(files);
+      const made = await makeEach(files, signal);
+      if (signal?.aborted) {
+        await remove(files.slice(0, made)).catch(() => {});
+        throw abortError(signal);
+      }
       if (made < span) {
         await remove(files.slice(0, made));
         first += made + 1;
@@ -94,12 +136,16 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
     }
   }
 
-  async function makeEach(files: string[]): Promise<number> {
+  async function makeEach(files: string[], signal?: AbortSignal): Promise<number> {
     for (const [made, file] of files.entries()) {
+      if (signal?.aborted) return made;
       try {
         await writeFile(file, "", { flag: "wx" });
       } catch (error) {
-        if (!alreadyThere(error)) throw error;
+        if (!alreadyThere(error)) {
+          await remove(files.slice(0, made)).catch(() => {});
+          throw error;
+        }
         return made;
       }
     }
@@ -107,19 +153,42 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
   }
 
   return {
-    async send(request) {
+    async send(request, signal) {
+      if (signal?.aborted) throw abortError(signal);
       await mkdir(dir, { recursive: true });
+      if (signal?.aborted) throw abortError(signal);
       for (let span = 1; ;) {
+        if (signal?.aborted) throw abortError(signal);
         const { pausedUntil, done } = await readFolder();
         await remove(done);
-        await sleepUntil(pausedUntil);
-        const first = await claimTurns(span);
-        await sleepUntil(first * TURN_MS);
-        // Nothing is waited for between this check and the request, so a pause another
-        // process writes meanwhile isn't missed.
-        if ((await readFolder()).pausedUntil > now()) continue;
-        if (now() < (first + span - 1) * TURN_MS + SEND_WINDOW_MS) return request();
-        span++;
+        await sleepUntil(pausedUntil, signal);
+        const first = await claimTurns(span, signal);
+        let ready = false;
+        try {
+          await sleepUntil(first * TURN_MS, signal);
+          // Nothing is waited for between this check and the request, so a pause another
+          // process writes meanwhile isn't missed.
+          const afterWake = await readFolder();
+          if (signal?.aborted) throw abortError(signal);
+          if (afterWake.pausedUntil > now()) continue;
+          if (now() < (first + span - 1) * TURN_MS + SEND_WINDOW_MS) {
+            ready = true;
+          } else {
+            span++;
+          }
+        } catch (error) {
+          if (signal?.aborted) {
+            await remove(turnFiles(first, span)).catch(() => {});
+          }
+          throw error;
+        }
+        if (ready) {
+          if (signal?.aborted) {
+            await remove(turnFiles(first, span)).catch(() => {});
+            throw abortError(signal);
+          }
+          return request();
+        }
       }
     },
 

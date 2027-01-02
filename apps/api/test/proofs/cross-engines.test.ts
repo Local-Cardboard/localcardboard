@@ -5,7 +5,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadCard } from "../../../web/app/card-details/load";
 import { answerOrRefuse } from "@/app/api/daemon-failure";
-import { answerCard } from "@/db/card-endpoint";
+import { answerCard, answerCardPrintings } from "@/db/card-endpoint";
 import { answerGo, goPath } from "@/db/go-endpoint";
 import { rows } from "@/db/query";
 import { cardPrinting, clickPages, shopClick, stockLine } from "@/db/schema";
@@ -840,6 +840,7 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
       const routes = files.filter((file) => file.endsWith("/route.ts"));
       expect(routes.map((file) => file.slice(0, -"/route.ts".length)).toSorted()).toEqual([
         "cards/[cardKey]",
+        "cards/[cardKey]/printings",
         "deck",
         "go",
         "health",
@@ -862,6 +863,10 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
           const card = get(`/api/cards/${MADE_UP_CARD.key}?${more}${area}`);
           expect(kept(await answerCard(db, card, { cardKey: MADE_UP_CARD.key }))).toBe("no-store");
         }
+        const printings = get(`/api/cards/${MADE_UP_CARD.key}/printings?${area}`);
+        expect(kept(await answerCardPrintings(db, printings, { cardKey: MADE_UP_CARD.key }))).toBe(
+          "no-store",
+        );
         const one = get(`/api/printings/${printing}?${area}`);
         expect(kept(await answerCard(db, one, { printingId: printing }))).toBe("no-store");
         const shops = await answerShops(db, get(`/api/shops?${area}`), new Date());

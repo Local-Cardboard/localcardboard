@@ -1,14 +1,13 @@
 //! Compact in-memory indexes built with zero snapshot format changes:
 //! - `StatExtIndex`: `pow`/`tou` cross-stat bitsets and `pt` (`pow + tou`) step index
 //! - `CostIndex`: unique `f_cost` / `f_perm_cost` tuple postings for `m:` and `devotion:`
-//! - `TextExtIndex`: lazy (`OnceLock`) unique-tuple word postings for `fFlavor`, reminder-text
-//!   delta over `CardIndex::Oracle` for `fFull`, and `~` presence bitsets for `fTilde` /
-//!   `fTildeFull`.
+//! - `TextExtIndex`: unique-tuple word postings for `fFlavor`, reminder-text delta over
+//!   `CardIndex::Oracle` for `fFull`, and `~` presence bitsets for `fTilde` / `fTildeFull`,
+//!   pre-built off the request path in `CardPart::build`.
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
 
 use memchr::memmem;
 
@@ -562,47 +561,44 @@ pub struct TildeMeta {
     pub extra_rows: Vec<u32>,
 }
 
-/// Lazily initialized in-memory text indexes so `LoadedSnapshot::open` faults zero
-/// `str_bytes` pages on startup/reload and builds each compact index once on first use.
-#[derive(Default)]
+/// Pre-built in-memory text indexes constructed during `CardPart::build` off the query
+/// path so startup and full reloads never incur first-query cold spikes.
 pub struct TextExtIndex {
-    flavor: OnceLock<TupleWordIndex>,
-    full_delta: OnceLock<FullOracleDelta>,
-    tilde_oracle: OnceLock<TildeMeta>,
-    tilde_full: OnceLock<TildeMeta>,
+    flavor: TupleWordIndex,
+    full_delta: FullOracleDelta,
+    tilde_oracle: TildeMeta,
+    tilde_full: TildeMeta,
 }
 
 impl TextExtIndex {
-    pub fn flavor(&self, c: &CardView) -> &TupleWordIndex {
-        self.flavor.get_or_init(|| build_flavor_index(c))
-    }
-
-    pub fn full_delta(&self, c: &CardView) -> &FullOracleDelta {
-        self.full_delta.get_or_init(|| build_full_oracle_delta(c))
-    }
-
-    pub fn tilde_oracle(&self, c: &CardView) -> &TildeMeta {
-        self.tilde_oracle
-            .get_or_init(|| build_tilde_meta(c, c.p_f_oracle, c.p_f_tilde))
-    }
-
-    pub fn tilde_full(&self, c: &CardView) -> &TildeMeta {
-        self.tilde_full
-            .get_or_init(|| build_tilde_meta(c, c.p_f_full, c.p_f_tilde_full))
-    }
-
-    /// Where each of the four lives once made.
-    #[cfg(test)]
-    pub(crate) fn lazy_caches(&self) -> [Option<usize>; 4] {
-        fn at<T>(cell: &OnceLock<T>) -> Option<usize> {
-            cell.get().map(|made| std::ptr::from_ref(made) as usize)
+    pub fn from_parts(
+        flavor: TupleWordIndex,
+        full_delta: FullOracleDelta,
+        tilde_oracle: TildeMeta,
+        tilde_full: TildeMeta,
+    ) -> TextExtIndex {
+        TextExtIndex {
+            flavor,
+            full_delta,
+            tilde_oracle,
+            tilde_full,
         }
-        [
-            at(&self.flavor),
-            at(&self.full_delta),
-            at(&self.tilde_oracle),
-            at(&self.tilde_full),
-        ]
+    }
+
+    pub fn flavor(&self) -> &TupleWordIndex {
+        &self.flavor
+    }
+
+    pub fn full_delta(&self) -> &FullOracleDelta {
+        &self.full_delta
+    }
+
+    pub fn tilde_oracle(&self) -> &TildeMeta {
+        &self.tilde_oracle
+    }
+
+    pub fn tilde_full(&self) -> &TildeMeta {
+        &self.tilde_full
     }
 }
 
@@ -675,7 +671,7 @@ fn intern_nul_word(words: &mut HashMap<String, usize>, word: &str, nul_buf: &mut
     }
 }
 
-fn build_flavor_index(c: &CardView) -> TupleWordIndex {
+pub(crate) fn build_flavor_index(c: &CardView) -> TupleWordIndex {
     let mut by_tuple: HashMap<i32, usize> = HashMap::new();
     let mut unique_tids: Vec<i32> = Vec::new();
     let mut tuple_printings: Vec<Vec<u32>> = Vec::new();
@@ -717,7 +713,7 @@ fn build_flavor_index(c: &CardView) -> TupleWordIndex {
     TupleWordIndex::build(unique_tids.len(), words, rows, row_off, row_items)
 }
 
-fn build_full_oracle_delta(c: &CardView) -> FullOracleDelta {
+pub(crate) fn build_full_oracle_delta(c: &CardView) -> FullOracleDelta {
     let n = c.p_f_full.len();
     let mut by_pair: HashMap<(i32, i32), usize> = HashMap::new();
     let mut unique_pairs: Vec<(i32, i32)> = Vec::new();
@@ -803,7 +799,7 @@ fn tilde_pieces_in_base(b_text: &[u8], t_text: &[u8]) -> bool {
     true
 }
 
-fn build_tilde_meta(c: &CardView, base_col: &[i32], tilde_col: &[i32]) -> TildeMeta {
+pub(crate) fn build_tilde_meta(c: &CardView, base_col: &[i32], tilde_col: &[i32]) -> TildeMeta {
     let n = tilde_col.len();
     let words = n.div_ceil(64);
     let mut has_tilde = vec![0u64; words];

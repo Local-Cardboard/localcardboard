@@ -1,15 +1,18 @@
 import type { CardFound, PrintingShop, StockLine } from "@localcardboard/contracts";
-import { Profiler } from "react";
+import { memo, Profiler, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { sampleContacts } from "../app/card-details/samples";
-import { MarketPrices, RulesText } from "../components/ui/card-modal/card-info";
+import { Links, MarketPrices, RulesText } from "../components/ui/card-modal/card-info";
+import { CopyMenu } from "../components/ui/card-modal/copy";
 import {
   type CardDetails,
   type CardModalProps,
   CardProvider,
+  type ModalPrinting,
   useCardFace,
 } from "../components/ui/card-modal/context";
+import { Printings } from "../components/ui/card-modal/printings";
 import {
   filterOptions,
   label,
@@ -257,4 +260,105 @@ it("isolates double-faced card flips and shop contact updates from unrelated sub
   // Neither Shops nor MarketPrices subscribes to CardFaceContext, so neither re-renders on flip.
   expect(shopsRenders).toBe(1);
   expect(marketRenders).toBe(1);
+});
+
+it("isolates printings pagination updates from unrelated modal subtrees", async () => {
+  const details = bolt();
+  const baseProps = cardProps(details);
+  const makeExtra = (n: number): ModalPrinting => ({
+    ...details.printings[0]!,
+    scryfallId: `extra-${n}`,
+    collectorNumber: `${n}`,
+    shopCount: 0,
+  });
+
+  const renders = {
+    selectedCard: 0,
+    shops: 0,
+    market: 0,
+    rules: 0,
+    links: 0,
+    copy: 0,
+    printings: 0,
+  };
+  let setPage!: (next: { printings: ModalPrinting[]; more: boolean }) => void;
+
+  const ModalSubtree = memo(function ModalSubtree() {
+    return (
+      <>
+        <Profiler id="printings" onRender={() => void renders.printings++}>
+          <Printings />
+        </Profiler>
+        <Profiler id="selected" onRender={() => void renders.selectedCard++}>
+          <SelectedCard />
+        </Profiler>
+        <Profiler id="shops" onRender={() => void renders.shops++}>
+          <Shops />
+        </Profiler>
+        <Profiler id="market" onRender={() => void renders.market++}>
+          <MarketPrices />
+        </Profiler>
+        <Profiler id="rules" onRender={() => void renders.rules++}>
+          <RulesText />
+        </Profiler>
+        <Profiler id="links" onRender={() => void renders.links++}>
+          <Links />
+        </Profiler>
+        <Profiler id="copy" onRender={() => void renders.copy++}>
+          <CopyMenu />
+        </Profiler>
+      </>
+    );
+  });
+
+  function Harness() {
+    const [pageState, setPageState] = useState({
+      printings: details.printings,
+      more: true,
+    });
+    setPage = setPageState;
+    return (
+      <CardProvider
+        {...baseProps}
+        printings={pageState.printings}
+        more={pageState.more}
+        contacts={sampleContacts}
+      >
+        <ModalSubtree />
+      </CardProvider>
+    );
+  }
+
+  const page = await draw(<Harness />);
+  onTestFinished(page.close);
+
+  expect(renders).toEqual({
+    selectedCard: 1,
+    shops: 1,
+    market: 1,
+    rules: 1,
+    links: 1,
+    copy: 1,
+    printings: 1,
+  });
+
+  // Appending cursor pages updates Printings without re-rendering unrelated card modal subtrees.
+  setPage({
+    printings: [...details.printings, makeExtra(1), makeExtra(2)],
+    more: true,
+  });
+  await page.wait();
+  setPage({
+    printings: [...details.printings, makeExtra(1), makeExtra(2), makeExtra(3)],
+    more: false,
+  });
+  await page.wait();
+
+  expect(renders.printings).toBe(3);
+  expect(renders.selectedCard).toBe(1);
+  expect(renders.shops).toBe(1);
+  expect(renders.market).toBe(1);
+  expect(renders.rules).toBe(1);
+  expect(renders.links).toBe(1);
+  expect(renders.copy).toBe(1);
 });

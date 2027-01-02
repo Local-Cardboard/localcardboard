@@ -1,4 +1,5 @@
-import { sql, type SQL } from "drizzle-orm";
+import { is, sql, type SQL } from "drizzle-orm";
+import { PgAsyncTransaction } from "drizzle-orm/pg-core";
 import { rows, type Db } from "./query";
 import { cardSet, setSymbol } from "./schema";
 import type { StagingTable } from "./staging";
@@ -13,16 +14,52 @@ export const SET_SYMBOL_STAGING = {
   },
 } as const satisfies Record<string, StagingTable>;
 
-// The file's name in the address Scryfall gives a set's symbol, which ends in a date.
-const symbolName = (uri: SQL) =>
-  sql`substring(${uri} from '^https://svgs[.]scryfall[.]io/sets/([a-z0-9_]+)[.]svg(?:[?]|$)')`;
+const SYMBOL_URI_PREFIX = "https://svgs.scryfall.io/sets/";
+const SYMBOL_URI_PREFIX_AFTER = sql.raw(String(SYMBOL_URI_PREFIX.length + 1));
+const SYMBOL_URI_PREFIX_LITERAL = sql.raw(`'${SYMBOL_URI_PREFIX}'`);
+const SYMBOL_NAME_CHARS = sql.raw("'abcdefghijklmnopqrstuvwxyz0123456789_'");
 
-/** The path of our copy of a set's symbol, or null when we have none. */
+// The file's name in the address Scryfall gives a set's symbol, which ends in a date.
+// Equivalent to substring(uri from '^https://svgs[.]scryfall[.]io/sets/([a-z0-9_]+)[.]svg(?:[?]|$)')
+// without per-row POSIX regex execution.
+function setSymbolName(uri: SQL): SQL {
+  const file = sql`split_part(substr(${uri}, ${SYMBOL_URI_PREFIX_AFTER}), '?', 1)`;
+  return sql`CASE
+    WHEN starts_with(${uri}, ${SYMBOL_URI_PREFIX_LITERAL})
+      AND right(${file}, 4) = '.svg'
+      AND length(${file}) > 4
+      AND translate(left(${file}, -4), ${SYMBOL_NAME_CHARS}, '') = ''
+    THEN left(${file}, -4)
+  END`;
+}
+
+function setSymbolUrl(name: SQL, version: SQL): SQL {
+  return sql`${sql.raw(`'${SET_SYMBOL_ROUTE}'`)} || ${name} || '.svg?v=' || ${version}`;
+}
+
+/** The path of our copy of a set's symbol from an already-fetched card_set.icon_svg_uri. */
+export function setSymbolPathForUri(iconSvgUri: SQL): SQL {
+  return sql`(
+    SELECT ${setSymbolUrl(sql`${setSymbol.name}`, sql`${setSymbol.version}`)}
+    FROM ${setSymbol}
+    WHERE ${setSymbol.name} = ${setSymbolName(iconSvgUri)}
+  )`;
+}
+
+/** @internal Exported for tests; card-page.ts resolves distinct sets via setSymbolPathForUri. */
 export function setSymbolPath(setId: SQL): SQL {
   return sql`(
-    SELECT ${sql.raw(`'${SET_SYMBOL_ROUTE}'`)} || ${setSymbol.name} || '.svg?v=' || ${setSymbol.version}
-    FROM ${cardSet} JOIN ${setSymbol} ON ${setSymbol.name} = ${symbolName(sql`${cardSet.iconSvgUri}`)}
+    SELECT ${setSymbolUrl(sql`${setSymbol.name}`, sql`${setSymbol.version}`)}
+    FROM ${cardSet}
+    CROSS JOIN LATERAL (
+      SELECT split_part(substr(${cardSet.iconSvgUri}, ${SYMBOL_URI_PREFIX_AFTER}), '?', 1) AS file
+      WHERE starts_with(${cardSet.iconSvgUri}, ${SYMBOL_URI_PREFIX_LITERAL})
+    ) parsed
+    JOIN ${setSymbol} ON ${setSymbol.name} = left(parsed.file, -4)
     WHERE ${cardSet.scryfallId} = ${setId}
+      AND right(parsed.file, 4) = '.svg'
+      AND length(parsed.file) > 4
+      AND translate(left(parsed.file, -4), ${SYMBOL_NAME_CHARS}, '') = ''
   )`;
 }
 
@@ -40,7 +77,7 @@ export function readWantedSymbols(db: Db, { force }: { force: boolean }): Promis
   return rows<WantedSymbol>(
     db,
     sql`SELECT name, min(uri) AS uri
-        FROM (SELECT ${symbolName(sql`${cardSet.iconSvgUri}`)} AS name,
+        FROM (SELECT ${setSymbolName(sql`${cardSet.iconSvgUri}`)} AS name,
                 ${cardSet.iconSvgUri} AS uri
               FROM ${cardSet} WHERE ${cardSet.missingSince} IS NULL) listed
         WHERE name IS DISTINCT FROM 'default' ${lacking}
@@ -49,12 +86,16 @@ export function readWantedSymbols(db: Db, { force }: { force: boolean }): Promis
   );
 }
 
-// Bumped whenever an in-process import updates existing symbols so any cached versioned SVG
-// in this process re-reads Postgres and returns no-cache for superseded ?v= addresses.
+// Bumped after an in-process import commits symbol changes so cached versioned SVGs
+// re-read Postgres without a concurrent reader repopulating pre-commit data.
 let symbolCacheGeneration = 0;
 
 export function setSymbolCacheGeneration(): number {
   return symbolCacheGeneration;
+}
+
+export function invalidateSetSymbolCache(): void {
+  symbolCacheGeneration++;
 }
 
 export async function saveSetSymbols(tx: Db): Promise<{ added: number; changed: number }> {
@@ -68,7 +109,9 @@ export async function saveSetSymbols(tx: Db): Promise<{ added: number; changed: 
   );
   const added = saved.filter((row) => row.added).length;
   const changed = saved.length - added;
-  if (changed > 0) symbolCacheGeneration++;
+  // Inside a transaction, callers invalidate after commit (see importSetSymbols) so concurrent
+  // readers seeing pre-commit rows cannot populate the new generation with stale SVGs.
+  if (!is(tx, PgAsyncTransaction) && (added > 0 || changed > 0)) invalidateSetSymbolCache();
   return { added, changed };
 }
 

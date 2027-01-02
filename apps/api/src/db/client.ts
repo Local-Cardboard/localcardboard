@@ -87,7 +87,7 @@ const DIRECT_READ_POOLS: ReadonlySet<PoolName> = new Set([
   "publication",
 ]);
 
-const GENERIC_PLAN_POOLS: ReadonlySet<PoolName> = new Set(["deck", "suggest"]);
+const GENERIC_PLAN_POOLS: ReadonlySet<PoolName> = new Set(["cards", "deck", "suggest"]);
 
 const pools = new Map<PoolName, Db>();
 
@@ -98,8 +98,8 @@ function openPool(name: PoolName): Db {
     // connection startup lets single-statement reads avoid a per-read transaction and set_config.
     jit: "off",
     statement_timeout: String(POOL_STATEMENT_TIMEOUT_MS[name]),
-    // Planning a deck check or a short name suggestion can take longer than running it. Reuse
-    // prepared plans: Postgres's own choice for a deck check turns on a 0.01% cost difference.
+    // Planning a card page, deck check or short name suggestion can take longer than running it.
+    // Reuse prepared plans immediately instead of paying 5 custom plans per fresh connection.
     ...(GENERIC_PLAN_POOLS.has(name) && { plan_cache_mode: "force_generic_plan" }),
   };
   const queryTimeout = name === "main" ? MAIN_QUERY_TIMEOUT_SECONDS : QUERY_TIMEOUT_SECONDS;

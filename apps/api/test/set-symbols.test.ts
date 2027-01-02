@@ -1,9 +1,12 @@
 import { sql } from "drizzle-orm";
+import postgres from "postgres";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { connectForImport } from "@/db/import-client";
 import { searchPublication, setSymbol } from "@/db/schema";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
+import { readWantedSymbols } from "@/db/set-symbols";
+import { getDatabaseUrl } from "@/lib/env";
 import { createHttpClient } from "@/lib/http-client";
 import { importSetSymbols, type SetSymbolCounts } from "@/lib/scryfall/set-symbols";
 import type { CardFound } from "@localcardboard/contracts";
@@ -207,6 +210,177 @@ describe("set symbols", () => {
     expect(updated.headers.get("ETag")).not.toBe(etag);
     expect(await updated.text()).toBe(svg("redrawn"));
   });
+
+  it("serves repeat versioned GET/HEAD/304 from pre-encoded cache and reads unversioned or mismatched versions fresh", async () => {
+    await loadSets(database, setsWith(["m11"]));
+    const { run } = fakeSymbols();
+    expect(await run()).toMatchObject({ status: "succeeded", counts: { added: 1 } });
+
+    const [initialRow] = await database.db.select({ version: setSymbol.version }).from(setSymbol);
+    const oldVersion = initialRow!.version;
+    const oldEtag = `"${oldVersion}"`;
+    const versioned = `/api/set-symbols/m11.svg?v=${oldVersion}`;
+
+    const dbReads = vi.spyOn(database.db, "transaction");
+    try {
+      // Cold versioned miss populates the pre-encoded immutable cache in 1 DB read.
+      const cold = await openSymbol(versioned);
+      expect(cold.status).toBe(200);
+      expect(cold.headers.get("ETag")).toBe(oldEtag);
+      expect(cold.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+      expect(await cold.text()).toBe(svg("m11"));
+      expect(dbReads).toHaveBeenCalledTimes(1);
+
+      // Repeat versioned GET, HEAD, and 304 all hit the in-process cache without querying Postgres.
+      const warmGet = await openSymbol(versioned);
+      expect(warmGet.status).toBe(200);
+      expect(await warmGet.text()).toBe(svg("m11"));
+
+      const warmHead = await openSymbol(versioned, { method: "HEAD" });
+      expect(warmHead.status).toBe(200);
+      expect(warmHead.headers.get("ETag")).toBe(oldEtag);
+      expect(await warmHead.text()).toBe("");
+
+      const warm304 = await openSymbol(versioned, { headers: { "If-None-Match": oldEtag } });
+      expect(warm304.status).toBe(304);
+      expect(warm304.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+      expect(dbReads).toHaveBeenCalledTimes(1);
+
+      // Out-of-process update becomes visible immediately on unversioned and mismatched ?v= reads.
+      await database.rows(
+        sql`UPDATE set_symbol SET svg = ${svg("out-of-proc-v2")} WHERE name = 'm11'`,
+      );
+      const [updatedRow] = await database.db.select({ version: setSymbol.version }).from(setSymbol);
+      const newVersion = updatedRow!.version;
+      expect(newVersion).not.toBe(oldVersion);
+
+      const unversioned = await openSymbol("/api/set-symbols/m11.svg", {
+        headers: { "If-None-Match": oldEtag },
+      });
+      expect(unversioned.status).toBe(200);
+      expect(unversioned.headers.get("ETag")).toBe(`"${newVersion}"`);
+      expect(unversioned.headers.get("Cache-Control")).toBe("no-cache");
+      expect(await unversioned.text()).toBe(svg("out-of-proc-v2"));
+      expect(dbReads).toHaveBeenCalledTimes(2);
+
+      const mismatched = await openSymbol("/api/set-symbols/m11.svg?v=00000000", {
+        headers: { "If-None-Match": oldEtag },
+      });
+      expect(mismatched.status).toBe(200);
+      expect(mismatched.headers.get("ETag")).toBe(`"${newVersion}"`);
+      expect(mismatched.headers.get("Cache-Control")).toBe("no-cache");
+      expect(await mismatched.text()).toBe(svg("out-of-proc-v2"));
+      expect(dbReads).toHaveBeenCalledTimes(3);
+    } finally {
+      dbReads.mockRestore();
+    }
+  });
+
+  it("extracts set symbol names identically to the regex form across edge-case URIs", async () => {
+    const uris = [
+      `${BASE}m11.svg?1`,
+      `${BASE}a25_0.svg`,
+      `${BASE}m12.svg?extra=.svg`,
+      `${BASE}default.svg?1`,
+      `${BASE}M11.svg?1`,
+      `${BASE}m-11.svg?1`,
+      `${BASE}.svg?1`,
+      `${BASE}sub/m11.svg?1`,
+      `${BASE}m11.png?1`,
+      `${BASE}m11?foo=.svg`,
+      "https://example.com/sets/m11.svg?1",
+      "http://svgs.scryfall.io/sets/m11.svg?1",
+    ];
+    await loadSets(database, setsWithSymbols(uris));
+
+    const wanted = await readWantedSymbols(database.db, { force: true });
+    const expected = await database.rows<{ name: string | null; uri: string }>(sql`
+      SELECT name, min(uri) AS uri
+      FROM (
+        SELECT substring(
+          icon_svg_uri FROM '^https://svgs[.]scryfall[.]io/sets/([a-z0-9_]+)[.]svg(?:[?]|$)'
+        ) AS name, icon_svg_uri AS uri
+        FROM card_set WHERE missing_since IS NULL
+      ) listed
+      WHERE name IS DISTINCT FROM 'default'
+      GROUP BY name, CASE WHEN name IS NULL THEN uri END
+      ORDER BY name, uri
+    `);
+    expect(wanted).toEqual(expected);
+    expect(wanted.filter((row) => row.name !== null).map((row) => row.name)).toEqual([
+      "a25_0",
+      "m11",
+      "m12",
+    ]);
+  });
+
+  it.runIf(hasRealPostgres)(
+    "invalidates cached versioned symbols after commit even when read during an uncommitted import",
+    async () => {
+      await loadSets(database, setsWith(["m11"]));
+      const answers: Record<string, () => Response> = {};
+      const { run } = fakeSymbols(answers);
+      expect(await run()).toMatchObject({ status: "succeeded", counts: { added: 1 } });
+
+      const [initialRow] = await database.db.select({ version: setSymbol.version }).from(setSymbol);
+      const oldVersion = initialRow!.version;
+      const oldEtag = `"${oldVersion}"`;
+      const oldVersioned = `/api/set-symbols/m11.svg?v=${oldVersion}`;
+      expect(await (await openSymbol(oldVersioned)).text()).toBe(svg("m11"));
+
+      // Hold an EXCLUSIVE lock on import_run so importSetSymbols runs saveSetSymbols(tx)
+      // inside its transaction and pauses on logRun(tx) right before COMMIT.
+      const locker = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
+      let pendingImport!: Promise<Awaited<ReturnType<typeof importSetSymbols>>>;
+      try {
+        await locker.begin(async (lockTx) => {
+          await lockTx`LOCK TABLE import_run IN EXCLUSIVE MODE`;
+          const client = createHttpClient({
+            fetch: async () => symbolReply(svg("committed-v2")),
+            sleep: async () => {},
+          });
+          pendingImport = importSetSymbols({
+            db: connectForImport(),
+            client,
+            force: true,
+          });
+          await vi.waitFor(
+            async () => {
+              const [waiting] = await database.rows<{ n: number }>(sql`
+                SELECT count(*)::int AS n FROM pg_locks
+                WHERE relation = 'import_run'::regclass AND NOT granted
+                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`);
+              expect(waiting!.n).toBe(1);
+            },
+            { timeout: 5_000 },
+          );
+          // Concurrent read while the import transaction is uncommitted still sees old v1.
+          const during = await openSymbol(oldVersioned);
+          expect(during.status).toBe(200);
+          expect(await during.text()).toBe(svg("m11"));
+        });
+
+        expect(await pendingImport).toMatchObject({ status: "succeeded", counts: { changed: 1 } });
+      } finally {
+        await locker.end();
+      }
+
+      // Post-commit invalidation clears the cached old version so both the old versioned URL and
+      // an unversioned conditional request return 200 with the committed SVG and no-cache.
+      const afterOldVersioned = await openSymbol(oldVersioned);
+      expect(afterOldVersioned.status).toBe(200);
+      expect(afterOldVersioned.headers.get("Cache-Control")).toBe("no-cache");
+      expect(afterOldVersioned.headers.get("ETag")).not.toBe(oldEtag);
+      expect(await afterOldVersioned.text()).toBe(svg("committed-v2"));
+
+      const afterUnversioned = await openSymbol("/api/set-symbols/m11.svg", {
+        headers: { "If-None-Match": oldEtag },
+      });
+      expect(afterUnversioned.status).toBe(200);
+      expect(afterUnversioned.headers.get("ETag")).not.toBe(oldEtag);
+      expect(await afterUnversioned.text()).toBe(svg("committed-v2"));
+    },
+  );
 
   it("keeps the symbols it read, reports the rest and asks for them next time", async () => {
     await loadSets(database, [

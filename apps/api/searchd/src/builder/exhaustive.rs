@@ -69,8 +69,10 @@ fn printings_have_one_order_with_each_card_together() {
                     c.p_price = (0..n as i64).map(|i| 100 + i).collect();
                     c.p_illus_off = (0..=n as u32).collect();
                     c.p_illus_items = (0..n as u32).collect();
-                    c.image_off = [0, 0, 1, 3, 6][..=n].to_vec();
-                    c.image_json = b"abbccc"[..c.image_off[n] as usize].to_vec();
+                    c.image_code =
+                        [0u64, (1u64 << 62) | 100, (2u64 << 62) | 200, 3u64 << 62][..n].to_vec();
+                    c.image_off = vec![0, 3];
+                    c.image_json = b"ccc".to_vec();
                     let rows = |bits: u64| bits & ((1 << n) - 1);
                     (c.bits_shown, c.bits_also_a) = (vec![rows(0b0101)], vec![rows(0b1001)]);
                     c.closed_true = vec![rows(0b0010), rows(0b1100)];
@@ -99,8 +101,9 @@ fn printings_have_one_order_with_each_card_together() {
                         assert_eq!(bit(c.closed_true[1], at), bit(0b1100, i));
                         let run = |off: &[u32]| off[at] as usize..off[at + 1] as usize;
                         assert_eq!(c.p_illus_items[run(&c.p_illus_off)], [i as u32]);
-                        let image = [&b""[..], b"a", b"bb", b"ccc"][i];
-                        assert_eq!(&c.image_json[run(&c.image_off)], image);
+                        let expected_code =
+                            [0u64, (1u64 << 62) | 100, (2u64 << 62) | 200, 3u64 << 62][i];
+                        assert_eq!(c.image_code[at], expected_code);
                     }
                     let mut seen: Vec<u32> = c.p_card.clone();
                     seen.dedup();

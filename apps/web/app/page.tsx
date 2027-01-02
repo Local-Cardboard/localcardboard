@@ -1,6 +1,5 @@
 import { headers } from "next/headers";
 import { Fragment } from "react";
-import { preload } from "react-dom";
 import { ContentAhead } from "../components/ui/card-modal/load-content";
 import { loadCard } from "./card-details/load";
 import { type InitialCard, OpenCard } from "./open-card";
@@ -115,13 +114,12 @@ async function SearchResults({
       ? { card: cardId, printing: printingId, mode: resolvedMode, reply: cardReply }
       : undefined;
 
-  // Next.js sends this preload as data for its script, not as a <link>, so the picture waits for
-  // JavaScript. The preconnect <link> below is in the HTML, so the host is connected by then.
-  const initialPicture =
+  // Declarative <link rel="preconnect"> below opens the image host connection while <InitialCardHero>'s
+  // high-priority <img> lets React 19 SSR hoist a single <link rel="preload" as="image"> to the top of <head>.
+  const initialUrls =
     initialCard?.reply.status === "found"
-      ? initialCard.reply.details.printing.images[0]?.urls.display
+      ? initialCard.reply.details.printing.images[0]?.urls
       : undefined;
-  if (initialPicture) preload(initialPicture, { as: "image", fetchPriority: "high" });
 
   const coverage = result?.coverage;
   const leftOut = result?.leftOut;
@@ -130,7 +128,7 @@ async function SearchResults({
   const hidden = `${leftOut} ${leftOut === 1 ? "match" : "matches"} with no matching copies reported`;
 
   const gridCards: GridCard[] | undefined = cards?.map(
-    ({ cardKey, name, printing: tilePrinting, image, thumb, shops }) => ({
+    ({ cardKey, name, printing: tilePrinting, image, thumb, displayImage, shops }) => ({
       cardKey,
       name,
       ...(tilePrinting && {
@@ -141,6 +139,7 @@ async function SearchResults({
       }),
       ...(image && { image }),
       ...(thumb && { thumb }),
+      ...(displayImage && { displayImage }),
       prices: shops.map((shop) => ({
         id: shop.slug,
         shop: shop.name,
@@ -155,7 +154,7 @@ async function SearchResults({
   );
   const pictureOrigins = [
     ...new Set(
-      [initialPicture, firstGridPicture]
+      [initialUrls?.grid, initialUrls?.display, firstGridPicture]
         .filter((href): href is string => Boolean(href))
         .map((href) => new URL(href).origin),
     ),
@@ -243,15 +242,15 @@ async function SearchResults({
           </p>
         )}
       </div>
-      {gridCards && (
-        <ResultsGrid cards={gridCards} query={q} mode={resolvedMode} background={Boolean(cardId)} />
-      )}
       <OpenCard
         mode={resolvedMode}
         initialName={initialName}
         initialCard={initialCard}
         initialContacts={initialContacts}
       />
+      {gridCards && (
+        <ResultsGrid cards={gridCards} query={q} mode={resolvedMode} background={Boolean(cardId)} />
+      )}
     </>
   );
 }
