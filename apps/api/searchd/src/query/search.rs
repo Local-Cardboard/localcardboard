@@ -12,7 +12,7 @@ use super::results::{
 };
 use super::rows::{self, Page};
 use super::similarity::{Sim, least_of, rows_with, trigram_set};
-use super::sort::{Order, Sort, SortedOrder, by_name, by_name_desc, prints_by_name};
+use super::sort::{Order, Sort, by_name, by_name_desc, prints_by_name};
 use super::tree::{Leaf, Node, leaf_matches, matches, matching_lines};
 use super::{
     Q, Res, Stop, bits, fail, first_in, flag, get, need, need_arr, need_str, number, ones,
@@ -247,7 +247,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         _ if let Some(idx) = static_order_idx
             && (use_art_fast || worth_static_order) =>
         {
-            let so = loaded.card_part.sort_orders[idx].get_or_init(|| SortedOrder::build(c, order));
+            let so = &loaded.card_part.sort_orders[idx];
             if so.fallback {
                 match unique {
                     Unique::Cards => sort.page(ones(&firsts).map(shown_for), page, lowest),

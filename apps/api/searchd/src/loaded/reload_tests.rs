@@ -262,46 +262,6 @@ fn answers(loaded: &LoadedSnapshot, requests: &[Value]) -> Vec<String> {
 fn warm(loaded: &LoadedSnapshot) {
     let part = &loaded.card_part;
     let card = part.card_view();
-    for (_, order) in ORDERS {
-        let Some(at) = order.static_index() else {
-            continue;
-        };
-        part.sort_orders[at].get_or_init(|| SortedOrder::build(&card, order));
-    }
-    for (slot, col) in [
-        card.card_prints,
-        card.card_paper_prints,
-        card.card_sets,
-        card.card_paper_sets,
-        card.card_illustrations,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        part.card_num_col(slot, col);
-    }
-    part.first_flavors();
-    part.flavor_index();
-    part.name_regex_fallback();
-    part.type_regex_fallback();
-    part.keyword_index();
-    part.set_code_index();
-    part.cn_index();
-    part.card_ranges();
-    part.oracle_id_index();
-    part.watermarks_index();
-    part.games_index();
-    part.rarity_index();
-    part.own_set_index();
-    part.artist_index();
-    part.oracle_lowers_to_ascii();
-    part.oracle_word_edge_special();
-    part.name_exact_special();
-    part.ntup_exact();
-    part.text_ext.flavor(&card);
-    part.text_ext.full_delta(&card);
-    part.text_ext.tilde_oracle(&card);
-    part.text_ext.tilde_full(&card);
     answers(loaded, &warming_requests());
     // A search reads the artists from `artist_index` unless few printings are left and
     // its pattern is held to the start of a line. Then it makes these marks, as here.

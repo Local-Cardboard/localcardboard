@@ -3,9 +3,10 @@ import postgres from "postgres";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { connectForImport } from "@/db/import-client";
+import { DeadlineExceeded } from "@/db/query";
 import { searchPublication, setSymbol } from "@/db/schema";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
-import { readWantedSymbols } from "@/db/set-symbols";
+import { invalidateSetSymbolCache, readWantedSymbols } from "@/db/set-symbols";
 import { getDatabaseUrl } from "@/lib/env";
 import { createHttpClient } from "@/lib/http-client";
 import { importSetSymbols, type SetSymbolCounts } from "@/lib/scryfall/set-symbols";
@@ -560,5 +561,225 @@ describe("set symbols", () => {
     const outcome = await importSetSymbols({ db: connectForImport(), client });
     expect(outcome.status).toBe("failed");
     expect(asked).toEqual([`${BASE}neo.svg?1`]);
+  });
+
+  it("coalesces a cold burst of distinct versioned symbols into one query, keeps siblings alive on abort, and falls back for newly inserted symbols", async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `s${String(i).padStart(2, "0")}`);
+    await loadSets(database, setsWith(names));
+    expect(await fakeSymbols().run()).toMatchObject({ status: "succeeded", counts: { added: 12 } });
+    const stored = await database.db.select().from(setSymbol);
+    const byName = new Map(stored.map((row) => [row.name, row.version]));
+
+    // Cold burst of 6 distinct symbols + 1 caller that aborts immediately:
+    // all coalesce into ONE single database transaction and warm the remaining 6 symbols too.
+    const dbReads = vi.spyOn(database.db, "transaction");
+    try {
+      const leaving = new AbortController();
+      const firstHalf = names.slice(0, 6);
+      const coldBurst = firstHalf.map((name) =>
+        openSymbol(`/api/set-symbols/${name}.svg?v=${byName.get(name)}`),
+      );
+      const aborted = openSymbol(`/api/set-symbols/${names[0]!}.svg?v=${byName.get(names[0]!)}`, {
+        signal: leaving.signal,
+      });
+      leaving.abort();
+      const [abortedRes, ...coldResponses] = await Promise.all([aborted, ...coldBurst]);
+      expect(abortedRes.status).toBe(499);
+      for (let i = 0; i < firstHalf.length; i++) {
+        expect(coldResponses[i]!.status).toBe(200);
+        expect(await coldResponses[i]!.text()).toBe(svg(firstHalf[i]!));
+        expect(coldResponses[i]!.headers.get("Cache-Control")).toContain("immutable");
+      }
+      expect(dbReads).toHaveBeenCalledTimes(1);
+
+      // The other 6 distinct symbols are ALREADY warm in cache: zero additional DB queries!
+      const secondHalf = names.slice(6);
+      const warmResponses = await Promise.all(
+        secondHalf.map((name) => openSymbol(`/api/set-symbols/${name}.svg?v=${byName.get(name)}`)),
+      );
+      for (let i = 0; i < secondHalf.length; i++) {
+        expect(warmResponses[i]!.status).toBe(200);
+        expect(await warmResponses[i]!.text()).toBe(svg(secondHalf[i]!));
+      }
+      expect(dbReads).toHaveBeenCalledTimes(1);
+
+      // A missing symbol falls back cleanly to a targeted read and returns 404.
+      expect((await openSymbol("/api/set-symbols/nonexistent.svg?v=00000000")).status).toBe(404);
+      expect(dbReads).toHaveBeenCalledTimes(2);
+
+      // A symbol inserted directly via SQL after preload is still found via single-row fallback.
+      await database.rows(
+        sql`INSERT INTO set_symbol (name, svg) VALUES ('later', ${svg("later")})`,
+      );
+      const [later] = await database.rows<{ version: string }>(
+        sql`SELECT version FROM set_symbol WHERE name = 'later'`,
+      );
+      const laterRes = await openSymbol(`/api/set-symbols/later.svg?v=${later!.version}`);
+      expect(laterRes.status).toBe(200);
+      expect(await laterRes.text()).toBe(svg("later"));
+      expect(laterRes.headers.get("Cache-Control")).toContain("immutable");
+      expect(dbReads).toHaveBeenCalledTimes(3);
+    } finally {
+      dbReads.mockRestore();
+    }
+  });
+
+  it("keeps joined callers linearizable against an external update mid-preload and isolates per-caller deadlines", async () => {
+    await loadSets(database, setsWith(["lea", "leb"]));
+    expect(await fakeSymbols().run()).toMatchObject({ status: "succeeded", counts: { added: 2 } });
+    const stored = await database.db.select().from(setSymbol);
+    const byName = new Map(stored.map((row) => [row.name, row.version]));
+    const oldLeaVersion = byName.get("lea")!;
+    const oldEtag = `"${oldLeaVersion}"`;
+
+    // 1. External update commits while a cold preload has already read the pre-update snapshot.
+    // A joined caller arriving after the external commit with a mismatched ?v= and old ETag
+    // must NOT get a stale 304 or stale SVG from the earlier preload snapshot.
+    const releasePreload = Promise.withResolvers<void>();
+    const origTx = database.db.transaction.bind(database.db);
+    const dbReads = vi
+      .spyOn(database.db, "transaction")
+      .mockImplementationOnce(async (work, ...rest) => {
+        const snapshot = await origTx(work, ...rest);
+        await releasePreload.promise;
+        return snapshot;
+      });
+    try {
+      const starter = openSymbol(`/api/set-symbols/leb.svg?v=${byName.get("leb")!}`);
+      await vi.waitFor(() => expect(dbReads).toHaveBeenCalledTimes(1));
+
+      // External process updates `lea` while starter's preload is still in flight.
+      await database.rows(sql`UPDATE set_symbol SET svg = ${svg("lea-v2")} WHERE name = 'lea'`);
+      const joinedStale = openSymbol(`/api/set-symbols/lea.svg?v=00000000`, {
+        headers: { "If-None-Match": oldEtag },
+      });
+      releasePreload.resolve();
+
+      const [starterRes, joinedRes] = await Promise.all([starter, joinedStale]);
+      expect(starterRes.status).toBe(200);
+      expect(await starterRes.text()).toBe(svg("leb"));
+      expect(joinedRes.status).toBe(200);
+      expect(joinedRes.headers.get("Cache-Control")).toBe("no-cache");
+      expect(joinedRes.headers.get("ETag")).not.toBe(oldEtag);
+      expect(await joinedRes.text()).toBe(svg("lea-v2"));
+    } finally {
+      releasePreload.resolve();
+      dbReads.mockRestore();
+    }
+
+    // 2. Late caller joining an almost-expired preload falls back within its own remaining budget.
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    invalidateSetSymbolCache();
+    const slowPreload = vi.spyOn(database.db, "transaction").mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          setTimeout(() => reject(new DeadlineExceeded()), 1_000);
+        }),
+    );
+    try {
+      const early = openSymbol(`/api/set-symbols/leb.svg?v=${byName.get("leb")!}`);
+      await vi.advanceTimersByTimeAsync(700);
+      const late = openSymbol(`/api/set-symbols/leb.svg?v=${byName.get("leb")!}`);
+      await vi.advanceTimersByTimeAsync(300);
+      const [earlyRes, lateRes] = await Promise.all([early, late]);
+      expect(earlyRes.status).toBe(503);
+      expect(lateRes.status).toBe(200);
+      expect(await lateRes.text()).toBe(svg("leb"));
+    } finally {
+      slowPreload.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not populate a newer cache generation when invalidated mid-preload and recovers after a preload error", async () => {
+    await loadSets(database, setsWith(["m11"]));
+    expect(await fakeSymbols().run()).toMatchObject({ status: "succeeded", counts: { added: 1 } });
+    const [v1] = await database.db.select({ version: setSymbol.version }).from(setSymbol);
+    const oldVersion = v1!.version;
+
+    const releasePreload = Promise.withResolvers<void>();
+    const origTx = database.db.transaction.bind(database.db);
+    const dbReads = vi
+      .spyOn(database.db, "transaction")
+      .mockImplementationOnce(async (work, ...rest) => {
+        const snapshot = await origTx(work, ...rest);
+        await releasePreload.promise;
+        return snapshot;
+      });
+    try {
+      const preCommitReader = openSymbol(`/api/set-symbols/m11.svg?v=${oldVersion}`);
+      await vi.waitFor(() => expect(dbReads).toHaveBeenCalledTimes(1));
+
+      // Commit new SVG and invalidate generation while the old preload is still in flight.
+      await database.rows(sql`UPDATE set_symbol SET svg = ${svg("m11-v2")} WHERE name = 'm11'`);
+      invalidateSetSymbolCache();
+      releasePreload.resolve();
+
+      expect((await preCommitReader).status).toBe(200);
+
+      // Next reader in the new generation must see m11-v2 with no-cache, never stale cached v1.
+      const after = await openSymbol(`/api/set-symbols/m11.svg?v=${oldVersion}`);
+      expect(after.status).toBe(200);
+      expect(after.headers.get("Cache-Control")).toBe("no-cache");
+      expect(await after.text()).toBe(svg("m11-v2"));
+
+      // A failed preload clears in-flight state cleanly so the next request retries and succeeds.
+      invalidateSetSymbolCache();
+      dbReads.mockRejectedValueOnce(new Error("transient db error"));
+      await expect(openSymbol(`/api/set-symbols/m11.svg?v=${oldVersion}`)).rejects.toThrow(
+        "transient db error",
+      );
+      const recovered = await openSymbol(`/api/set-symbols/m11.svg?v=${oldVersion}`);
+      expect(recovered.status).toBe(200);
+      expect(await recovered.text()).toBe(svg("m11-v2"));
+    } finally {
+      releasePreload.resolve();
+      dbReads.mockRestore();
+    }
+  });
+
+  it("recovers cleanly when every caller in a cold preload aborts before Postgres answers", async () => {
+    await loadSets(database, setsWith(["lea", "leb"]));
+    expect(await fakeSymbols().run()).toMatchObject({ status: "succeeded", counts: { added: 2 } });
+    const stored = await database.db.select().from(setSymbol);
+    const byName = new Map(stored.map((row) => [row.name, row.version]));
+
+    const gate = Promise.withResolvers<void>();
+    const origTx = database.db.transaction.bind(database.db);
+    const dbReads = vi
+      .spyOn(database.db, "transaction")
+      .mockImplementationOnce(async (work, ...rest) => {
+        await gate.promise;
+        return origTx(work, ...rest);
+      });
+    try {
+      const a = new AbortController();
+      const b = new AbortController();
+      const reqA = openSymbol(`/api/set-symbols/lea.svg?v=${byName.get("lea")}`, {
+        signal: a.signal,
+      });
+      const reqB = openSymbol(`/api/set-symbols/leb.svg?v=${byName.get("leb")}`, {
+        signal: b.signal,
+      });
+      // First caller leaves; preload stays alive until the second caller also leaves.
+      a.abort();
+      expect((await reqA).status).toBe(499);
+      b.abort();
+      expect((await reqB).status).toBe(499);
+      // Release the blocked mock transaction so the single-connection test pool slot frees up.
+      gate.resolve();
+      const recovered = await openSymbol(`/api/set-symbols/lea.svg?v=${byName.get("lea")}`);
+      expect(recovered.status).toBe(200);
+      expect(await recovered.text()).toBe(svg("lea"));
+      expect(dbReads).toHaveBeenCalledTimes(2);
+      // The second symbol was preloaded by the recovered query: 0 more DB reads.
+      const warm = await openSymbol(`/api/set-symbols/leb.svg?v=${byName.get("leb")}`);
+      expect(warm.status).toBe(200);
+      expect(await warm.text()).toBe(svg("leb"));
+      expect(dbReads).toHaveBeenCalledTimes(2);
+    } finally {
+      gate.resolve();
+      dbReads.mockRestore();
+    }
   });
 });
