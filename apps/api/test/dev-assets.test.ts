@@ -1432,6 +1432,48 @@ describe("dev card asset server", () => {
     }
   });
 
+  it("never serves an unverified or truncated disk WebP on HEAD and recovers the full file", async () => {
+    const fullImage = webp("valid-webp");
+    expect(fullImage.byteLength).toBe(48);
+    const truncated = fullImage.subarray(0, 24);
+    expect(truncated.byteLength).toBe(24);
+
+    // Determine exact cache filename via /printings ?v=<linkHash>
+    const probe = makeHandler();
+    const printingRes = await probe(new Request(`http://127.0.0.1:3011/printings?id=${SHOCK_ID}`));
+    const { printings } = (await printingRes.json()) as { printings: DevPrinting[] };
+    const hash = new URL(printings[0]!.images[0]!.urls.thumb, "http://127.0.0.1").searchParams.get(
+      "v",
+    )!;
+    const cacheFile = join(cacheDir, `${SHOCK_ID}-0-thumb-${hash}.webp`);
+
+    // Case 1: unverified 24-byte truncated WebP already sitting on disk before the handler sees it
+    await writeFile(cacheFile, truncated);
+    let fetches = 0;
+    const handle = makeHandler(async () => {
+      fetches++;
+      return webpResponse(fullImage);
+    });
+    const url = `http://127.0.0.1:3011/images/${SHOCK_ID}/0/thumb.webp`;
+    const head1 = await handle(new Request(url, { method: "HEAD" }));
+    expect(head1.status).toBe(200);
+    expect(head1.headers.get("Content-Length")).toBe("48");
+    expect(head1.headers.get("X-Image-Cache")).toBe("miss");
+    expect(await head1.text()).toBe("");
+    expect(fetches).toBe(1);
+    expect(await fsPromises.readFile(cacheFile)).toEqual(fullImage);
+
+    // Case 2: previously validated file is later truncated on disk -> stat mismatch forces re-validation & recovery
+    await writeFile(cacheFile, truncated);
+    const head2 = await handle(new Request(url, { method: "HEAD" }));
+    expect(head2.status).toBe(200);
+    expect(head2.headers.get("Content-Length")).toBe("48");
+    expect(head2.headers.get("X-Image-Cache")).toBe("miss");
+    expect(await head2.text()).toBe("");
+    expect(fetches).toBe(2);
+    expect(await fsPromises.readFile(cacheFile)).toEqual(fullImage);
+  });
+
   it("coalesces concurrent DB lookups for the same printing across faces, sizes, 304, and HEAD", async () => {
     const imgBytes = webp("coalesce-db");
     const handle = makeHandler(async () => webpResponse(imgBytes));
@@ -1469,7 +1511,7 @@ describe("dev card asset server", () => {
     }
   });
 
-  it("supports bounded in-memory metadata TTL cache and byte-capped WebP LRU with sync server hits", async () => {
+  it("serves RAM hits from byte-capped WebP LRU and evicts entries when the byte cap is exceeded", async () => {
     const boltBytes = webp("bolt-ram");
     const shockBytes = webp("shock-ram");
     let fetches = 0;
@@ -1480,7 +1522,6 @@ describe("dev card asset server", () => {
       },
       undefined,
       {
-        imageMetaCacheTtlMs: 5_000,
         // Large enough for one image, small enough to evict when a second image is cached
         imageMemoryCacheBytes: Math.max(boltBytes.byteLength, shockBytes.byteLength),
       },
@@ -1488,48 +1529,143 @@ describe("dev card asset server", () => {
     const server = createDevAssetsServer(handle).listen(0, "127.0.0.1");
     await once(server, "listening");
     const { port } = server.address() as AddressInfo;
-    const txSpy = vi.spyOn(database.db, "transaction");
     try {
       const boltUrl = `http://127.0.0.1:${port}/images/${BOLT_M11_ID}/0/grid.webp`;
       const shockUrl = `http://127.0.0.1:${port}/images/${SHOCK_ID}/0/grid.webp`;
 
       const first = await fetch(boltUrl);
       expect(first.status).toBe(200);
+      expect(first.headers.get("X-Image-Cache")).toBe("miss");
       expect(Buffer.from(await first.arrayBuffer())).toEqual(boltBytes);
-      expect(txSpy).toHaveBeenCalledTimes(1);
+      expect(fetches).toBe(1);
 
-      // Second GET, 304, and HEAD hit the synchronous RAM fast-path with 0 extra DB calls
-      const second = await fetch(boltUrl);
-      expect(second.status).toBe(200);
-      expect(second.headers.get("X-Image-Cache")).toBe("hit");
-      expect(second.headers.get("Content-Length")).toBe(String(boltBytes.byteLength));
-      expect(Buffer.from(await second.arrayBuffer())).toEqual(boltBytes);
+      // Remove bolt's disk file so subsequent hits can ONLY come from the RAM LRU
+      const diskFiles = (await readdir(cacheDir)).filter((f) => f.startsWith(`${BOLT_M11_ID}-`));
+      expect(diskFiles).toHaveLength(1);
+      await rm(join(cacheDir, diskFiles[0]!));
 
-      const notMod = await fetch(boltUrl, {
-        headers: { "If-None-Match": first.headers.get("ETag")! },
-      });
-      expect(notMod.status).toBe(304);
+      const ramGet = await fetch(boltUrl);
+      expect(ramGet.status).toBe(200);
+      expect(ramGet.headers.get("X-Image-Cache")).toBe("hit");
+      expect(ramGet.headers.get("Content-Length")).toBe(String(boltBytes.byteLength));
+      expect(Buffer.from(await ramGet.arrayBuffer())).toEqual(boltBytes);
 
-      const head = await fetch(boltUrl, { method: "HEAD" });
-      expect(head.status).toBe(200);
-      expect(head.headers.get("Content-Length")).toBe(String(boltBytes.byteLength));
-      expect(txSpy).toHaveBeenCalledTimes(1);
+      const ramHead = await fetch(boltUrl, { method: "HEAD" });
+      expect(ramHead.status).toBe(200);
+      expect(ramHead.headers.get("X-Image-Cache")).toBe("hit");
+      expect(ramHead.headers.get("Content-Length")).toBe(String(boltBytes.byteLength));
+      expect(fetches).toBe(1);
 
-      // Loading a second image evicts the first from the byte-capped RAM LRU without losing disk hit
+      // Loading shock exceeds imageMemoryCacheBytes and evicts bolt from RAM LRU
       const shockRes = await fetch(shockUrl);
       expect(shockRes.status).toBe(200);
       expect(Buffer.from(await shockRes.arrayBuffer())).toEqual(shockBytes);
       expect(fetches).toBe(2);
 
-      // Re-fetching bolt serves from disk cache (still hit, 0 extra upstream fetches)
-      const boltAgain = await fetch(boltUrl);
-      expect(boltAgain.status).toBe(200);
-      expect(boltAgain.headers.get("X-Image-Cache")).toBe("hit");
-      expect(Buffer.from(await boltAgain.arrayBuffer())).toEqual(boltBytes);
-      expect(fetches).toBe(2);
+      // Bolt is gone from both RAM (evicted) and disk (deleted) -> must refetch upstream
+      const boltAfterEvict = await fetch(boltUrl);
+      expect(boltAfterEvict.status).toBe(200);
+      expect(boltAfterEvict.headers.get("X-Image-Cache")).toBe("miss");
+      expect(Buffer.from(await boltAfterEvict.arrayBuffer())).toEqual(boltBytes);
+      expect(fetches).toBe(3);
     } finally {
-      txSpy.mockRestore();
       server.close();
+    }
+  });
+
+  it("reflects hidden printings and updated image URL versions immediately with server cache defaults enabled", async () => {
+    const serverCacheBytes = 64 * 1024 * 1024;
+    const handle = makeHandler(
+      async (input) => {
+        const url = requestedUrl(input);
+        return webpResponse(webp(url.includes("?8888888888") ? "v2-fresh" : "v1-initial"));
+      },
+      undefined,
+      { imageMemoryCacheBytes: serverCacheBytes },
+    );
+    const server = createDevAssetsServer(handle).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const [savedVersioned] = await database.rows<{ data: string }>(
+      sql`SELECT data::text AS data FROM card_printing WHERE scryfall_id = ${VERSIONED_ID}::uuid`,
+    );
+    try {
+      // 1) Newly hidden printing immediately answers 404 (never stale 304 or 200 from RAM cache)
+      const mechtitanPath = `/images/${MECHTITAN_ID}/1/thumb.webp`;
+      const warm = await fetch(`http://127.0.0.1:${port}${mechtitanPath}`);
+      expect(warm.status).toBe(200);
+      await warm.arrayBuffer();
+      const tag = warm.headers.get("ETag")!;
+      const hash = tag.replace(/^W\/"|"$/g, "");
+      expect(
+        (
+          await fetch(`http://127.0.0.1:${port}${mechtitanPath}`, {
+            headers: { "If-None-Match": tag },
+          })
+        ).status,
+      ).toBe(304);
+
+      await markMissing(database, [MECHTITAN_ID]);
+      expect(
+        (
+          await fetch(`http://127.0.0.1:${port}${mechtitanPath}`, {
+            headers: { "If-None-Match": tag },
+          })
+        ).status,
+      ).toBe(404);
+      expect((await fetch(`http://127.0.0.1:${port}${mechtitanPath}`)).status).toBe(404);
+      expect((await fetch(`http://127.0.0.1:${port}${mechtitanPath}?v=${hash}`)).status).toBe(404);
+      expect(
+        (await fetch(`http://127.0.0.1:${port}${mechtitanPath}`, { method: "HEAD" })).status,
+      ).toBe(404);
+
+      // 2) Updated image URL immediately serves new bytes and immutable caching for ?v=<newHash>
+      const p1 = (await (
+        await fetch(`http://127.0.0.1:${port}/printings?id=${VERSIONED_ID}`)
+      ).json()) as { printings: DevPrinting[] };
+      const v1Path = p1.printings[0]!.images[0]!.urls.display;
+      const v1Res = await fetch(`http://127.0.0.1:${port}${v1Path}`);
+      expect(v1Res.status).toBe(200);
+      expect(v1Res.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+      expect(Buffer.from(await v1Res.arrayBuffer())).toEqual(webp("v1-initial"));
+      // Warm RAM hit on v1
+      const v1Hit = await fetch(`http://127.0.0.1:${port}${v1Path}`);
+      expect(v1Hit.headers.get("X-Image-Cache")).toBe("hit");
+      expect(Buffer.from(await v1Hit.arrayBuffer())).toEqual(webp("v1-initial"));
+
+      // Mutate stored URL version in Postgres
+      await database.rows(sql`
+        UPDATE card_printing
+        SET data = jsonb_set(data, '{image_uris,display}',
+          to_jsonb(regexp_replace(data->'image_uris'->>'display', '\\?\\d+$', '?8888888888')))
+        WHERE scryfall_id = ${VERSIONED_ID}::uuid
+      `);
+
+      const p2 = (await (
+        await fetch(`http://127.0.0.1:${port}/printings?id=${VERSIONED_ID}`)
+      ).json()) as { printings: DevPrinting[] };
+      const v2Path = p2.printings[0]!.images[0]!.urls.display;
+      expect(v2Path).not.toBe(v1Path);
+
+      const v2Res = await fetch(`http://127.0.0.1:${port}${v2Path}`);
+      expect(v2Res.status).toBe(200);
+      expect(v2Res.headers.get("X-Image-Cache")).toBe("miss");
+      expect(v2Res.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+      expect(Buffer.from(await v2Res.arrayBuffer())).toEqual(webp("v2-fresh"));
+
+      // Old ?v= serves fresh bytes with private, no-cache instead of stale v1
+      const staleV1 = await fetch(`http://127.0.0.1:${port}${v1Path}`);
+      expect(staleV1.status).toBe(200);
+      expect(staleV1.headers.get("Cache-Control")).toBe("private, no-cache");
+      expect(Buffer.from(await staleV1.arrayBuffer())).toEqual(webp("v2-fresh"));
+    } finally {
+      server.close();
+      await database.rows(
+        sql`UPDATE card_printing SET missing_since = null WHERE scryfall_id = ${MECHTITAN_ID}::uuid`,
+      );
+      await database.rows(
+        sql`UPDATE card_printing SET data = ${savedVersioned!.data}::text::jsonb WHERE scryfall_id = ${VERSIONED_ID}::uuid`,
+      );
     }
   });
 

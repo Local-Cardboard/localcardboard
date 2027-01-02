@@ -10,14 +10,13 @@ import {
   defaultImageCacheDir,
   defaultRulingsCacheDir,
   directDevAssetsHandler,
-  type DirectDispatch,
+  type DirectHandler,
 } from "./dev-assets";
 
 const HOST = "127.0.0.1";
 const ORIGIN = `http://${HOST}`;
 const DEFAULT_PORT = 3011;
 const LOCAL_ORIGIN = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/;
-const DEFAULT_IMAGE_META_CACHE_TTL_MS = 30_000;
 const DEFAULT_IMAGE_MEMORY_CACHE_BYTES = 64 * 1024 * 1024;
 
 type Handle = (request: Request) => Promise<Response>;
@@ -67,37 +66,11 @@ function readIfNoneMatch(req: IncomingMessage): string | null {
   return Array.isArray(rawTag) ? rawTag.join(", ") : rawTag;
 }
 
-function tryRespondSync(
-  req: IncomingMessage,
-  res: ServerResponse,
-  direct: DirectDispatch,
-): boolean {
-  const method = req.method ?? "GET";
-  if (method !== "GET" && method !== "HEAD") return false;
-  const path = req.url ?? "/";
-  if (!path.startsWith("/")) return false;
-  const reply = direct.trySync({
-    method,
-    path,
-    ifNoneMatch: readIfNoneMatch(req),
-  });
-  if (!reply) return false;
-  if (res.destroyed || req.socket?.destroyed) return true;
-  applyCorsHeaders(req, res);
-  res.writeHead(reply.status, reply.headers);
-  if (reply.body !== null && method !== "HEAD") {
-    res.end(reply.body);
-  } else {
-    res.end();
-  }
-  return true;
-}
-
 async function respond(
   req: IncomingMessage,
   res: ServerResponse,
   handle: Handle,
-  direct: DirectDispatch | undefined,
+  direct: DirectHandler | undefined,
 ) {
   if (applyCorsHeaders(req, res)) return;
 
@@ -123,7 +96,7 @@ async function respond(
   try {
     const ifNoneMatch = readIfNoneMatch(req);
     if (direct) {
-      const reply = await direct.handle({
+      const reply = await direct({
         method,
         path,
         ifNoneMatch,
@@ -168,7 +141,6 @@ async function respond(
 export function createDevAssetsServer(handle: Handle): Server {
   const direct = directDevAssetsHandler(handle);
   return createServer((req, res) => {
-    if (direct && tryRespondSync(req, res, direct)) return;
     void respond(req, res, handle, direct).catch((error: unknown) => {
       if (res.destroyed || res.writableEnded) return;
       if (!res.headersSent) {
@@ -212,7 +184,6 @@ function main() {
         }),
       cacheDir,
       rulingsCacheDir,
-      imageMetaCacheTtlMs: DEFAULT_IMAGE_META_CACHE_TTL_MS,
       imageMemoryCacheBytes: DEFAULT_IMAGE_MEMORY_CACHE_BYTES,
     }),
   );

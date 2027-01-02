@@ -35,7 +35,8 @@ const DEFAULT_NAME_LIMIT = 1;
 const RULINGS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_RULINGS_PAGES = 10;
 const IMAGE_DB_TIMEOUT_MS = 10_000;
-const MAX_IMAGE_META_ENTRIES = 4_096;
+const MAX_LINK_HASH_ENTRIES = 8_192;
+const MAX_VALIDATED_DISK_ENTRIES = 4_096;
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const NO_CACHE_CONTROL = "private, no-cache";
 const INTERNAL_ORIGIN = "http://127.0.0.1";
@@ -55,8 +56,6 @@ export interface DevAssetsOptions {
   createClient: (options: Pick<HttpClientOptions, "beforeScryfallConnect">) => HttpClient;
   cacheDir?: string;
   rulingsCacheDir?: string;
-  /** Optional TTL (ms) for bounded in-memory printing image-URL metadata cache. Defaults to 0 (disabled). */
-  imageMetaCacheTtlMs?: number;
   /** Optional byte cap for bounded in-memory validated WebP LRU cache. Defaults to 0 (disabled). */
   imageMemoryCacheBytes?: number;
 }
@@ -74,17 +73,12 @@ export interface DirectResponse {
   body: Buffer | string | null;
 }
 
-type DirectHandler = (request: DirectRequest) => Promise<DirectResponse>;
-type DirectSyncHandler = (request: DirectRequest) => DirectResponse | null;
-export interface DirectDispatch {
-  handle: DirectHandler;
-  trySync: DirectSyncHandler;
-}
+export type DirectHandler = (request: DirectRequest) => Promise<DirectResponse>;
 type DevAssetsHandler = (request: Request) => Promise<Response>;
 
-const directHandlers = new WeakMap<DevAssetsHandler, DirectDispatch>();
+const directHandlers = new WeakMap<DevAssetsHandler, DirectHandler>();
 
-export function directDevAssetsHandler(handle: DevAssetsHandler): DirectDispatch | undefined {
+export function directDevAssetsHandler(handle: DevAssetsHandler): DirectHandler | undefined {
   return directHandlers.get(handle);
 }
 
@@ -118,8 +112,29 @@ function abortedReply(): DirectResponse {
   return { status: 499, headers: { "Cache-Control": "no-store" }, body: null };
 }
 
+// Pure deterministic hash of a Scryfall image URL (bounded LRU avoids re-hashing hot URLs).
+const linkHashCache = new Map<string, { linkHash: string; tag: string; etag: string }>();
+
+function imageLinkMeta(url: string): { linkHash: string; tag: string; etag: string } {
+  const cached = linkHashCache.get(url);
+  if (cached !== undefined) {
+    linkHashCache.delete(url);
+    linkHashCache.set(url, cached);
+    return cached;
+  }
+  const linkHash = createHash("sha256").update(url).digest("hex").slice(0, 16);
+  const tag = `"${linkHash}"`;
+  const entry = { linkHash, tag, etag: `W/${tag}` };
+  if (linkHashCache.size >= MAX_LINK_HASH_ENTRIES) {
+    const oldest = linkHashCache.keys().next().value;
+    if (oldest !== undefined) linkHashCache.delete(oldest);
+  }
+  linkHashCache.set(url, entry);
+  return entry;
+}
+
 function imageLinkHash(url: string): string {
-  return createHash("sha256").update(url).digest("hex").slice(0, 16);
+  return imageLinkMeta(url).linkHash;
 }
 
 function matchesIfNoneMatch(header: string | null, tag: string): boolean {
@@ -551,19 +566,7 @@ interface FaceUrls {
   display: string;
 }
 
-interface SizeMeta {
-  linkHash: string;
-  tag: string;
-  etag: string;
-  fileName: string;
-}
-
-interface FaceEntry {
-  urls: FaceUrls;
-  meta?: Partial<Record<ImageSize, SizeMeta>>;
-}
-
-type PrintingImageMap = ReadonlyMap<number, FaceEntry>;
+type PrintingImageMap = ReadonlyMap<number, FaceUrls>;
 
 function parseWebpUrls(raw: unknown): FaceUrls | null {
   if (!raw || typeof raw !== "object") return null;
@@ -575,16 +578,16 @@ function parseWebpUrls(raw: unknown): FaceUrls | null {
 }
 
 function extractPrintingImageMap(imageUris: unknown, faceImageUris: unknown): PrintingImageMap {
-  const map = new Map<number, FaceEntry>();
+  const map = new Map<number, FaceUrls>();
   const whole = parseWebpUrls(imageUris);
   if (whole) {
-    map.set(0, { urls: whole });
+    map.set(0, whole);
     return map;
   }
   if (Array.isArray(faceImageUris)) {
     for (let face = 0; face < faceImageUris.length; face++) {
       const urls = parseWebpUrls(faceImageUris[face]);
-      if (urls) map.set(face, { urls });
+      if (urls) map.set(face, urls);
     }
   }
   return map;
@@ -600,9 +603,9 @@ async function readPrintingImageMap(
     const [row] = await readPrintingRowsByIds(db, [scryfallId]);
     if (signal?.aborted) throw new AbortedError();
     if (!row) return null;
-    const map = new Map<number, FaceEntry>();
+    const map = new Map<number, FaceUrls>();
     for (const entry of printingImages(row.data)) {
-      map.set(entry.face, { urls: entry.urls });
+      map.set(entry.face, entry.urls);
     }
     return map;
   }
@@ -629,31 +632,6 @@ async function readPrintingImageMap(
   const [row] = found;
   if (!row) return null;
   return extractPrintingImageMap(row.imageUris, row.faceImageUris);
-}
-
-function createTtlLru<T>(maxEntries: number, ttlMs: number) {
-  const entries = new Map<string, { value: T; expiresAt: number }>();
-  return {
-    get(key: string): T | undefined {
-      const entry = entries.get(key);
-      if (!entry) return undefined;
-      if (performance.now() >= entry.expiresAt) {
-        entries.delete(key);
-        return undefined;
-      }
-      entries.delete(key);
-      entries.set(key, entry);
-      return entry.value;
-    },
-    set(key: string, value: T): void {
-      if (entries.has(key)) entries.delete(key);
-      else if (entries.size >= maxEntries) {
-        const oldest = entries.keys().next().value;
-        if (oldest !== undefined) entries.delete(oldest);
-      }
-      entries.set(key, { value, expiresAt: performance.now() + ttlMs });
-    },
-  };
 }
 
 function createByteLru(maxBytes: number) {
@@ -725,6 +703,36 @@ interface FileCacheOptions<T> {
   maxAgeMs?: number;
   parse: (bytes: Buffer) => T | null;
   serialize: (value: T) => Buffer | string;
+  trackValidatedStat?: boolean;
+}
+
+interface ValidatedDiskStat {
+  size: bigint;
+  ino: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+}
+
+function readBigIntStat(info: unknown): ValidatedDiskStat | null {
+  if (!info || typeof info !== "object") return null;
+  const s = info as {
+    isFile?: () => boolean;
+    size?: unknown;
+    ino?: unknown;
+    mtimeNs?: unknown;
+    ctimeNs?: unknown;
+  };
+  if (
+    typeof s.isFile !== "function" ||
+    !s.isFile() ||
+    typeof s.size !== "bigint" ||
+    typeof s.ino !== "bigint" ||
+    typeof s.mtimeNs !== "bigint" ||
+    typeof s.ctimeNs !== "bigint"
+  ) {
+    return null;
+  }
+  return { size: s.size, ino: s.ino, mtimeNs: s.mtimeNs, ctimeNs: s.ctimeNs };
 }
 
 interface SharedOp<T> {
@@ -734,13 +742,41 @@ interface SharedOp<T> {
   settled: boolean;
 }
 
-function fileCache<T>({ dir, maxAgeMs, parse, serialize }: FileCacheOptions<T>) {
+function fileCache<T>({
+  dir,
+  maxAgeMs,
+  parse,
+  serialize,
+  trackValidatedStat = false,
+}: FileCacheOptions<T>) {
   interface Pending {
     users: number;
     read?: SharedOp<T | null>;
     download?: SharedOp<T>;
   }
   const pending = new Map<string, Pending>();
+  const validatedDisk = new Map<string, ValidatedDiskStat>();
+
+  function rememberValidatedStat(name: string, verified: ValidatedDiskStat) {
+    if (validatedDisk.has(name)) validatedDisk.delete(name);
+    else if (validatedDisk.size >= MAX_VALIDATED_DISK_ENTRIES) {
+      const oldest = validatedDisk.keys().next().value;
+      if (oldest !== undefined) validatedDisk.delete(oldest);
+    }
+    validatedDisk.set(name, verified);
+  }
+
+  async function recordValidatedDiskFile(name: string, expectedSize: number) {
+    if (!trackValidatedStat) return;
+    try {
+      const verified = readBigIntStat(await stat(join(dir, name), { bigint: true }));
+      if (verified && Number(verified.size) === expectedSize) {
+        rememberValidatedStat(name, verified);
+      }
+    } catch {
+      // Stat recording is best-effort for HEAD fast path; never fail the request.
+    }
+  }
 
   async function read(name: string, signal: AbortSignal): Promise<T | null> {
     if (signal.aborted) throw new AbortedError();
@@ -753,9 +789,16 @@ function fileCache<T>({ dir, maxAgeMs, parse, serialize }: FileCacheOptions<T>) 
       }
       const bytes = await readFile(filePath, { signal });
       if (signal.aborted) throw new AbortedError();
-      return parse(bytes);
+      const parsed = parse(bytes);
+      if (parsed !== null) {
+        await recordValidatedDiskFile(name, bytes.byteLength);
+      } else {
+        validatedDisk.delete(name);
+      }
+      return parsed;
     } catch (error) {
       if (signal.aborted || isAborted(error)) throw new AbortedError();
+      validatedDisk.delete(name);
       if (!isMissingFile(error)) {
         console.warn(`dev-assets: cache read failed, downloading again: ${errorMessage(error)}`);
       }
@@ -770,9 +813,14 @@ function fileCache<T>({ dir, maxAgeMs, parse, serialize }: FileCacheOptions<T>) 
   ) {
     const value = await fetchValue(signal);
     if (signal.aborted) throw new AbortedError();
+    const serialized = serialize(value);
     try {
-      await writeAtomically(dir, name, serialize(value));
+      await writeAtomically(dir, name, serialized);
+      const expectedSize =
+        typeof serialized === "string" ? Buffer.byteLength(serialized) : serialized.byteLength;
+      await recordValidatedDiskFile(name, expectedSize);
     } catch (error) {
+      validatedDisk.delete(name);
       console.warn(
         `dev-assets: cache write failed, serving the download uncached: ${errorMessage(error)}`,
       );
@@ -780,17 +828,31 @@ function fileCache<T>({ dir, maxAgeMs, parse, serialize }: FileCacheOptions<T>) 
     return value;
   }
 
-  async function statSize(name: string, signal?: AbortSignal): Promise<number | null> {
+  async function statValidatedSize(name: string, signal?: AbortSignal): Promise<number | null> {
     if (signal?.aborted) throw new AbortedError();
-    if (pending.has(name)) return null;
+    if (!trackValidatedStat || pending.has(name)) return null;
+    const expected = validatedDisk.get(name);
+    if (!expected) return null;
     const filePath = join(dir, name);
     try {
-      const info = await stat(filePath);
+      const current = readBigIntStat(await stat(filePath, { bigint: true }));
       if (signal?.aborted) throw new AbortedError();
-      if (maxAgeMs !== undefined && Date.now() - info.mtimeMs >= maxAgeMs) return null;
-      return info.isFile() && info.size >= 20 ? info.size : null;
+      if (
+        !current ||
+        current.size !== expected.size ||
+        current.ino !== expected.ino ||
+        current.mtimeNs !== expected.mtimeNs ||
+        current.ctimeNs !== expected.ctimeNs
+      ) {
+        validatedDisk.delete(name);
+        return null;
+      }
+      // Refresh LRU order on verified hit.
+      rememberValidatedStat(name, current);
+      return Number(current.size);
     } catch (error) {
       if (signal?.aborted || isAborted(error)) throw new AbortedError();
+      validatedDisk.delete(name);
       return null;
     }
   }
@@ -868,7 +930,7 @@ function fileCache<T>({ dir, maxAgeMs, parse, serialize }: FileCacheOptions<T>) 
     }
   }
 
-  return { lookUp, statSize };
+  return { lookUp, statValidatedSize };
 }
 
 export function createDevAssetsHandler({
@@ -878,7 +940,6 @@ export function createDevAssetsHandler({
   createClient,
   cacheDir,
   rulingsCacheDir,
-  imageMetaCacheTtlMs = 0,
   imageMemoryCacheBytes = 0,
 }: DevAssetsOptions): DevAssetsHandler {
   const health = createHealth({ checks: [postgresCheck(() => db)] });
@@ -948,6 +1009,7 @@ export function createDevAssetsHandler({
     dir: cacheDir ?? defaultImageCacheDir(),
     parse: (bytes) => (isWebp(bytes) ? bytes : null),
     serialize: (bytes) => bytes,
+    trackValidatedStat: true,
   });
   const cachedRulings = fileCache<DevRuling[]>({
     dir: rulingsCacheDir ?? defaultRulingsCacheDir(),
@@ -956,10 +1018,6 @@ export function createDevAssetsHandler({
     serialize: (rulings) => JSON.stringify(rulings),
   });
 
-  const imageMetaCache =
-    imageMetaCacheTtlMs > 0
-      ? createTtlLru<PrintingImageMap>(MAX_IMAGE_META_ENTRIES, imageMetaCacheTtlMs)
-      : undefined;
   const imageMemoryCache =
     imageMemoryCacheBytes > 0 ? createByteLru(imageMemoryCacheBytes) : undefined;
   const pendingImageMeta = new Map<string, SharedOp<PrintingImageMap | null>>();
@@ -969,8 +1027,6 @@ export function createDevAssetsHandler({
     signal?: AbortSignal,
   ): Promise<PrintingImageMap | null> {
     if (signal?.aborted) throw new AbortedError();
-    const cached = imageMetaCache?.get(scryfallId);
-    if (cached !== undefined) return cached;
 
     let flight = pendingImageMeta.get(scryfallId);
     if (!flight) {
@@ -983,7 +1039,6 @@ export function createDevAssetsHandler({
           (value) => {
             entry.settled = true;
             if (pendingImageMeta.get(scryfallId) === entry) pendingImageMeta.delete(scryfallId);
-            if (value !== null) imageMetaCache?.set(scryfallId, value);
             return value;
           },
           (error: unknown) => {
@@ -1062,126 +1117,6 @@ export function createDevAssetsHandler({
     };
   }
 
-  type ResolvedImage =
-    | { done: DirectResponse }
-    | {
-        needFile: {
-          fileName: string;
-          url: string;
-          headers: Record<string, string>;
-        };
-      };
-
-  function resolveImageReply(
-    target: { scryfallId: string; face: number; size: ImageSize },
-    images: PrintingImageMap,
-    requestedVersion: string | null,
-    ifNoneMatch: string | null,
-    headOnly: boolean,
-  ): ResolvedImage {
-    const face = images.get(target.face);
-    if (!face) {
-      return {
-        done: jsonReply(
-          { error: `printing ${target.scryfallId} has no WebP image for face ${target.face}` },
-          404,
-        ),
-      };
-    }
-
-    const url = face.urls[target.size];
-    if (!isScryfallUrl(url)) {
-      return { done: jsonReply({ error: "stored image link is not a Scryfall URL" }, 502) };
-    }
-
-    // The link's hash too, as Scryfall changes the link's ?version when the image changes.
-    let sizeMeta = face.meta?.[target.size];
-    if (!sizeMeta) {
-      const linkHash = imageLinkHash(url);
-      const tag = `"${linkHash}"`;
-      sizeMeta = {
-        linkHash,
-        tag,
-        etag: `W/${tag}`,
-        fileName: `${target.scryfallId}-${target.face}-${target.size}-${linkHash}.webp`,
-      };
-      (face.meta ??= {})[target.size] = sizeMeta;
-    }
-    const { linkHash, tag, etag, fileName } = sizeMeta;
-    const cacheControl = requestedVersion === linkHash ? IMMUTABLE_CACHE_CONTROL : NO_CACHE_CONTROL;
-    if (matchesIfNoneMatch(ifNoneMatch, tag)) {
-      return {
-        done: { status: 304, headers: { ETag: etag, "Cache-Control": cacheControl }, body: null },
-      };
-    }
-
-    const memBytes = imageMemoryCache?.get(fileName);
-    if (memBytes !== undefined) {
-      return {
-        done: {
-          status: 200,
-          headers: {
-            ETag: etag,
-            "Cache-Control": cacheControl,
-            "Content-Type": "image/webp",
-            "Content-Length": String(memBytes.byteLength),
-            "X-Image-Cache": "hit",
-          },
-          body: headOnly ? null : memBytes,
-        },
-      };
-    }
-
-    return {
-      needFile: {
-        fileName,
-        url,
-        headers: { ETag: etag, "Cache-Control": cacheControl },
-      },
-    };
-  }
-
-  function tryDirectSync(request: DirectRequest): DirectResponse | null {
-    if (
-      !imageMetaCache ||
-      !request.path.startsWith("/images/") ||
-      request.path.includes("#") ||
-      request.path.includes("%")
-    ) {
-      return null;
-    }
-    const q = request.path.indexOf("?");
-    const pathname = q === -1 ? request.path : request.path.slice(0, q);
-    const target = parseImagePath(pathname);
-    if (!target) {
-      const bad = jsonReply(
-        {
-          error:
-            "Image path must be /images/<scryfallId>/<size>.webp or /images/<scryfallId>/<face>/<size>.webp (size: thumb, grid, display)",
-        },
-        400,
-      );
-      return request.method === "HEAD"
-        ? { status: bad.status, headers: bad.headers, body: null }
-        : bad;
-    }
-    const images = imageMetaCache.get(target.scryfallId);
-    if (images === undefined) return null;
-    const version = q === -1 ? null : parseVersionQuery(request.path.slice(q + 1));
-    const resolved = resolveImageReply(
-      target,
-      images,
-      version,
-      request.ifNoneMatch,
-      request.method === "HEAD",
-    );
-    if (!("done" in resolved)) return null;
-    if (request.method === "HEAD" && resolved.done.body !== null) {
-      return { status: resolved.done.status, headers: resolved.done.headers, body: null };
-    }
-    return resolved.done;
-  }
-
   async function handleImage(
     pathname: string,
     requestedVersion: string | null,
@@ -1205,12 +1140,47 @@ export function createDevAssetsHandler({
     const images = await lookupPrintingImages(target.scryfallId, signal);
     if (!images) return jsonReply({ error: `printing ${target.scryfallId} not found` }, 404);
 
-    const resolved = resolveImageReply(target, images, requestedVersion, ifNoneMatch, headOnly);
-    if ("done" in resolved) return resolved.done;
+    const faceUrls = images.get(target.face);
+    if (!faceUrls) {
+      return jsonReply(
+        { error: `printing ${target.scryfallId} has no WebP image for face ${target.face}` },
+        404,
+      );
+    }
 
-    const { fileName, url, headers } = resolved.needFile;
+    const url = faceUrls[target.size];
+    if (!isScryfallUrl(url)) {
+      return jsonReply({ error: "stored image link is not a Scryfall URL" }, 502);
+    }
+
+    // The link's hash too, as Scryfall changes the link's ?version when the image changes.
+    const { linkHash, tag, etag } = imageLinkMeta(url);
+    const cacheControl = requestedVersion === linkHash ? IMMUTABLE_CACHE_CONTROL : NO_CACHE_CONTROL;
+    const headers: Record<string, string> = {
+      ETag: etag,
+      "Cache-Control": cacheControl,
+    };
+    if (matchesIfNoneMatch(ifNoneMatch, tag)) {
+      return { status: 304, headers, body: null };
+    }
+
+    const fileName = `${target.scryfallId}-${target.face}-${target.size}-${linkHash}.webp`;
+    const memBytes = imageMemoryCache?.get(fileName);
+    if (memBytes !== undefined) {
+      return {
+        status: 200,
+        headers: {
+          ...headers,
+          "Content-Type": "image/webp",
+          "Content-Length": String(memBytes.byteLength),
+          "X-Image-Cache": "hit",
+        },
+        body: headOnly ? null : memBytes,
+      };
+    }
+
     if (headOnly) {
-      const diskSize = await cachedImage.statSize(fileName, signal);
+      const diskSize = await cachedImage.statValidatedSize(fileName, signal);
       if (diskSize !== null) {
         return {
           status: 200,
@@ -1390,6 +1360,6 @@ export function createDevAssetsHandler({
     return new Response(body, { status: reply.status, headers: reply.headers });
   }
 
-  directHandlers.set(handleDevAssets, { handle: handleDirect, trySync: tryDirectSync });
+  directHandlers.set(handleDevAssets, handleDirect);
   return handleDevAssets;
 }
