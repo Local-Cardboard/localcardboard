@@ -146,6 +146,80 @@ it("prefers the tile's chosen currentSrc over its fallback src when opening the 
   });
 });
 
+it("omits picture for an incomplete responsive tile before currentSrc resolves, but keeps src for a plain tile", async () => {
+  const tapWithState = async (
+    card: { image: string; thumb?: string },
+    imgProps: {
+      complete: boolean;
+      naturalWidth: number;
+      src: string;
+      currentSrc: string;
+      srcset: string;
+    },
+  ) => {
+    const pushState = vi.fn<(state: { fromResults: boolean; picture?: string }) => void>();
+    const page = await draw(
+      createElement(ResultsGrid, {
+        cards: [
+          {
+            cardKey: "bolt",
+            name: "Bolt",
+            printing: { id: "a", label: "SET #1" },
+            ...card,
+            prices: [],
+          },
+        ],
+        mode: "live",
+      }),
+      { history: { pushState } },
+    );
+    const find = (name: string) => page.page.all().find(({ tagName }) => tagName === name)!;
+    const anchor = find("A");
+    Object.assign(find("IMG"), imgProps);
+    (find("DIV").props.onClick as unknown as (e: unknown) => void)({
+      preventDefault() {},
+      target: anchor,
+      currentTarget: anchor,
+      button: 0,
+    });
+    await page.close();
+    return pushState.mock.calls[0]![0];
+  };
+
+  const responsiveSrcset = `${urls("a").thumb} 1x, ${urls("a").grid} 1.5x`;
+  expect(
+    await tapWithState(
+      { image: urls("a").grid, thumb: urls("a").thumb },
+      {
+        complete: false,
+        naturalWidth: 0,
+        src: urls("a").grid,
+        currentSrc: "",
+        srcset: responsiveSrcset,
+      },
+    ),
+  ).toEqual({
+    fromResults: true,
+    picture: undefined,
+  });
+
+  expect(
+    await tapWithState(
+      { image: urls("a").grid },
+      {
+        complete: false,
+        naturalWidth: 0,
+        src: urls("a").grid,
+        currentSrc: "",
+        srcset: "",
+      },
+    ),
+  ).toEqual({
+    fromResults: true,
+    picture: urls("a").grid,
+  });
+});
+
 it("shows that image while the card loads", async () => {
   const { CardModal } = await vi.importActual<{
     CardModal: (props: CardModalProps) => ReactElement;

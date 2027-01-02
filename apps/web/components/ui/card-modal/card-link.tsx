@@ -4,7 +4,7 @@ import type { MouseEvent, ReactNode } from "react";
 import { loadContent } from "./load-content";
 
 type TileImage = Pick<HTMLImageElement, "complete" | "naturalWidth" | "src"> &
-  Partial<Pick<HTMLImageElement, "currentSrc">>;
+  Partial<Pick<HTMLImageElement, "currentSrc" | "srcset" | "getAttribute">>;
 
 let shownNames: ReadonlyMap<string, string> = new Map();
 
@@ -46,10 +46,13 @@ export const warmModal = () => {
  * its own large one is here.
  */
 export function openCardLink(href: string, tile?: TileImage | null) {
-  // One still on its way is fine, as the modal then waits for the same request. After a
-  // failure, it would ask again.
+  // One still on its way is fine for a plain src, as the modal then waits for the same request.
+  // For a responsive srcset image whose currentSrc hasn't resolved yet, omit picture so the modal
+  // doesn't start a full grid download while a 1x tile is loading thumb. After a failure, it would
+  // ask again.
   const failed = tile?.complete && tile.naturalWidth === 0;
-  const picture = failed ? undefined : tile?.currentSrc || tile?.src;
+  const responsive = Boolean(tile?.srcset || tile?.getAttribute?.("srcset"));
+  const picture = failed ? undefined : tile?.currentSrc || (responsive ? undefined : tile?.src);
   void loadContent();
   history.pushState({ fromResults: true, picture }, "", href);
 }
