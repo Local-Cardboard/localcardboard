@@ -163,7 +163,11 @@ export async function checkStock(db: Db, window: StockCheck) {
     // Each missed day gets an alert of its own, so acknowledging one day's can't silence the next.
     // That goes by the day and not by the issue, as a rejected file hides that the day is missed.
     // Any other problem gets one alert until it clears, which closes every alert at once.
-    const opens = open.length === 0 || (missed && !open.some(({ due }) => due === status.due));
+    const withheld = recorded.withheld.some(
+      (alert) => alert.source === source && alert.due === status.due,
+    );
+    const opens =
+      !withheld && (open.length === 0 || (missed && !open.some(({ due }) => due === status.due)));
     const due = issue
       ? opens
         ? [{ id: randomUUID(), event: "alert", ...status, closes: undefined }]

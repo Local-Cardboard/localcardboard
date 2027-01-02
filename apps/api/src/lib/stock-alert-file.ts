@@ -390,7 +390,7 @@ function basisOf(lines: Line[], prefix: LegacyRow[] = []) {
 function checkRollbackIds(
   lines: Line[],
   added: Line[],
-  deletedTimes: Set<string>,
+  firstDeleted: Map<string, number>,
   progress: StockAlertProgress | "unreadable" | undefined,
 ) {
   const unbound = new Set(typeof progress === "object" ? unboundReceipts(progress) : []);
@@ -412,12 +412,12 @@ function checkRollbackIds(
       const disputed =
         shifted &&
         (progress === "unreadable" || !passed || !passedEarlier || (old && unbound.has(old)));
-      // Deleting a row can make the two counters agree again. Its receipt
-      // still cannot be credited to a different alert at the same time.
+      // At a shared time, only an earlier deleted row could have used a
+      // survivor's slot. Deleting a later row leaves the survivor's ID alone.
       const sharedReceipt =
         known &&
         unbound.has(known.id) &&
-        (deletedTimes.has(stored.checkedAt.toISOString()) ||
+        ((firstDeleted.get(stored.checkedAt.toISOString()) ?? Infinity) < known.time ||
           (shifted && (fresh.has(line) || rollbackIds.has(known.id))));
       // A broken line can hide a time needed by a new row. A survivor
       // independently identified in the basis keeps its named recovery.
@@ -446,11 +446,19 @@ function afterRepair(
   matched.forEach((row, n) => goBy(readable[n]!, row));
   const previous = basis.slice(rows.length);
   const later = readable.slice(matched.length);
+  // All saved bases agree here. A named record carrying the entire basis
+  // was written after those rows, even if a later alert repeats their facts.
+  const boundary = later.findIndex(
+    ({ stored }) => stored!.id && stored!.legacyBasis?.rows.length === basis.length,
+  );
+  const candidates = boundary < 0 ? later : later.slice(0, boundary);
   const facts = new Set(previous.map(factsOf));
-  const intact = previous.every((row, n) => later[n] && factsOf(later[n].stored!) === factsOf(row));
+  const intact = previous.every(
+    (row, n) => candidates[n] && factsOf(candidates[n].stored!) === factsOf(row),
+  );
   const old = (line: Line) => facts.has(factsOf(line.stored!));
   // An unfamiliar row before another survivor could be a replacement.
-  const count = intact ? previous.length : later.findLastIndex(old) + 1;
+  const count = intact ? previous.length : candidates.findLastIndex(old) + 1;
   const survivors = later.slice(0, count).filter(old);
   const places = placesIn(
     previous,
@@ -459,22 +467,27 @@ function afterRepair(
   for (const [n, line] of survivors.entries()) goBy(line, previous[places[n] ?? -1]);
   for (const line of later.slice(0, count)) if (!line.known) line.trouble = "ambiguous";
   const added = later.slice(count);
-  // Without the final saved row, a changed last alert looks like an append.
-  // Only explicit IDs can identify themselves beyond that gap.
+  // Without the final saved row, withhold possible edits until the boundary.
   const matchedEnd = intact || places.at(-1) === previous.length - 1;
   countThrough(
-    matchedEnd ? added : added.filter(({ stored }) => stored!.id),
+    matchedEnd
+      ? added
+      : added.filter(({ stored }, n) => stored!.id || (boundary >= 0 && count + n > boundary)),
     new Set(basis.map(({ slot }) => slot)),
   );
   const remaining = new Set(places);
-  const deletedTimes = new Set(
-    previous.filter((row, n) => !row.id && !remaining.has(n)).map((row) => row.checkedAt),
-  );
-  checkRollbackIds(lines, added, deletedTimes, progress);
+  const firstDeleted = new Map<string, number>();
+  for (const [n, row] of previous.entries())
+    if (!row.id && !remaining.has(n) && !firstDeleted.has(row.checkedAt))
+      firstDeleted.set(row.checkedAt, row.slot);
+  checkRollbackIds(lines, added, firstDeleted, progress);
   return basisOf(added, basis) ?? basis;
 }
 
 interface Identified {
+  // A repaired alert with no certain ID cannot be sent or closed, but opening
+  // another incident for its day would duplicate it once the file is restored.
+  withheld?: StoredRecord[];
   // The records at the start of the history as an older version left it, deleted ones included.
   gone: LegacyRow[];
   // What the sender keeps.
@@ -529,7 +542,10 @@ function identify(
   if (restored && basis) {
     const longer = afterRepair(lines, readable, basis, restored, progress);
     const recorded = kept.some(({ length }) => length === longer.length);
-    return { gone: basis, basis: longer, binding: longer, recorded };
+    const withheld = readable.flatMap(({ trouble, stored }) =>
+      trouble === "ambiguous" && stored?.event === "alert" ? [stored] : [],
+    );
+    return { gone: basis, basis: longer, binding: longer, recorded, withheld };
   }
   if (basis?.some((row, n) => !readable[n] || factsOf(row) !== factsOf(readable[n].stored!))) {
     findAgain(readable, basis);
@@ -557,6 +573,7 @@ function identify(
 type Known = Pick<StockAlert, "id" | "time" | "older">;
 
 export interface StockHistory {
+  withheld: Pick<StoredRecord, "source" | "due">[];
   // Each readable record with the alert it opens or closes, if any, and an error for each line that
   // nothing may be sent past, but for a recovery that is `sure`: whatever the line is, it closes
   // that alert.
@@ -591,7 +608,15 @@ export function resolveStockHistory(
 ): StockHistory {
   const lines = readLines(history);
   const own = lines.filter(({ stored }) => !stored?.copy);
-  const { gone, basis, binding, pairs, recorded, conflict } = identify(own, readProgress);
+  const {
+    gone,
+    basis,
+    binding,
+    pairs,
+    recorded,
+    conflict,
+    withheld = [],
+  } = identify(own, readProgress);
   const earlier = readAsEarlier(lines);
   const errorAt = (number: number, trouble: Trouble) =>
     new StockHistoryError(`line ${number} of the stock alerts ${TROUBLES[trouble]}`);
@@ -687,7 +712,7 @@ export function resolveStockHistory(
     steps.push({ record, opened, sure });
   }
   return {
-    ...{ steps, sequence, lastCheckedAt, basis, failure: doubt ?? damage },
+    ...{ steps, sequence, lastCheckedAt, basis, withheld, failure: doubt ?? damage },
     open: [...open.values()].map((alerts) => alerts.at(-1)!),
     closesNext: ({ source, id }) => earlier.last === key(source, id),
     strays: [...new Map<string, Named>([...alerts, ...earlier.alerts])]

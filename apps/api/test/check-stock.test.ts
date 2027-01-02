@@ -1477,6 +1477,56 @@ describe("records without an ID", () => {
       expect(await send(2)).toEqual({ good: false, heard: ["-" + later] });
     });
 
+    it("closes the first accepted alert after deleting a later same-time pair", async () => {
+      const left = await repaired();
+      await send(2);
+      const time = plus(600_000);
+      const first = text(alert(time));
+      const pair = text(alert(time, { due: "2026-11-02" }), recovery(plus(700_000)));
+      writeFileSync(history(), left + first + pair);
+      await heals(plus(900_000));
+      const heard: string[] = [];
+      for (let n = 0; n < 3; n++)
+        sendAsEarlier(directory, downtown, (state, id) =>
+          heard.push((state === "ok" ? "-" : "+") + id),
+        );
+      expect(heard).toEqual(["+" + time, "+" + plus(1, time), "-" + plus(1, time)]);
+      writeFileSync(history(), readFileSync(history(), "utf8").replace(pair, ""));
+      expect(await send(3)).toEqual({ good: true, heard: ["-" + time] });
+    });
+
+    it.each([600_000, 1_200_000])(
+      "recognizes a new alert after the retained recovery when the clock reads T+%i",
+      async (offset) => {
+        const left = await repaired();
+        const time = plus(600_000);
+        const first = text(alert(time));
+        writeFileSync(history(), left + first);
+        await heals(plus(900_000));
+        expect((await send(4)).heard).toEqual([
+          "+" + plus(2),
+          "-" + plus(2),
+          "+" + time,
+          "-" + time,
+        ]);
+        const saved = readFileSync(history(), "utf8");
+        const next = text(alert(plus(offset)));
+        if (offset !== 600_000) {
+          // The same new time before the recovery could be an edit of the opening.
+          writeFileSync(history(), saved.replace(first, next));
+          expect(await send(2)).toEqual({ good: false, heard: [] });
+        }
+        writeFileSync(history(), saved.replace(first, "") + next);
+        const id = offset === 600_000 ? plus(1, time) : plus(offset);
+        expect(await send(2)).toEqual({ good: true, heard: ["+" + id] });
+        await heals(plus(1_500_000));
+        // The earlier sender still calls the new alert by its original time.
+        // Close that name too when it differs from the current sender's.
+        const heard = id === plus(offset) ? ["-" + id] : ["-" + id, "-" + time];
+        expect(await send(3)).toEqual({ good: true, heard });
+      },
+    );
+
     it("refuses to resend the last delivered alert when it is changed in place", async () => {
       const left = await repaired();
       const time = plus(600_000);
@@ -1484,13 +1534,28 @@ describe("records without an ID", () => {
       writeFileSync(history(), original);
       expect((await send(3)).heard).toEqual(["+" + plus(2), "-" + plus(2), "+" + time]);
       const before = readFileSync(progress(), "utf8");
-      writeFileSync(history(), left + text(alert(time, { issue: "failed-save" })));
+      const edited = left + text(alert(time, { issue: "failed-save" }));
+      writeFileSync(history(), edited);
+      await expect(misses(plus(900_000))).rejects.toThrow("can't be told");
+      expect(readFileSync(history(), "utf8")).toBe(edited);
       expect(await send(2)).toEqual({ good: false, heard: [] });
       expect(console.error).toHaveBeenCalledWith(expect.stringContaining("can't be told"));
       expect(readFileSync(progress(), "utf8")).toBe(before);
 
       writeFileSync(history(), original + text(recovery(plus(900_000))));
       expect(await send(2)).toEqual({ good: true, heard: ["-" + time] });
+    });
+
+    it("still records a different missed day while an edited alert is withheld", async () => {
+      const left = await repaired();
+      const time = plus(600_000);
+      writeFileSync(history(), left + text(alert(time)));
+      await send(3);
+      writeFileSync(history(), left + text(alert(time, { issue: "failed-save" })));
+      const checkNextDay = () =>
+        expect(misses("2026-11-02T12:06:00Z")).rejects.toThrow("can't be told");
+      expect(await adds(checkNextDay)).toMatchObject([{ event: "alert", due: "2026-11-02" }]);
+      expect(await adds(checkNextDay)).toEqual([]);
     });
 
     it("keeps an accepted alert when a damaged earlier line is replaced", async () => {
