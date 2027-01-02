@@ -764,13 +764,6 @@ export function pricedStockRows(printings: SQL, shopId: SQL): SQL {
         AND ${stockLine.scryfallId} = ANY(ARRAY(${printings}))) AS line`;
 }
 
-// One index lookup over all candidate printings at counted shops. EXISTS skips the
-// stock lines when no shop is counted.
-export function stockedPrintings(printings: SQL, shops: SQL): SQL {
-  return sql`SELECT DISTINCT ${stockLine.scryfallId} AS scryfall_id FROM ${stockLine}
-    WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}`;
-}
-
 // Whether one printing has at least one in-stock listing at a counted shop, stopping at
 // its first matching line. OFFSET 0 and IS TRUE keep Postgres from pulling the subquery
 // into a join, so an ordered scan with LIMIT probes only until the page is full.

@@ -144,10 +144,39 @@ describe("opening a card without shop stock", () => {
     expect(await open(card, `pageSize=2&cursor=${syntheticId(2)}`)).toMatchObject({
       printing: { scryfallId: syntheticId(1) },
       printings: [
-        { scryfallId: syntheticId(3), thumbnail: null },
-        { scryfallId: syntheticId(4), thumbnail: null },
+        { scryfallId: syntheticId(3), setName: "Magic 2011", setSymbol: null, thumbnail: null },
+        { scryfallId: syntheticId(4), setName: "Magic 2011", setSymbol: null, thumbnail: null },
       ],
       nextCursor: null,
+    });
+    expect(await open(card, `pageSize=2&cursor=${syntheticId(4)}`, 400)).toHaveProperty(
+      "refusal",
+      "invalid-cursor",
+    );
+  });
+
+  it("falls back to printing JSON set_name when set_id is null or absent from card_set", async () => {
+    const printingId = syntheticId(1);
+    await database.db.transaction(async (tx) => {
+      await tx.execute(sql`
+        UPDATE card_printing
+        SET data = (data - 'set_id') || '{"set_name": "Fallback Set"}'::jsonb
+        WHERE scryfall_id = ${printingId}
+      `);
+      const { response } = await answerCard(tx, new Request("http://localhost"), { printingId });
+      const body = (await response.json()) as CardResponse;
+      if (!body.ok) throw new Error(body.refusal);
+      expect(body.printing.setId).toBeNull();
+      expect(body.printing.setSymbol).toBeNull();
+      expect(body.printings.find((p) => p.scryfallId === printingId)).toMatchObject({
+        setName: "Fallback Set",
+        setSymbol: null,
+      });
+      await tx.execute(sql`
+        UPDATE card_printing
+        SET data = data || '{"set_id": "485d2468-18c8-42a4-9482-ca1c51e0470e", "set_name": "Magic 2011"}'::jsonb
+        WHERE scryfall_id = ${printingId}
+      `);
     });
   });
 

@@ -208,6 +208,123 @@ describe("set symbols", () => {
     expect(await updated.text()).toBe(svg("redrawn"));
   });
 
+  it("caches unversioned lookups within TTL, refreshes after expiry, and deduplicates cold bursts", async () => {
+    await loadSets(database, setsWith(["m11", "m21"]));
+    const { run } = fakeSymbols();
+    expect(await run()).toMatchObject({ status: "succeeded", counts: { added: 2 } });
+
+    vi.useFakeTimers({ toFake: ["performance"] });
+    onTestFinished(() => void vi.useRealTimers());
+
+    // Repeat unversioned reads (200 and 304) hit the in-process cache without re-querying Postgres.
+    const dbReads = vi.spyOn(database.db, "transaction");
+    try {
+      const first = await openSymbol("/api/set-symbols/m11.svg");
+      expect(first.status).toBe(200);
+      expect(first.headers.get("Cache-Control")).toBe("no-cache");
+      const etag = first.headers.get("ETag")!;
+      expect(await first.text()).toBe(svg("m11"));
+      expect(dbReads).toHaveBeenCalledTimes(1);
+
+      const second = await openSymbol("/api/set-symbols/m11.svg");
+      expect(second.status).toBe(200);
+      expect(second.headers.get("Cache-Control")).toBe("no-cache");
+      expect(await second.text()).toBe(svg("m11"));
+
+      const notMod = await openSymbol("/api/set-symbols/m11.svg", {
+        headers: { "If-None-Match": etag },
+      });
+      expect(notMod.status).toBe(304);
+      expect(notMod.headers.get("Cache-Control")).toBe("no-cache");
+      expect(dbReads).toHaveBeenCalledTimes(1);
+
+      // Out-of-process update becomes visible once the unversioned TTL expires.
+      await database.rows(
+        sql`UPDATE set_symbol SET svg = ${svg("out-of-proc")} WHERE name = 'm11'`,
+      );
+      vi.advanceTimersByTime(31_000);
+      const refreshed = await openSymbol("/api/set-symbols/m11.svg");
+      expect(refreshed.status).toBe(200);
+      expect(await refreshed.text()).toBe(svg("out-of-proc"));
+      expect(dbReads).toHaveBeenCalledTimes(2);
+
+      // Concurrent cold requests for one symbol coalesce into a single Postgres read.
+      dbReads.mockClear();
+      const burst = await Promise.all(
+        Array.from({ length: 20 }, () => openSymbol("/api/set-symbols/m21.svg")),
+      );
+      expect(dbReads).toHaveBeenCalledTimes(1);
+      for (const reply of burst) {
+        expect(reply.status).toBe(200);
+        expect(await reply.text()).toBe(svg("m21"));
+      }
+    } finally {
+      dbReads.mockRestore();
+    }
+  });
+
+  it("isolates per-caller aborts during shared cold reads and cancels when the last waiter leaves", async () => {
+    await loadSets(database, setsWith(["neo", "zen"]));
+    const { run } = fakeSymbols();
+    expect(await run()).toMatchObject({ status: "succeeded", counts: { added: 2 } });
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const originalTx = database.db.transaction.bind(database.db);
+    let started = 0;
+    const txSpy = vi.spyOn(database.db, "transaction").mockImplementation(async (work, ...rest) => {
+      started++;
+      await gate;
+      return originalTx(work, ...rest);
+    });
+    try {
+      const leaving = new AbortController();
+      const first = openSymbol("/api/set-symbols/neo.svg", { signal: leaving.signal });
+      const second = openSymbol("/api/set-symbols/neo.svg");
+      await vi.waitFor(() => expect(started).toBe(1));
+      leaving.abort();
+      expect((await first).status).toBe(499);
+      release();
+      const stayed = await second;
+      expect(stayed.status).toBe(200);
+      expect(await stayed.text()).toBe(svg("neo"));
+      expect(started).toBe(1);
+    } finally {
+      txSpy.mockRestore();
+    }
+
+    // When the sole waiter aborts a cold read, the shared DB read is aborted and no stale
+    // in-flight entry blocks a subsequent request.
+    let releaseZen!: () => void;
+    const zenGate = new Promise<void>((resolve) => {
+      releaseZen = resolve;
+    });
+    const zenSpy = vi
+      .spyOn(database.db, "transaction")
+      .mockImplementationOnce(async (work, ...rest) => {
+        await zenGate;
+        return originalTx(work, ...rest);
+      });
+    try {
+      const sole = new AbortController();
+      const dropped = openSymbol("/api/set-symbols/zen.svg", { signal: sole.signal });
+      await vi.waitFor(() => expect(zenSpy).toHaveBeenCalledTimes(1));
+      sole.abort();
+      expect((await dropped).status).toBe(499);
+      // Release the blocked mock slot and confirm a fresh caller starts a new read cleanly.
+      releaseZen();
+      const fresh = await openSymbol("/api/set-symbols/zen.svg");
+      expect(fresh.status).toBe(200);
+      expect(await fresh.text()).toBe(svg("zen"));
+      expect(zenSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      releaseZen();
+      zenSpy.mockRestore();
+    }
+  });
+
   it("keeps the symbols it read, reports the rest and asks for them next time", async () => {
     await loadSets(database, [
       ...setsWith(["good", "gone", "page", "empty", "huge"]),

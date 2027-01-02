@@ -14,9 +14,9 @@ import type { Area } from "./geography";
 import { goPath } from "./go-endpoint";
 import type { OfferPlans } from "./offer-plans";
 import type { Db } from "./query";
-import { cardPrinting, cardRulings, shop } from "./schema";
+import { cardPrinting, cardRulings, cardSet, shop } from "./schema";
 import { defaultPickColumns, defaultPickOrderAt } from "./search/representative";
-import { setSymbolPath } from "./set-symbols";
+import { setSymbolPathForUri } from "./set-symbols";
 import { countedShops, readFoundShop } from "./shops";
 import { cardKey, isCardImage, isOfCard, isShown, isShownImage } from "./shown-printings";
 import {
@@ -24,7 +24,6 @@ import {
   hasCountedStock,
   printingListingsByPrinting,
   printingShopCount,
-  stockedPrintings,
   stockArrivals,
   stockCoverage,
   type CardStockRow,
@@ -132,52 +131,80 @@ export async function readCardPage(
   const chosenId = sql`(SELECT scryfall_id FROM chosen)`;
   const chosenCte =
     subject.printingId === undefined
-      ? sql`SELECT scryfall_id FROM first`
-      : sql`SELECT (SELECT scryfall_id FROM candidates
-          WHERE scryfall_id = ${subject.printingId}::uuid) AS scryfall_id`;
+      ? sql`SELECT scryfall_id, set_id FROM first`
+      : sql`SELECT c.scryfall_id, c.set_id
+          FROM (SELECT 1) AS _
+          LEFT JOIN candidates c ON c.scryfall_id = ${subject.printingId}::uuid`;
   const stock = cardStockRows(sql`${cardPrinting.scryfallId} = ${chosenId}`, listed);
   const matches = offer ? sql`${offerMatches(offer, key, chosenId)} AS matches,` : sql``;
   // A printing a counted shop has comes first, as search picks its picture (representative.ts).
   // A plain search leaves extras out, so its picture can differ.
-  // Without a cursor, sort candidates once and stop checking stock as soon as the page is full,
-  // avoiding full-catalog stock probes on high-printing cards (e.g. 881-printing Forest).
-  const pagingCtes =
-    cursor === null
-      ? sql`ordered AS MATERIALIZED (
-        SELECT scryfall_id, card_key, name,
+  // Both page 1 and cursor pages sort candidates once by default order and probe stock lazily
+  // until the page is full, avoiding full-catalog stock probes on high-printing cards (e.g.
+  // 881-printing Forest). Carrying `data` as an in-memory TOAST pointer avoids 48 pkey re-probes
+  // without detoasting printings outside the returned page.
+  const pageColumns = sql`scryfall_id, set_id, set_code, collector_number, released_at, lang, data`;
+  const orderedCte = sql`ordered AS MATERIALIZED (
+        SELECT card_key, name, ${pageColumns},
           row_number() OVER (ORDER BY ${defaultPickOrderAt(now)}, scryfall_id) AS default_pos
         FROM candidates
-      ), stocked_top AS MATERIALIZED (
-        SELECT scryfall_id, card_key, name, default_pos
+      )`;
+  const pagingCtes =
+    cursor === null
+      ? sql`${orderedCte}, stocked_top AS MATERIALIZED (
+        SELECT card_key, name, ${pageColumns}, default_pos
         FROM ordered
         WHERE EXISTS (SELECT FROM listed)
           AND ${hasCountedStock(sql`ordered.scryfall_id`, listed)}
         LIMIT ${pageSize}
       ), page_rows AS MATERIALIZED (
-        SELECT scryfall_id, card_key, name, 1 AS grp, default_pos AS ord FROM stocked_top
+        SELECT card_key, name, ${pageColumns}, 1 AS grp, default_pos AS ord FROM stocked_top
         UNION ALL
-        SELECT scryfall_id, card_key, name, 2 AS grp, default_pos AS ord FROM ordered
+        SELECT card_key, name, ${pageColumns}, 2 AS grp, default_pos AS ord FROM ordered
         WHERE scryfall_id NOT IN (SELECT scryfall_id FROM stocked_top)
         LIMIT ${pageSize}
       ), first AS MATERIALIZED (
-        SELECT card_key, name, scryfall_id FROM page_rows ORDER BY grp, ord LIMIT 1
+        SELECT card_key, name, scryfall_id, set_id FROM page_rows ORDER BY grp, ord LIMIT 1
       )`
-      : sql`stocked AS (${stockedPrintings(sql`SELECT scryfall_id FROM candidates`, listed)}),
-      ranked AS MATERIALIZED (
-        SELECT scryfall_id, card_key, name,
-          row_number() OVER (ORDER BY
-            scryfall_id NOT IN (SELECT scryfall_id FROM stocked),
-            ${defaultPickOrderAt(now)}, scryfall_id) AS position
-        FROM candidates
+      : sql`${orderedCte}, cursor_row AS MATERIALIZED (
+        SELECT default_pos,
+          (EXISTS (SELECT FROM listed)
+            AND ${hasCountedStock(sql`ordered.scryfall_id`, listed)}) AS is_stocked
+        FROM ordered
+        WHERE scryfall_id = ${cursor}::uuid
+        LIMIT 1
       ), page_plus AS MATERIALIZED (
-        SELECT position, scryfall_id FROM ranked
-        WHERE position > (SELECT position FROM ranked WHERE scryfall_id = ${cursor}::uuid)
-        ORDER BY position LIMIT ${pageSize + 1}
+        (SELECT ${pageColumns}, 1 AS grp, default_pos AS ord
+        FROM ordered
+        WHERE EXISTS (SELECT FROM cursor_row WHERE is_stocked)
+          AND default_pos > (SELECT default_pos FROM cursor_row)
+          AND ${hasCountedStock(sql`ordered.scryfall_id`, listed)}
+        LIMIT ${pageSize + 1})
+        UNION ALL
+        (SELECT ${pageColumns}, 2 AS grp, default_pos AS ord
+        FROM ordered
+        WHERE EXISTS (SELECT FROM cursor_row)
+          AND (
+            (SELECT is_stocked FROM cursor_row)
+            OR default_pos > (SELECT default_pos FROM cursor_row)
+          )
+          AND (
+            NOT EXISTS (SELECT FROM listed)
+            OR NOT ${hasCountedStock(sql`ordered.scryfall_id`, listed)}
+          )
+        LIMIT ${pageSize + 1})
+        LIMIT ${pageSize + 1}
       ), page_rows AS MATERIALIZED (
-        SELECT scryfall_id, 1 AS grp, position AS ord FROM page_plus
-        ORDER BY position LIMIT ${pageSize}
+        SELECT ${pageColumns}, grp, ord FROM page_plus
+        ORDER BY grp, ord LIMIT ${pageSize}
       ), first AS MATERIALIZED (
-        SELECT card_key, name, scryfall_id FROM ranked WHERE position = 1
+        (SELECT card_key, name, scryfall_id, set_id FROM ordered
+         WHERE EXISTS (SELECT FROM listed)
+           AND ${hasCountedStock(sql`ordered.scryfall_id`, listed)}
+         LIMIT 1)
+        UNION ALL
+        (SELECT card_key, name, scryfall_id, set_id FROM ordered LIMIT 1)
+        LIMIT 1
       )`;
   const hasMore =
     cursor === null
@@ -191,20 +218,33 @@ export async function readCardPage(
     : sql`'shopCount', ${printingShopCount(sql`p.scryfall_id`, listed)}`;
   const pageListings = withListings
     ? sql`,
-      page_listings AS (${printingListingsByPrinting(sql`SELECT scryfall_id FROM page_rows`, listed)})`
+      page_listings AS MATERIALIZED (${printingListingsByPrinting(sql`SELECT scryfall_id FROM page_rows`, listed)})`
     : sql``;
   const joinListings = withListings ? sql`LEFT JOIN page_listings pl USING (scryfall_id)` : sql``;
+  // Resolve card_set.name and set_symbol once per distinct set_id on the page (plus the
+  // chosen printing), avoiding both per-row TOAST detoasts for set_name and 48 regex subqueries.
+  const pageSetsCte = sql`page_sets AS MATERIALIZED (
+        SELECT cs.scryfall_id AS set_id, cs.name AS set_name,
+          ${setSymbolPathForUri(sql`cs.icon_svg_uri`)} AS set_symbol
+        FROM ${cardSet} cs
+        WHERE cs.scryfall_id = ANY(ARRAY(
+          SELECT set_id FROM page_rows WHERE set_id IS NOT NULL
+          UNION
+          SELECT set_id FROM chosen WHERE set_id IS NOT NULL
+        ))
+      )`;
   const cardPage = sql`
       WITH candidates AS MATERIALIZED (
         SELECT ${cardKey} AS card_key, ${cardPrinting.name} AS name,
-          ${cardPrinting.scryfallId} AS scryfall_id, ${defaultPickColumns}
+          ${cardPrinting.scryfallId} AS scryfall_id, ${cardPrinting.setId} AS set_id,
+          ${cardPrinting.lang} AS lang, ${cardPrinting.data} AS data, ${defaultPickColumns}
         FROM ${cardPrinting} WHERE ${isShown} AND ${isOfCard(key)}
       ), listed AS MATERIALIZED ${countedShops({ area })},
       ${pagingCtes},
-      chosen AS MATERIALIZED (${chosenCte})${pageListings}
+      chosen AS MATERIALIZED (${chosenCte}),
+      ${pageSetsCte}${pageListings}
       SELECT first.card_key, first.name, ${pricedPrintingJson(chosenId)} AS selected,
-        ${setSymbolPath(sql`(SELECT ${cardPrinting.setId} FROM ${cardPrinting}
-          WHERE ${cardPrinting.scryfallId} = ${chosenId})`)} AS set_symbol,
+        (SELECT set_symbol FROM page_sets WHERE set_id = (SELECT set_id FROM chosen)) AS set_symbol,
         (SELECT ${cardRulings.rulings} FROM ${cardRulings}
           WHERE ${cardRulings.oracleId} = first.card_key) AS rulings,
         ${matches}
@@ -216,13 +256,16 @@ export async function readCardPage(
         ${hasMore} AS has_more,
         (SELECT COALESCE(json_agg(json_build_object(
           ${printingStock},
-          'scryfallId', p.scryfall_id, 'setCode', p.set_code, 'setName', p.data->>'set_name',
-          'setSymbol', ${setSymbolPath(sql`p.set_id`)},
+          'scryfallId', p.scryfall_id, 'setCode', p.set_code,
+          'setName', COALESCE(ps.set_name, d.set_name),
+          'setSymbol', ps.set_symbol,
           'collectorNumber', p.collector_number,
           'releasedAt', p.released_at, 'language', p.lang,
-          'thumbnail', COALESCE(p.data #>> '{image_uris,thumb}', p.data #>> '{card_faces,0,image_uris,thumb}')
-        ) ORDER BY page_rows.grp, page_rows.ord), '[]'::json)
-        FROM page_rows JOIN ${cardPrinting} p USING (scryfall_id)
+          'thumbnail', COALESCE(d.image_uris->>'thumb', d.card_faces->0->'image_uris'->>'thumb')
+        ) ORDER BY p.grp, p.ord), '[]'::json)
+        FROM page_rows p
+        LEFT JOIN page_sets ps ON ps.set_id = p.set_id
+        CROSS JOIN LATERAL jsonb_to_record(p.data) AS d(set_name text, image_uris jsonb, card_faces jsonb)
         ${joinListings}) AS printings
       FROM first
     `;

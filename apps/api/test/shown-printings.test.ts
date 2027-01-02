@@ -86,6 +86,12 @@ describe("shown printings", () => {
     expect(await shown(TWO_CARD_REVERSIBLE_ID)).toMatchObject({
       cardKey: TWO_CARD_REVERSIBLE_ID,
       oracleId: null,
+      printing: {
+        images: [
+          { face: 0, urls: expect.objectContaining({ grid: expect.any(String) }) },
+          { face: 1, urls: expect.objectContaining({ grid: expect.any(String) }) },
+        ],
+      },
     });
   });
 });

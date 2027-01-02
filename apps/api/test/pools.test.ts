@@ -561,6 +561,35 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
   });
 });
 
+describe.runIf(hasRealPostgres)("the cards pool's prepared plans", () => {
+  const CARD_KEY = "4457ed35-7c10-48c8-9776-456485fdf070";
+
+  beforeEach(closeDbs);
+  afterEach(closeDbs);
+
+  it("reuses generic prepared plans from the first card page read", async () => {
+    const ask = (query = "") =>
+      card(new Request(`http://127.0.0.1/api/cards/${CARD_KEY}?${query}`), {
+        params: Promise.resolve({ cardKey: CARD_KEY }),
+      });
+    for (let i = 0; i < 3; i++) expect((await ask("pageSize=1")).status).toBe(200);
+    const pg = getDb("cards").$client;
+    const plans = await pg<{ reused: number; planned_again: number; statement: string }[]>`
+      SELECT generic_plans::int AS reused, custom_plans::int AS planned_again, statement
+      FROM pg_prepared_statements WHERE statement LIKE ${"%page_sets%"}`;
+    expect(plans.map(({ reused, planned_again }) => ({ reused, planned_again }))).toEqual([
+      { reused: 3, planned_again: 0 },
+    ]);
+    const generic = await pg.unsafe<{ "QUERY PLAN": string }[]>(
+      `EXPLAIN (GENERIC_PLAN, COSTS off) ${plans[0]!.statement}`,
+    );
+    const text = generic.map((row) => row["QUERY PLAN"]).join("\n");
+    expect(text).toContain("CTE page_sets");
+    expect(text).toContain("Function Scan on jsonb_to_record");
+    expect(text).not.toContain("Seq Scan on stock_line");
+  });
+});
+
 describe.runIf(hasRealPostgres)("the deck pool's prepared plans", () => {
   beforeEach(closeDbs);
   afterEach(closeDbs);
