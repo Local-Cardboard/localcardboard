@@ -205,13 +205,14 @@ it("does not fire a second HEAD or automatic reload after an offline retry finis
   });
   expect(headCalls).toHaveBeenCalledTimes(1);
 
-  // Player retries while still offline: fails with one HEAD and shows fallback again.
+  // Player retries while still offline: keeps failed true while retrying, then fails with one HEAD.
   shown.retry();
   await vi.waitFor(async () => {
     await drawn.wait();
     expect(shown.failed).toBe(true);
+    expect(shown.retrying).toBe(false);
+    expect(headCalls).toHaveBeenCalledTimes(2);
   });
-  expect(headCalls).toHaveBeenCalledTimes(2);
   expect(reload).not.toHaveBeenCalled();
 
   // Connectivity returns before PATIENCE elapses: no background HEAD or unexpected reload occurs.

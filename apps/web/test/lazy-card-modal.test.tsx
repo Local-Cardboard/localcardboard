@@ -3,18 +3,33 @@ import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.s
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { draw, found } from "./tiny-browser";
 
-const modal = { loads: 0, here: true, stalled: false };
+const modal = {
+  loads: 0,
+  here: true,
+  stalled: false,
+  deferred: null as null | Promise<{ CardModal: () => string }>,
+};
+const content = {
+  deferred: null as null | Promise<{ Content: () => string }>,
+};
 
 beforeEach(() => {
   modal.loads = 0;
   modal.here = true;
   modal.stalled = false;
+  modal.deferred = null;
+  content.deferred = null;
   vi.resetModules();
   vi.doMock("../components/ui/card-modal", () => {
     modal.loads++;
+    if (modal.deferred) return modal.deferred;
     if (modal.stalled) return new Promise(() => {});
     if (!modal.here) throw new Error("Failed to load chunk");
     return { CardModal: () => "card modal" };
+  });
+  vi.doMock("../components/ui/card-modal/content", () => {
+    if (content.deferred) return content.deferred;
+    return { Content: () => "card content" };
   });
 });
 
@@ -323,4 +338,223 @@ it("omits the mana cost slot and uses a plain div printing row for single-printi
     hero.all().some((node) => node.tagName === "BUTTON" && node.textContent.includes("printings")),
   ).toBe(false);
   expect(hero.textContent).toContain("Alpha LEA 295");
+});
+
+it("keeps the SSR hero mounted and waits for the body chunk after /?card=bolt canonicalizes its default printing", async () => {
+  let resolveContent!: (mod: { Content: () => string }) => void;
+  content.deferred = new Promise((resolve) => {
+    resolveContent = resolve;
+  });
+  const { OpenCard } = await import("../app/open-card");
+  const { useState } = await import("react");
+  const location = new URL("https://web.test/?card=bolt");
+  const reply = found("default-printing", ["default-printing", "other"], {
+    setCode: "lea",
+    setName: "Alpha",
+    collectorNumber: "161",
+    images: [
+      {
+        face: 0,
+        name: "Bolt",
+        urls: {
+          thumb: "https://img.test/t/default",
+          grid: "https://img.test/g/default",
+          display: "https://img.test/d/default",
+        },
+      },
+    ],
+  });
+  let setSearch!: (next: URLSearchParams) => void;
+  function Harness() {
+    const [search, updateSearch] = useState(() => new URLSearchParams(location.search));
+    setSearch = updateSearch;
+    return (
+      <AppRouterContext value={{ replace: vi.fn() } as never}>
+        <SearchParamsContext value={search}>
+          <OpenCard mode="live" initialCard={{ card: "bolt", mode: "live", reply }} />
+        </SearchParamsContext>
+      </AppRouterContext>
+    );
+  }
+  const drawn = await draw(<Harness />, {
+    location,
+    history: {
+      state: null,
+      back: vi.fn(),
+      replaceState(_state: unknown, _title: string, url: URL) {
+        location.href = url.href;
+        setSearch(new URLSearchParams(url.search));
+      },
+    },
+    fetch: () => new Promise(() => {}),
+  });
+  onTestFinished(drawn.close);
+
+  // Shell resolves immediately, while the body chunk stays slow; the SSR hero stays on screen.
+  await drawn.wait(100);
+  expect(modal.loads).toBe(1);
+  expect(drawn.page.all().some((node) => node.getAttribute("data-ssr-card") !== null)).toBe(true);
+  expect(drawn.page.textContent).not.toContain("card modal");
+
+  // After 150 ms, the URL canonicalizes to include the server-selected printing ID.
+  await drawn.wait(200);
+  expect(location.searchParams.get("printing")).toBe("default-printing");
+  expect(drawn.page.all().some((node) => node.getAttribute("data-ssr-card") !== null)).toBe(true);
+  expect(drawn.page.textContent).not.toContain("card modal");
+
+  // Once the body chunk finishes, the modal hands off cleanly from the hero.
+  resolveContent({ Content: () => "ready body" });
+  await vi.waitFor(async () => {
+    await drawn.wait();
+    expect(drawn.page.textContent).toBe("card modal");
+  });
+  expect(drawn.page.all().some((node) => node.getAttribute("data-ssr-card") !== null)).toBe(false);
+});
+
+it("keeps the offline dialog open with focus trapped and Retry disabled while a retry is in flight", async () => {
+  modal.here = false;
+  const back = vi.fn<() => void>();
+  const reload = vi.fn<() => void>();
+  const { OpenCard } = await import("../app/open-card");
+  const location = new URL("https://web.test/?card=bolt");
+  const drawn = await draw(
+    <AppRouterContext value={{ replace: vi.fn() } as never}>
+      <SearchParamsContext value={location.searchParams}>
+        <OpenCard mode="mock" />
+      </SearchParamsContext>
+    </AppRouterContext>,
+    {
+      location: Object.assign(location, { reload }),
+      history: { state: { fromResults: true }, back, replaceState: vi.fn() },
+      performance: { getEntriesByType: () => [{ type: "navigate" }] },
+      fetch: () => Promise.reject(new Error("Offline")),
+    },
+  );
+  onTestFinished(drawn.close);
+
+  await vi.waitFor(async () => {
+    await drawn.wait();
+    expect(drawn.page.all().some((node) => node.tagName === "DIALOG")).toBe(true);
+  });
+
+  const dialog = () => drawn.page.all().find((node) => node.tagName === "DIALOG")!;
+  const closeButton = () =>
+    drawn.page.all().find((node) => node.tagName === "BUTTON" && node.textContent === "Close")!;
+  const retryButton = () =>
+    drawn.page
+      .all()
+      .find((node) => node.tagName === "BUTTON" && node.textContent.startsWith("Try"))!;
+
+  // Start a retry whose chunk import stays pending.
+  let rejectRetry!: (error: Error) => void;
+  modal.deferred = new Promise((_, reject) => {
+    rejectRetry = reject;
+  });
+  retryButton().focus();
+  expect(Object.is(document.activeElement, retryButton())).toBe(true);
+  retryButton().props.onClick!();
+  await drawn.wait();
+
+  // Dialog remains mounted and open; Retry is disabled/busy; focus moves to Close and Tab stays trapped.
+  expect(dialog().getAttribute("open")).toBe("");
+  expect(retryButton().textContent).toBe("Trying again…");
+  expect(retryButton().getAttribute("aria-busy")).toBe("true");
+  expect(retryButton().props.disabled || retryButton().getAttribute("disabled") !== null).toBe(
+    true,
+  );
+  expect(Object.is(document.activeElement, closeButton())).toBe(true);
+
+  const key = (k: string, shiftKey = false) => {
+    const preventDefault = vi.fn();
+    (dialog().props.onKeyDown as unknown as (e: unknown) => void)({
+      key: k,
+      shiftKey,
+      preventDefault,
+    });
+    return preventDefault;
+  };
+  expect(key("Tab", false)).toHaveBeenCalledOnce();
+  expect(Object.is(document.activeElement, closeButton())).toBe(true);
+  expect(key("Tab", true)).toHaveBeenCalledOnce();
+  expect(Object.is(document.activeElement, closeButton())).toBe(true);
+
+  // Repeated clicks while pending are ignored.
+  const loadsBefore = modal.loads;
+  retryButton().props.onClick!();
+  await drawn.wait();
+  expect(modal.loads).toBe(loadsBefore);
+
+  // When the retry fails again offline, the dialog stays open and Retry re-enables.
+  modal.deferred = null;
+  rejectRetry(new Error("Still offline"));
+  await vi.waitFor(async () => {
+    await drawn.wait();
+    expect(retryButton().textContent).toBe("Try again");
+  });
+  expect(retryButton().getAttribute("aria-busy")).toBeNull();
+  expect(retryButton().props.disabled || retryButton().getAttribute("disabled") !== null).toBe(
+    false,
+  );
+  expect(dialog().getAttribute("open")).toBe("");
+
+  // A subsequent retry stays open while pending and swaps straight into CardModal on resolve.
+  let resolveRetry!: (mod: { CardModal: () => string }) => void;
+  modal.deferred = new Promise((resolve) => {
+    resolveRetry = resolve;
+  });
+  retryButton().props.onClick!();
+  await drawn.wait();
+  expect(dialog().getAttribute("open")).toBe("");
+  expect(retryButton().textContent).toBe("Trying again…");
+
+  resolveRetry({ CardModal: () => "card modal" });
+  await vi.waitFor(async () => {
+    await drawn.wait();
+    expect(drawn.page.textContent).toBe("card modal");
+  });
+  expect(drawn.page.all().some((node) => node.tagName === "DIALOG")).toBe(false);
+  expect(reload).not.toHaveBeenCalled();
+});
+
+it("still dismisses the offline dialog on Escape while a retry is in flight", async () => {
+  modal.here = false;
+  const back = vi.fn<() => void>();
+  const { OpenCard } = await import("../app/open-card");
+  const location = new URL("https://web.test/?card=bolt");
+  const drawn = await draw(
+    <AppRouterContext value={{ replace: vi.fn() } as never}>
+      <SearchParamsContext value={location.searchParams}>
+        <OpenCard mode="mock" />
+      </SearchParamsContext>
+    </AppRouterContext>,
+    {
+      location,
+      history: { state: { fromResults: true }, back, replaceState: vi.fn() },
+      performance: { getEntriesByType: () => [{ type: "navigate" }] },
+      fetch: () => Promise.reject(new Error("Offline")),
+    },
+  );
+  onTestFinished(drawn.close);
+
+  await vi.waitFor(async () => {
+    await drawn.wait();
+    expect(drawn.page.all().some((node) => node.tagName === "DIALOG")).toBe(true);
+  });
+
+  modal.deferred = new Promise(() => {});
+  const tryAgain = drawn.page
+    .all()
+    .find((node) => node.tagName === "BUTTON" && node.textContent === "Try again")!;
+  tryAgain.props.onClick!();
+  await drawn.wait();
+
+  const dialog = drawn.page.all().find((node) => node.tagName === "DIALOG")!;
+  const preventDefault = vi.fn();
+  (dialog.props.onKeyDown as unknown as (e: unknown) => void)({
+    key: "Escape",
+    shiftKey: false,
+    preventDefault,
+  });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(back).toHaveBeenCalledOnce();
 });

@@ -434,10 +434,12 @@ function InitialCardHero({ details, onClose }: { details: CardDetails; onClose?:
 /** Shown if the modal shell chunk itself couldn't load offline, avoiding a page error boundary. */
 function OfflineModalFallback({
   name,
+  retrying,
   onRetry,
   onClose,
 }: {
   name?: string;
+  retrying: boolean;
   onRetry: () => void;
   onClose: () => void;
 }) {
@@ -471,6 +473,12 @@ function OfflineModalFallback({
     };
   }, []);
 
+  useLayoutEffect(() => {
+    if (retrying && document.activeElement !== closeRef.current) {
+      closeRef.current?.focus();
+    }
+  }, [retrying]);
+
   const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -478,7 +486,7 @@ function OfflineModalFallback({
       return;
     }
     if (event.key !== "Tab") return;
-    const focusables = [closeRef.current, retryRef.current].filter(
+    const focusables = [closeRef.current, retrying ? null : retryRef.current].filter(
       (el): el is HTMLButtonElement => el !== null,
     );
     if (focusables.length === 0) return;
@@ -521,8 +529,16 @@ function OfflineModalFallback({
         </header>
         <div>
           <p>The connection may have dropped. Your search is still here.</p>
-          <button ref={retryRef} type="button" onClick={onRetry}>
-            Try again
+          <button
+            ref={retryRef}
+            type="button"
+            disabled={retrying}
+            aria-busy={retrying || undefined}
+            onClick={() => {
+              if (!retrying) onRetry();
+            }}
+          >
+            {retrying ? "Trying again…" : "Try again"}
           </button>
         </div>
       </div>
@@ -548,11 +564,15 @@ function Opened({
   const router = useRouter();
   const params = useSearchParams();
   const first = params.get("printing") ?? undefined;
+  const initialSelected =
+    initialCard?.reply.status === "found"
+      ? initialCard.reply.details.printing.scryfallId
+      : undefined;
   const matchingInitial =
     initialCard &&
     initialCard.card === card &&
-    initialCard.printing === first &&
-    initialCard.mode === mode
+    initialCard.mode === mode &&
+    (initialCard.printing === first || (initialSelected !== undefined && first === initialSelected))
       ? initialCard
       : undefined;
   const initialDetails =
@@ -561,6 +581,7 @@ function Opened({
   const {
     Modal,
     failed: modalFailed,
+    retrying: modalRetrying,
     retry: retryModal,
   } = useModal({ hydrated, waitForContent: hasSsrHero });
   const returns = useReturns();
@@ -635,6 +656,7 @@ function Opened({
       return (
         <OfflineModalFallback
           name={shown.name ?? name}
+          retrying={modalRetrying}
           onRetry={() => {
             retryModal();
             retry();

@@ -101,6 +101,7 @@ export function useModal({
     canUseSync ? modal : undefined,
   );
   const [failed, setFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -109,6 +110,12 @@ export function useModal({
     let patienceExpired = false;
     let recovered = false;
 
+    const finish = (loaded: ModalComponent) => {
+      setFailed(false);
+      setRetrying(false);
+      setModal(() => loaded);
+    };
+
     const recover = async (gone: boolean) => {
       if (recovered) return;
       recovered = true;
@@ -116,18 +123,21 @@ export function useModal({
       // If the modal shell already loaded while the body chunk stalled, mount the shell so
       // `useContent` can take over body recovery and retry instead of stranding the SSR hero.
       if (modal) {
-        setModal(() => modal);
+        finish(modal);
         return;
       }
       const reload = attempt > 0 || (gone && !reloaded());
       const answers = reload && (await pageAnswers());
       if (closed) return;
       if (modal) {
-        setModal(() => modal);
+        finish(modal);
         return;
       }
       if (answers) location.reload();
-      else setFailed(true);
+      else {
+        setFailed(true);
+        setRetrying(false);
+      }
     };
 
     const timer = setTimeout(() => {
@@ -150,7 +160,7 @@ export function useModal({
         if (closed) return;
       }
       clearTimeout(timer);
-      setModal(() => loadedModal);
+      finish(loadedModal);
     };
     void load();
 
@@ -163,8 +173,10 @@ export function useModal({
   return {
     Modal,
     failed,
+    retrying,
     retry: () => {
-      setFailed(false);
+      if (Modal || retrying) return;
+      setRetrying(true);
       setAttempt((count) => count + 1);
     },
   };
