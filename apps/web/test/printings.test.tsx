@@ -572,3 +572,171 @@ it("reveals keyboard targets (and their labels on short viewports) through an ov
   await pressDown();
   expect(revealed).toEqual([{ attr: "option:4", block: "nearest" }]);
 });
+
+it("handles mid-scroll container resizes and preserves columns across hidden empty-search transitions", async () => {
+  const resizeCallbacks: (() => void)[] = [];
+  const list = Array.from({ length: 881 }, (_, at) =>
+    printing(`p-${at + 1}`, {
+      shopCount: at < 509 ? 1 : 0,
+      setName: at < 15 ? "Beta" : "Alpha",
+    }),
+  );
+  const sample = sampleCard("bolt");
+  if (sample.status !== "found") throw new Error("The sample is missing");
+  const choose = vi.fn<(id: string) => void>();
+
+  const drawn = await draw(
+    <CardProvider
+      details={sample.details}
+      printings={list}
+      more={false}
+      moreFailed={false}
+      printing="p-1"
+      onMore={() => {}}
+      status="ready"
+      link="/"
+      onRetry={() => {}}
+      onPrintingChange={choose}
+      onClose={() => {}}
+    >
+      <Printings />
+    </CardProvider>,
+    {
+      ResizeObserver: class {
+        cb: () => void;
+        constructor(cb: () => void) {
+          this.cb = cb;
+          resizeCallbacks.push(cb);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    },
+  );
+  onTestFinished(drawn.close);
+
+  // Open popover.
+  drawn.page.all().find(({ tagName }) => tagName === "BUTTON")!.props.onClick!();
+  await drawn.wait();
+
+  const listbox = () => drawn.page.all().find((one) => one.getAttribute("role") === "listbox")!;
+  const input = () => drawn.page.all().find(({ tagName }) => tagName === "INPUT")!;
+  const grid = () => drawn.page.all().find((one) => one.getAttribute("data-options") !== null)!;
+  const visualOptions = () =>
+    drawn.page
+      .all()
+      .filter(
+        (one) =>
+          one.getAttribute("role") === "option" && !one.getAttribute("class")?.includes("sr-only"),
+      );
+  const triggerResize = async (width: number, height: number) => {
+    listbox().clientWidth = width;
+    listbox().clientHeight = height;
+    for (const cb of resizeCallbacks) cb();
+    await drawn.wait();
+  };
+
+  // Start at desktop 5 columns (480px) scrolled halfway down Forest (881 printings).
+  await triggerResize(480, 480);
+  expect(grid().style.gridTemplateColumns).toBe("repeat(5, minmax(0, 1fr))");
+  listbox().scrollTop = 14_000;
+  listbox().props.onScroll!();
+  await drawn.wait();
+  expect(visualOptions().length).toBeGreaterThan(0);
+  expect(visualOptions().length).toBeLessThan(60);
+
+  // Flip to mobile 3 columns (300px) mid-scroll -> stays non-empty and bounded.
+  await triggerResize(300, 480);
+  expect(grid().style.gridTemplateColumns).toBe("repeat(3, minmax(0, 1fr))");
+  expect(visualOptions().length).toBeGreaterThan(0);
+  expect(visualOptions().length).toBeLessThan(50);
+
+  // Widen to 6 columns (580px) while scrolled near bottom -> clamps cleanly without blank window.
+  listbox().scrollTop = 40_000;
+  await triggerResize(580, 480);
+  expect(grid().style.gridTemplateColumns).toBe("repeat(6, minmax(0, 1fr))");
+  expect(visualOptions().length).toBeGreaterThan(0);
+
+  // Transition >24 -> 0 (hidden listbox fires 0x0 ResizeObserver) -> <=24 -> >24.
+  await triggerResize(300, 480);
+  expect(grid().style.gridTemplateColumns).toBe("repeat(3, minmax(0, 1fr))");
+  const setSearch = async (value: string) => {
+    (input().props.onChange as unknown as (e: { target: { value: string } }) => void)({
+      target: { value },
+    });
+    await drawn.wait();
+  };
+  await setSearch("zzzznohits");
+  // Hidden listbox reports 0x0 on ResizeObserver; measured 3 columns must not be clobbered.
+  await triggerResize(0, 0);
+  await setSearch("beta");
+  expect(visualOptions()).toHaveLength(15);
+  expect(grid().style.gridTemplateColumns).toBe("repeat(3, minmax(0, 1fr))");
+  await setSearch("");
+  expect(grid().style.gridTemplateColumns).toBe("repeat(3, minmax(0, 1fr))");
+  expect(visualOptions().length).toBeGreaterThan(0);
+  expect(visualOptions().length).toBeLessThan(50);
+});
+
+it("highlights on first touch tap without choosing and selects on the second touch tap", async () => {
+  const view = await mount(many(80));
+  await view.open();
+
+  const optionAt = (pos: number) =>
+    view.page
+      .all()
+      .find(
+        (one) =>
+          one.getAttribute("role") === "option" &&
+          one.getAttribute("aria-posinset") === String(pos),
+      )!;
+
+  // Touch tap on tile #2 highlights it without calling onPrintingChange.
+  const tile2 = optionAt(2);
+  (tile2.props.onPointerDown as unknown as (e: { pointerType: string }) => void)({
+    pointerType: "touch",
+  });
+  tile2.props.onClick!();
+  await view.wait();
+  expect(view.choose).not.toHaveBeenCalled();
+  expect(optionAt(2).getAttribute("data-highlighted")).toBe("true");
+
+  // Second touch tap on the already-highlighted tile chooses it.
+  (optionAt(2).props.onPointerDown as unknown as (e: { pointerType: string }) => void)({
+    pointerType: "touch",
+  });
+  optionAt(2).props.onClick!();
+  await view.wait();
+  expect(view.choose).toHaveBeenCalledWith("2");
+});
+
+it("stays at the top when in-stock printings arrive late above an unscrolled None-reported-only list", async () => {
+  const unstocked = Array.from({ length: 40 }, (_, i) => printing(`u-${i + 1}`, { shopCount: 0 }));
+  const lateStock = Array.from({ length: 10 }, (_, i) => printing(`s-${i + 1}`, { shopCount: 2 }));
+
+  const atTop = await mount(unstocked, { more: true });
+  await atTop.open();
+  const topBox = () => atTop.page.all().find((one) => one.getAttribute("role") === "listbox")!;
+  expect(topBox().scrollTop).toBe(0);
+  await atTop.update({ printings: [...unstocked, ...lateStock], more: false, moreFailed: false });
+  expect(topBox().scrollTop).toBe(0);
+});
+
+it("preserves scroll when in-stock printings arrive late above a scrolled None-reported-only list", async () => {
+  const unstocked = Array.from({ length: 40 }, (_, i) => printing(`u-${i + 1}`, { shopCount: 0 }));
+  const lateStock = Array.from({ length: 10 }, (_, i) => printing(`s-${i + 1}`, { shopCount: 2 }));
+
+  const scrolled = await mount(unstocked, { more: true });
+  await scrolled.open();
+  const box = () => scrolled.page.all().find((one) => one.getAttribute("role") === "listbox")!;
+  box().scrollTop = 1000;
+  box().props.onScroll!();
+  await scrolled.wait();
+  await scrolled.update({
+    printings: [...unstocked, ...lateStock],
+    more: false,
+    moreFailed: false,
+  });
+  // 1 column in tiny-browser: headingHeight (40) + 10 * rowHeight (152) = 1560px inserted above.
+  expect(box().scrollTop).toBe(1000 + 40 + 10 * 152);
+});

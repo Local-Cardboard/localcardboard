@@ -147,3 +147,174 @@ export function stepTo(sectionLengths: number[], columns: number, from: number, 
   }
   return from;
 }
+
+type SectionGeometry = {
+  count: number;
+  startIndex: number;
+  rows: number;
+  top: number;
+  gridTop: number;
+  gridHeight: number;
+};
+
+type GridLayout = {
+  sections: SectionGeometry[];
+  totalHeight: number;
+};
+
+type SectionSlice = {
+  startRow: number;
+  endRow: number;
+  sliceStart: number;
+  sliceEnd: number;
+  paddingTop: number;
+  paddingBottom: number;
+};
+
+const safeCols = (columns: number) =>
+  Number.isFinite(columns) ? Math.max(1, Math.floor(columns)) : 1;
+const safePositive = (value: number, fallback: number) =>
+  Number.isFinite(value) && value > 0 ? value : fallback;
+const safeNonNegative = (value: number) => (Number.isFinite(value) && value > 0 ? value : 0);
+
+/** Computes vertical geometry for each section in a uniform-row virtualized grid. */
+export function buildGridLayout(
+  sectionCounts: readonly number[],
+  columns: number,
+  rowHeight: number,
+  headingHeight: number,
+): GridLayout {
+  const cols = safeCols(columns);
+  const rowPx = safePositive(rowHeight, 1);
+  const headingPx = safeNonNegative(headingHeight);
+  let y = 0;
+  let startIndex = 0;
+  const sections: SectionGeometry[] = [];
+  for (const rawCount of sectionCounts) {
+    const count = Math.max(0, Math.floor(rawCount));
+    const rows = Math.ceil(count / cols);
+    const gridTop = y + headingPx;
+    const gridHeight = rows * rowPx;
+    sections.push({ count, startIndex, rows, top: y, gridTop, gridHeight });
+    y = gridTop + gridHeight;
+    startIndex += count;
+  }
+  return { sections, totalHeight: y };
+}
+
+/** Vertical bounds of one item in a `GridLayout`, in O(sections). */
+function itemBounds(
+  sections: readonly SectionGeometry[],
+  index: number,
+  columns: number,
+  rowHeight: number,
+): { top: number; bottom: number } | undefined {
+  if (!Number.isInteger(index) || index < 0) return undefined;
+  const cols = safeCols(columns);
+  const rowPx = safePositive(rowHeight, 1);
+  for (const section of sections) {
+    const offset = index - section.startIndex;
+    if (offset >= 0 && offset < section.count) {
+      const row = Math.floor(offset / cols);
+      const top = section.gridTop + row * rowPx;
+      return { top, bottom: top + rowPx };
+    }
+  }
+  return undefined;
+}
+
+/** Computes the mounted row/item window and top/bottom spacer padding for each section. */
+export function sliceGridWindow(
+  layout: GridLayout,
+  scrollTop: number,
+  viewportHeight: number,
+  columns: number,
+  rowHeight: number,
+  overscanRows: number,
+  windowed: boolean,
+): { effectiveScrollTop: number; slices: SectionSlice[] } {
+  const cols = safeCols(columns);
+  const rowPx = safePositive(rowHeight, 1);
+  const viewPx = safePositive(viewportHeight, 1);
+  const overscan = safeNonNegative(overscanRows);
+  const maxTop = Math.max(0, layout.totalHeight - viewPx);
+  const effectiveScrollTop = Math.min(safeNonNegative(scrollTop), maxTop);
+  const bandTop = effectiveScrollTop - overscan * rowPx;
+  const bandBottom = effectiveScrollTop + viewPx + overscan * rowPx;
+
+  const slices = layout.sections.map((section): SectionSlice => {
+    let startRow = 0;
+    let endRow = section.rows;
+    if (windowed) {
+      const gridBottom = section.gridTop + section.gridHeight;
+      if (section.rows === 0 || gridBottom <= bandTop || section.gridTop >= bandBottom) {
+        startRow = 0;
+        endRow = 0;
+      } else {
+        startRow = Math.max(
+          0,
+          Math.min(section.rows, Math.floor((bandTop - section.gridTop) / rowPx)),
+        );
+        endRow = Math.max(
+          startRow,
+          Math.min(section.rows, Math.ceil((bandBottom - section.gridTop) / rowPx)),
+        );
+      }
+    }
+    const sliceStart = Math.min(section.count, startRow * cols);
+    const sliceEnd = Math.min(section.count, endRow * cols);
+    const paddingTop = windowed ? startRow * rowPx : 0;
+    const paddingBottom = windowed ? Math.max(0, section.rows - endRow) * rowPx : 0;
+    return { startRow, endRow, sliceStart, sliceEnd, paddingTop, paddingBottom };
+  });
+
+  return { effectiveScrollTop, slices };
+}
+
+/** Computes the clamped listbox `scrollTop` that reveals `index` for `"center"` or `"nearest"`. */
+export function computeScrollTarget(
+  layout: GridLayout,
+  index: number,
+  block: "center" | "nearest",
+  currentTop: number,
+  viewHeight: number,
+  columns: number,
+  rowHeight: number,
+): { nextTop: number; maxTop: number; bounds: { top: number; bottom: number } } | undefined {
+  const bounds = itemBounds(layout.sections, index, columns, rowHeight);
+  if (!bounds) return undefined;
+  const rowPx = safePositive(rowHeight, 1);
+  const viewPx = safePositive(viewHeight, 1);
+  const cur = safeNonNegative(currentTop);
+  let nextTop = cur;
+  if (block === "center") {
+    nextTop = rowPx <= viewPx ? bounds.top - (viewPx - rowPx) / 2 : bounds.top;
+  } else if (rowPx > viewPx) {
+    nextTop = bounds.top;
+  } else if (bounds.top < cur) {
+    nextTop = bounds.top;
+  } else if (bounds.bottom > cur + viewPx) {
+    nextTop = bounds.bottom - viewPx;
+  }
+  const maxTop = Math.max(0, layout.totalHeight - viewPx);
+  nextTop = Math.max(0, Math.min(maxTop, Math.round(nextTop)));
+  return { nextTop, maxTop, bounds };
+}
+
+/** True when `bounds` is outside the safe interior of the currently mounted overscan window. */
+export function shouldShiftWindow(
+  bounds: { top: number; bottom: number },
+  windowScrollTop: number,
+  viewHeight: number,
+  maxTop: number,
+  rowHeight: number,
+  overscanRows: number,
+): boolean {
+  const rowPx = safePositive(rowHeight, 1);
+  const viewPx = safePositive(viewHeight, 1);
+  const overscan = safeNonNegative(overscanRows);
+  const clampedScroll = Math.min(safeNonNegative(windowScrollTop), Math.max(0, maxTop));
+  const curBandTop = clampedScroll - overscan * rowPx;
+  const curBandBottom = clampedScroll + viewPx + overscan * rowPx;
+  return bounds.top < curBandTop + rowPx * 0.5 || bounds.bottom > curBandBottom - rowPx * 0.5;
+}

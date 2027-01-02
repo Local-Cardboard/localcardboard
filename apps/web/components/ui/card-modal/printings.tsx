@@ -18,10 +18,14 @@ import { type ModalPrinting, useCardPrintings, useCardSelection } from "./contex
 import { label } from "./listings";
 import {
   arrange,
+  buildGridLayout,
   byStock,
+  computeScrollTarget,
   search,
   setName,
   shopCount,
+  shouldShiftWindow,
+  sliceGridWindow,
   spoken,
   stepTo,
   when,
@@ -143,17 +147,6 @@ type Metrics = {
   measured: boolean;
 };
 
-type SectionLayout = {
-  title: string;
-  items: ModalPrinting[];
-  isRest: boolean;
-  startIndex: number;
-  rows: number;
-  top: number;
-  gridTop: number;
-  gridHeight: number;
-};
-
 function measureHeight(element: HTMLElement | null | undefined) {
   if (!element) return 0;
   const rect =
@@ -176,23 +169,6 @@ function findVisualOption(box: HTMLElement, id: string): HTMLElement | null {
     }
   }
   return null;
-}
-
-function itemBounds(
-  sections: SectionLayout[],
-  index: number,
-  columns: number,
-  rowHeight: number,
-): { top: number; bottom: number } | undefined {
-  for (const section of sections) {
-    const offset = index - section.startIndex;
-    if (offset >= 0 && offset < section.items.length) {
-      const row = Math.floor(offset / columns);
-      const top = section.gridTop + row * rowHeight;
-      return { top, bottom: top + rowHeight };
-    }
-  }
-  return undefined;
 }
 
 /** Every printing's picture, those in shops first. */
@@ -245,30 +221,11 @@ function Choices({
   const sectionLengths = useMemo(() => sections.map(({ items }) => items.length), [sections]);
   const windowed = shown.length > WINDOW_MIN;
 
-  const layout = useMemo(() => {
-    const { columns, rowHeight, headingHeight } = metrics;
-    let y = 0;
-    let startIndex = 0;
-    const entries: SectionLayout[] = [];
-    for (const { title, items } of sections) {
-      const rows = Math.ceil(items.length / columns);
-      const gridTop = y + headingHeight;
-      const gridHeight = rows * rowHeight;
-      entries.push({
-        title,
-        items,
-        isRest: items[0]?.shopCount === 0,
-        startIndex,
-        rows,
-        top: y,
-        gridTop,
-        gridHeight,
-      });
-      y = gridTop + gridHeight;
-      startIndex += items.length;
-    }
-    return { sections: entries, totalHeight: y };
-  }, [sections, metrics]);
+  const layout = useMemo(
+    () =>
+      buildGridLayout(sectionLengths, metrics.columns, metrics.rowHeight, metrics.headingHeight),
+    [sectionLengths, metrics.columns, metrics.rowHeight, metrics.headingHeight],
+  );
 
   const find = (id: string | undefined) => (id === undefined ? -1 : (indexById.get(id) ?? -1));
   const at = [find(marked), query.trim() ? -1 : find(printing), 0].find((one) => one >= 0)!;
@@ -289,20 +246,22 @@ function Choices({
     if (!box) return;
     const width = box.clientWidth;
     const height = box.clientHeight;
-    let columns = DEFAULT_COLUMNS;
-    if (width > 0) {
-      const rootFont =
-        typeof getComputedStyle === "function"
-          ? Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
-          : 16;
-      columns = Math.max(1, Math.floor(width / (MIN_COLUMN_REM * rootFont)));
-    }
-    const viewportHeight = height > 0 ? height : DEFAULT_VIEWPORT_HEIGHT;
+    // Do not clobber previously measured geometry while the listbox is hidden (e.g. 0 search hits).
+    if (width === 0 && height === 0) return;
     const tileHeight = measureHeight(
       box.querySelector<HTMLElement>('[data-options] > [role="option"]'),
     );
     const headingHeight = measureHeight(box.querySelector<HTMLElement>('[role="group"] > p'));
     setMetrics((old) => {
+      let columns = old.columns;
+      if (width > 0) {
+        const rootFont =
+          typeof getComputedStyle === "function"
+            ? Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+            : 16;
+        columns = Math.max(1, Math.floor(width / (MIN_COLUMN_REM * rootFont)));
+      }
+      const viewportHeight = height > 0 ? height : old.viewportHeight;
       const nextRow = tileHeight > 0 ? tileHeight : old.rowHeight;
       const nextHeading = headingHeight > 0 ? headingHeight : old.headingHeight;
       const nextMeasured = old.measured || width > 0 || height > 0 || tileHeight > 0;
@@ -323,9 +282,16 @@ function Choices({
         measured: nextMeasured,
       };
     });
+    // Keep scrollTop synced if a resize or orientation flip caused the browser to clamp scrollTop.
+    const currentTop = box.scrollTop;
+    scrollTopRef.current = currentTop;
+    if (Math.abs(currentTop - windowScrollTopRef.current) >= 1) {
+      windowScrollTopRef.current = currentTop;
+      setWindowScrollTop(currentTop);
+    }
   }, []);
 
-  // Measure on mount, when columns change, and whenever the listbox resizes.
+  // Measure on mount, when columns change, and whenever the listbox resizes or zooms.
   const hasSections = sections.length > 0;
   useLayoutEffect(() => {
     measure();
@@ -333,11 +299,30 @@ function Choices({
 
   useEffect(() => {
     const box = list.current;
-    if (!box || typeof ResizeObserver === "undefined") return;
-    const resized = new ResizeObserver(() => measure());
-    resized.observe(box);
-    return () => resized.disconnect();
+    if (!box) return;
+    const resized =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => measure()) : null;
+    resized?.observe(box);
+    const onResize = () => measure();
+    if (typeof addEventListener === "function") addEventListener("resize", onResize);
+    return () => {
+      resized?.disconnect();
+      if (typeof removeEventListener === "function") removeEventListener("resize", onResize);
+    };
   }, [measure]);
+
+  // Clamp windowScrollTop if the list shrinks (e.g. widening columns or removing items) so the
+  // virtual window and ref stay aligned with the new scrollable range.
+  useLayoutEffect(() => {
+    const maxTop = Math.max(0, layout.totalHeight - metrics.viewportHeight);
+    if (windowScrollTopRef.current > maxTop) {
+      const box = list.current;
+      const clamped = box ? Math.min(box.scrollTop, maxTop) : maxTop;
+      scrollTopRef.current = clamped;
+      windowScrollTopRef.current = clamped;
+      setWindowScrollTop(clamped);
+    }
+  }, [layout.totalHeight, metrics.viewportHeight]);
 
   const pendingReveal = useRef<{ id: string; block: "center" | "nearest" } | null>(null);
 
@@ -366,28 +351,22 @@ function Choices({
     (index: number, block: "center" | "nearest") => {
       const box = list.current;
       if (!box) return;
-      const bounds = itemBounds(layout.sections, index, metrics.columns, metrics.rowHeight);
-      if (!bounds) return;
-      const targetId = shown[index]?.scryfallId;
       const viewHeight = metrics.measured
         ? metrics.viewportHeight
         : box.clientHeight || metrics.viewportHeight;
       const currentTop = box.scrollTop;
-      let nextTop = currentTop;
-      if (block === "center") {
-        nextTop =
-          metrics.rowHeight <= viewHeight
-            ? bounds.top - (viewHeight - metrics.rowHeight) / 2
-            : bounds.top;
-      } else if (metrics.rowHeight > viewHeight) {
-        nextTop = bounds.top;
-      } else if (bounds.top < currentTop) {
-        nextTop = bounds.top;
-      } else if (bounds.bottom > currentTop + viewHeight) {
-        nextTop = bounds.bottom - viewHeight;
-      }
-      const maxTop = Math.max(0, layout.totalHeight - viewHeight);
-      nextTop = Math.max(0, Math.min(maxTop, Math.round(nextTop)));
+      const target = computeScrollTarget(
+        layout,
+        index,
+        block,
+        currentTop,
+        viewHeight,
+        metrics.columns,
+        metrics.rowHeight,
+      );
+      if (!target) return;
+      const { nextTop, maxTop, bounds } = target;
+      const targetId = shown[index]?.scryfallId;
       if (nextTop !== currentTop) {
         box.scrollTop = nextTop;
       }
@@ -396,12 +375,14 @@ function Choices({
       if (windowed) {
         // Only shift the virtual window if the target approaches the edge of the mounted overscan
         // buffer, avoiding DOM churn on single-row ArrowDown/ArrowUp steps.
-        const curBandTop = windowScrollTopRef.current - OVERSCAN_ROWS * metrics.rowHeight;
-        const curBandBottom =
-          windowScrollTopRef.current + viewHeight + OVERSCAN_ROWS * metrics.rowHeight;
-        const outOfSafeBand =
-          bounds.top < curBandTop + metrics.rowHeight * 0.5 ||
-          bounds.bottom > curBandBottom - metrics.rowHeight * 0.5;
+        const outOfSafeBand = shouldShiftWindow(
+          bounds,
+          windowScrollTopRef.current,
+          viewHeight,
+          maxTop,
+          metrics.rowHeight,
+          OVERSCAN_ROWS,
+        );
         if (outOfSafeBand && nextTop !== windowScrollTopRef.current) {
           windowScrollTopRef.current = nextTop;
           setWindowScrollTop(nextTop);
@@ -474,7 +455,8 @@ function Choices({
 
   // Printings in shops that load late push the rest down. Scroll by as much using pure layout
   // math (no offsetTop forced reflow) if the player is looking at "None reported".
-  const restTop = layout.sections.find((section) => section.isRest)?.top ?? 0;
+  const restIndex = sections.findIndex(({ items }) => items[0]?.shopCount === 0);
+  const restTop = restIndex >= 0 ? (layout.sections[restIndex]?.top ?? null) : null;
   const prevRest = useRef({
     query,
     top: restTop,
@@ -497,8 +479,19 @@ function Choices({
       last.columns === metrics.columns &&
       last.rowHeight === metrics.rowHeight &&
       last.headingHeight === metrics.headingHeight;
-    if (!sameGeometry || last.query !== query || last.top === 0 || restTop <= last.top) return;
+    if (
+      !sameGeometry ||
+      last.query !== query ||
+      last.top === null ||
+      restTop === null ||
+      restTop <= last.top
+    ) {
+      return;
+    }
     const curScroll = box.scrollTop;
+    // If "None reported" started at the top and the player hasn't scrolled, let newly arrived
+    // in-stock printings appear at the top instead of jumping past them.
+    if (last.top === 0 && curScroll === 0) return;
     const viewHeight = box.clientHeight || metrics.viewportHeight;
     const seen = last.top < curScroll + viewHeight;
     const there = curScroll >= last.top || highlightedShopCount.current === 0;
@@ -582,50 +575,44 @@ function Choices({
   };
 
   // Compute the visible slice per section when virtualized.
-  const effectiveScrollTop = Math.min(
+  const { slices } = sliceGridWindow(
+    layout,
     windowScrollTop,
-    Math.max(0, layout.totalHeight - metrics.viewportHeight),
+    metrics.viewportHeight,
+    metrics.columns,
+    metrics.rowHeight,
+    OVERSCAN_ROWS,
+    windowed,
   );
-  const bandTop = effectiveScrollTop - OVERSCAN_ROWS * metrics.rowHeight;
-  const bandBottom =
-    effectiveScrollTop + metrics.viewportHeight + OVERSCAN_ROWS * metrics.rowHeight;
-  const renderedSections = layout.sections.map((section) => {
-    let startRow = 0;
-    let endRow = section.rows;
-    if (windowed) {
-      const gridBottom = section.gridTop + section.gridHeight;
-      if (gridBottom <= bandTop || section.gridTop >= bandBottom) {
-        startRow = 0;
-        endRow = 0;
-      } else {
-        startRow = Math.max(0, Math.floor((bandTop - section.gridTop) / metrics.rowHeight));
-        endRow = Math.min(
-          section.rows,
-          Math.ceil((bandBottom - section.gridTop) / metrics.rowHeight),
-        );
-      }
-    }
-    const sliceStart = startRow * metrics.columns;
-    const sliceEnd = Math.min(section.items.length, endRow * metrics.columns);
-    const visibleItems = windowed ? section.items.slice(sliceStart, sliceEnd) : section.items;
+  const renderedSections = sections.map((section, sectionIndex) => {
+    const geom = layout.sections[sectionIndex]!;
+    const slice = slices[sectionIndex]!;
+    const visibleItems = windowed
+      ? section.items.slice(slice.sliceStart, slice.sliceEnd)
+      : section.items;
     const highlightedInSection = Boolean(
-      highlighted && at >= section.startIndex && at < section.startIndex + section.items.length,
+      highlighted && at >= geom.startIndex && at < geom.startIndex + section.items.length,
     );
     const highlightedInSlice = Boolean(
-      highlighted && at >= section.startIndex + sliceStart && at < section.startIndex + sliceEnd,
+      highlighted &&
+      at >= geom.startIndex + slice.sliceStart &&
+      at < geom.startIndex + slice.sliceEnd,
     );
     const gridStyle: CSSProperties = {
       ...(metrics.measured && {
         gridTemplateColumns: `repeat(${metrics.columns}, minmax(0, 1fr))`,
       }),
       ...(windowed && {
-        paddingTop: startRow * metrics.rowHeight,
-        paddingBottom: (section.rows - endRow) * metrics.rowHeight,
+        paddingTop: slice.paddingTop,
+        paddingBottom: slice.paddingBottom,
       }),
     };
     return {
-      section,
-      sliceStart,
+      title: section.title,
+      items: section.items,
+      isRest: section.items[0]?.shopCount === 0,
+      startIndex: geom.startIndex,
+      sliceStart: slice.sliceStart,
       visibleItems,
       gridStyle,
       offscreenHighlight: highlightedInSection && !highlightedInSlice,
@@ -667,19 +654,23 @@ function Choices({
         aria-activedescendant={searchable ? undefined : activeDescendant}
       >
         {renderedSections.map(
-          ({ section, sliceStart, visibleItems, gridStyle, offscreenHighlight }) => (
-            <div
-              key={section.title}
-              role="group"
-              aria-label={section.title}
-              data-rest={section.isRest || undefined}
-            >
+          ({
+            title,
+            items,
+            isRest,
+            startIndex,
+            sliceStart,
+            visibleItems,
+            gridStyle,
+            offscreenHighlight,
+          }) => (
+            <div key={title} role="group" aria-label={title} data-rest={isRest || undefined}>
               <p>
-                {section.title} ({section.items.length})
+                {title} ({items.length})
               </p>
               <div data-options="" style={gridStyle}>
                 {visibleItems.map((one, offset) => {
-                  const index = section.startIndex + sliceStart + offset;
+                  const index = startIndex + sliceStart + offset;
                   return (
                     <Tile
                       key={one.scryfallId}
