@@ -350,12 +350,12 @@ it("skips the default Lightning Bolt search on a shared card link and loads the 
   expect(paths).not.toContain("/api/search");
   expect(paths).toContain("/api/cards/bolt");
   expect(html).not.toContain("CLU #141");
-  // The browser connects to the large picture's host, preloads it, and paints the SSR hero before JS runs.
+  // The browser connects to the picture hosts, preloads 2x/3x, and paints the SSR hero before JS runs.
   expect(html).toContain('<link rel="preconnect" href="https://pictures.test"/>');
-  expect(html).toMatch(
-    /<link rel="preload" as="image" href="https:\/\/pictures\.test\/display\/bolt\.webp\?1" fetchPriority="high"\/>/i,
+  expect(html).toContain(
+    'imageSrcSet="https://example.test/g.webp 2x, https://pictures.test/display/bolt.webp?1 3x"',
   );
-  expect(html).toContain('<img src="https://pictures.test/display/bolt.webp?1"');
+  expect(html).toContain('<img src="https://example.test/g.webp"');
 });
 
 it("connects to no picture host without a shared card's picture", async () => {
@@ -453,12 +453,14 @@ it("deprioritizes hidden background grid tiles and deduplicates preconnect when 
   );
   const html = await render({ q: "bolt", card: "bolt-0", printing: "p0" });
   expect(html.match(/rel="preconnect" href="https:\/\/pictures\.test"/g)).toHaveLength(1);
-  // Only the visible modal card (hoisted preload + SSR hero img) gets high priority; hidden
+  // Only the visible modal card (hoisted 2x/3x preload + SSR hero img) gets high priority; hidden
   // background tiles stay lazy and low.
   expect(html).toContain(
-    '<link rel="preload" as="image" href="https://pictures.test/display/p0.webp" fetchPriority="high"/>',
+    '<link rel="preload" as="image" imageSrcSet="https://pictures.test/grid/p0.webp 2x, https://pictures.test/display/p0.webp 3x" fetchPriority="high"/>',
   );
-  expect(html).toContain('<img src="https://pictures.test/display/p0.webp" fetchPriority="high"');
+  expect(html).toContain(
+    '<img src="https://pictures.test/grid/p0.webp" srcSet="https://pictures.test/grid/p0.webp 2x, https://pictures.test/display/p0.webp 3x" fetchPriority="high"',
+  );
   expect(html.match(/fetchPriority="high"/g)).toHaveLength(2);
   expect(html).not.toContain('loading="eager"');
   expect(html).not.toContain('media="(min-width:');

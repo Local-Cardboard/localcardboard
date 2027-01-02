@@ -70,18 +70,17 @@ it("keeps bfcache restores fast once a dropped request recovers or its caller ab
 
 it("clears a dropped prefetched card request from bfcache tracking when the failed modal closes", async () => {
   const { reload, restore, fetches } = await open();
+  vi.stubGlobal("document", {});
   vi.stubGlobal("location", { href: "https://web.test/?q=bolt", reload });
-  const { prefetchCardDetails, takePrefetchedCardDetails } =
-    await import("../app/card-details/prefetch");
+  const { cardDetailsParamsFromHref, fetchCardDetails, prefetchCardDetails } =
+    await import("../app/card-details/cache");
 
   fetches.mockRejectedValueOnce(new TypeError("Load failed"));
-  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  const params = cardDetailsParamsFromHref("/?q=bolt&mode=live&card=bolt&printing=a")!;
+  prefetchCardDetails(params);
 
   const consumerStop = new AbortController();
-  const reply = await takePrefetchedCardDetails(
-    { card: "bolt", mode: "live", printing: "a" },
-    consumerStop.signal,
-  );
+  const reply = await fetchCardDetails(params, { signal: consumerStop.signal });
   expect(reply).toEqual({ status: "failed" });
 
   // While the failed modal stays open, bfcache restore still reloads to recover the lost card.

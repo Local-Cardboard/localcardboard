@@ -5,6 +5,7 @@ type Result = Pick<SearchCard, "name" | "cardKey" | "shops"> & {
   printing?: undefined;
   image?: undefined;
   thumb?: undefined;
+  displayImage?: undefined;
 };
 
 const samples: Result[] = [
@@ -67,7 +68,12 @@ export async function search(query: string, origin?: string, visitor?: string) {
       const resolve = (href: string | undefined) => (href ? new URL(href, base).href : undefined);
       const cards = reply.cards.map((card) => {
         const urls = card.printing.images[0]?.urls;
-        return { ...card, image: resolve(urls?.grid), thumb: resolve(urls?.thumb) };
+        return {
+          ...card,
+          image: resolve(urls?.grid),
+          thumb: resolve(urls?.thumb),
+          displayImage: resolve(urls?.display),
+        };
       });
       return { cards, total, warnings, coverage, leftOut };
     }

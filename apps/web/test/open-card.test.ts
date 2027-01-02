@@ -1,10 +1,20 @@
 import type { CardFound } from "@localcardboard/contracts";
 import { NextRequest } from "next/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
+import { createElement, useState } from "react";
+import {
+  cancelSpeculativeCardDetails,
+  cardDetailsParamsFromHref,
+  fetchCardDetails,
+  peekCardDetails,
+  prefetchCardDetails,
+} from "../app/card-details/cache";
 import type { CardReply } from "../app/card-details/load";
-import { clearPrefetchedCardDetails, prefetchCardDetails } from "../app/card-details/prefetch";
+import { OpenCard } from "../app/open-card";
 import { askApi } from "./ask-api";
-import { found, gone, matchList, openCard, openCardOnce } from "./tiny-browser";
+import { draw, found, gone, matchList, openCard, openCardOnce } from "./tiny-browser";
 
 describe("a card opened from a link", () => {
   // Search syntax has no escape for a quote mark. A reversible printing's name repeats a face, so
@@ -407,116 +417,142 @@ it("shows SSR-loaded initial card details and contacts immediately with no clien
 });
 
 it("reuses a /card-details prefetch started on tile click without fetching twice, and aborts it on close", async () => {
-  let aborted = false;
-  let resolveFetch!: (reply: CardReply) => void;
-  const fetchSpy = vi.fn((_input: string, init?: { signal?: AbortSignal }) => {
+  const aborted: boolean[] = [];
+  const resolvers: ((reply: CardReply) => void)[] = [];
+  const fetchSpy = vi.fn((input: string, init?: { signal?: AbortSignal }) => {
+    if (String(input).startsWith("/shop-contacts")) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    }
+    const index = aborted.length;
+    aborted.push(false);
     init?.signal?.addEventListener("abort", () => {
-      aborted = true;
+      aborted[index] = true;
     });
     return new Promise((resolve) => {
-      resolveFetch = (reply) => resolve({ ok: true, json: () => Promise.resolve(reply) });
+      resolvers.push((reply) => resolve({ ok: true, json: () => Promise.resolve(reply) }));
     });
   });
-  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
-  vi.stubGlobal("fetch", fetchSpy);
-  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
-  expect(fetchSpy).toHaveBeenCalledTimes(1);
-  expect(fetchSpy.mock.calls[0]![0]).toBe("/card-details?card=bolt&mode=live&printing=a");
-  vi.unstubAllGlobals();
 
-  const page = await openCard("/?card=bolt&printing=a");
-  await page.wait();
-  // OpenCard consumed the in-flight prefetch instead of starting a second /card-details request.
-  expect(page.asked).toHaveLength(0);
-  resolveFetch(found("a", ["a", "b"]));
-  await page.wait();
-  expect(page.shown()).toMatchObject({ status: "ready", printing: "a" });
-  expect(aborted).toBe(false);
-  await page.close();
+  let setQuery!: (q: string) => void;
+  function Harness() {
+    const [query, update] = useState("?q=bolt");
+    setQuery = update;
+    return createElement(
+      AppRouterContext,
+      { value: { replace: vi.fn() } as never },
+      createElement(
+        SearchParamsContext,
+        { value: new URLSearchParams(query) },
+        createElement(OpenCard, { mode: "live" }),
+      ),
+    );
+  }
+  const page = await draw(createElement(Harness), {
+    location: new URL("https://web.test/?q=bolt"),
+    history: { state: null, back: vi.fn(), replaceState: vi.fn() },
+    fetch: fetchSpy,
+  });
+  onTestFinished(page.close);
 
-  // Closing while a consumed prefetch is still in flight aborts it.
-  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
-  vi.stubGlobal("fetch", fetchSpy);
-  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=b");
-  vi.unstubAllGlobals();
-  const second = await openCard("/?card=bolt&printing=b");
-  await second.wait();
-  expect(second.asked).toHaveLength(0);
-  await second.close();
-  expect(aborted).toBe(true);
+  const cardCalls = () =>
+    fetchSpy.mock.calls.filter(([url]) => String(url).startsWith("/card-details"));
+
+  // Start prefetch on tile click, then open OpenCard for the same card in the same document.
+  prefetchCardDetails(cardDetailsParamsFromHref("/?q=bolt&mode=live&card=bolt&printing=a")!);
+  expect(cardCalls()).toHaveLength(1);
+  expect(cardCalls()[0]![0]).toBe("/card-details?card=bolt&mode=live&printing=a");
+
+  setQuery("?card=bolt&printing=a");
+  await page.wait();
+  // OpenCard joined the in-flight prefetch instead of starting a second /card-details request.
+  expect(cardCalls().map(([url]) => url)).toEqual(["/card-details?card=bolt&mode=live&printing=a"]);
+  resolvers[0]!(found("a", ["a", "b"]));
+  await page.wait();
+  expect(aborted[0]).toBe(false);
+
+  // Closing while a joined prefetch is still in flight aborts it.
+  setQuery("?q=bolt");
+  await page.wait();
+  prefetchCardDetails(cardDetailsParamsFromHref("/?q=bolt&mode=live&card=bolt&printing=b")!);
+  expect(cardCalls()).toHaveLength(2);
+  setQuery("?card=bolt&printing=b");
+  await page.wait();
+  expect(cardCalls()).toHaveLength(2);
+  setQuery("?q=bolt");
+  await page.wait();
+  expect(aborted[1]).toBe(true);
 });
 
-it("drops stale, mismatched, settled, or pre-return /card-details prefetches cleanly", async () => {
+it("drops stale, mismatched, failed, or pre-return /card-details prefetches cleanly", async () => {
+  const events = new EventTarget();
+  vi.stubGlobal("document", {});
+  vi.stubGlobal("addEventListener", events.addEventListener.bind(events));
+  vi.stubGlobal("removeEventListener", events.removeEventListener.bind(events));
+  vi.stubGlobal("dispatchEvent", events.dispatchEvent.bind(events));
+  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+
   const signals: AbortSignal[] = [];
   const fetchSpy = vi.fn((_input: string, init?: { signal?: AbortSignal }) => {
     if (init?.signal) signals.push(init.signal);
     return Promise.resolve({ ok: false, json: () => Promise.resolve({ status: "failed" }) });
   });
 
-  // 1. A settled (failed) unconsumed prefetch is NOT reused on a second click for the same card.
-  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
+  // 1. A settled (failed) unconsumed prefetch is NOT cached or reused on a second click.
   vi.stubGlobal("fetch", fetchSpy);
-  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  const paramsA = cardDetailsParamsFromHref("/?q=bolt&mode=live&card=bolt&printing=a")!;
+  prefetchCardDetails(paramsA);
   await new Promise((resolve) => setImmediate(resolve));
-  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  prefetchCardDetails(paramsA);
   expect(fetchSpy).toHaveBeenCalledTimes(2);
-  clearPrefetchedCardDetails();
+  cancelSpeculativeCardDetails();
 
-  // 2. Mismatched mode/card/printing aborts the old prefetch and lets OpenCard fetch fresh.
+  // 2. Mismatched mode/card/printing does not satisfy a different request; cancelSpeculativeCardDetails cancels it.
   const slowFetch = vi.fn((_input: string, init?: { signal?: AbortSignal }) => {
     if (init?.signal) signals.push(init.signal);
     return new Promise(() => {});
   });
   vi.stubGlobal("fetch", slowFetch);
-  prefetchCardDetails("/?q=bolt&mode=mock&card=bolt&printing=a");
-  vi.unstubAllGlobals();
-
-  const page = await openCard("/?card=bolt&printing=a"); // mode=live != mode=mock
-  await page.wait();
+  prefetchCardDetails(cardDetailsParamsFromHref("/?q=bolt&mode=mock&card=bolt&printing=a")!);
+  expect(peekCardDetails(paramsA)).toBeUndefined();
+  cancelSpeculativeCardDetails();
   expect(signals.at(-1)!.aborted).toBe(true);
-  expect(page.asked).toHaveLength(1);
-  await page.close();
 
-  // 3. Clearing on navigation / return aborts an unconsumed prefetch.
-  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
-  vi.stubGlobal("fetch", slowFetch);
-  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=c");
-  clearPrefetchedCardDetails();
+  // 3. Dispatching "return" aborts an unconsumed prefetch and clears cached entries.
+  prefetchCardDetails(cardDetailsParamsFromHref("/?q=bolt&mode=live&card=bolt&printing=c")!);
+  events.dispatchEvent(new Event("return"));
   expect(signals.at(-1)!.aborted).toBe(true);
-  vi.unstubAllGlobals();
 });
 
-it("expires an unconsumed settled /card-details prefetch after its TTL while keeping fresh ones", async () => {
-  vi.useFakeTimers();
+it("expires a settled /card-details prefetch after its 30 s TTL while keeping fresh ones", async () => {
+  vi.useFakeTimers({ now: Date.UTC(2027, 0, 2, 12, 0, 0) });
+  const events = new EventTarget();
+  vi.stubGlobal("document", {});
+  vi.stubGlobal("addEventListener", events.addEventListener.bind(events));
+  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
   onTestFinished(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
-  const { takePrefetchedCardDetails } = await import("../app/card-details/prefetch");
+
   const fetchSpy = vi.fn(() =>
     Promise.resolve({ ok: true, json: () => Promise.resolve(found("a", ["a"])) }),
   );
-  vi.stubGlobal("location", new URL("https://web.test/?q=bolt"));
   vi.stubGlobal("fetch", fetchSpy);
+  const params = cardDetailsParamsFromHref("/?q=bolt&mode=live&card=bolt&printing=a")!;
 
-  // Fresh settled prefetch (< 10 s) is consumed normally.
-  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
+  // Fresh settled prefetch (< 30 s) hits cache with 0 additional fetches.
+  prefetchCardDetails(params);
   await vi.advanceTimersByTimeAsync(100);
-  const fresh = takePrefetchedCardDetails(
-    { card: "bolt", mode: "live", printing: "a" },
-    new AbortController().signal,
-  );
-  expect(fresh).toBeDefined();
-  expect(await fresh).toMatchObject({ status: "found" });
+  const fresh = await fetchCardDetails(params, { signal: new AbortController().signal });
+  expect(fresh).toMatchObject({ status: "found" });
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
 
-  // A 60-second-old settled prefetch is expired and ignored.
-  prefetchCardDetails("/?q=bolt&mode=live&card=bolt&printing=a");
-  await vi.advanceTimersByTimeAsync(60_000);
-  const stale = takePrefetchedCardDetails(
-    { card: "bolt", mode: "live", printing: "a" },
-    new AbortController().signal,
-  );
-  expect(stale).toBeUndefined();
+  // After 30 s TTL, the cached entry expires and peek returns undefined.
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(peekCardDetails(params)).toBeUndefined();
 });
 
 it("asks for the sample contacts when it shows sample cards", async () => {

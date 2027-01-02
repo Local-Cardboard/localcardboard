@@ -116,9 +116,9 @@ async function SearchResults({
 
   // Declarative <link rel="preconnect"> below opens the image host connection while <InitialCardHero>'s
   // high-priority <img> lets React 19 SSR hoist a single <link rel="preload" as="image"> to the top of <head>.
-  const initialPicture =
+  const initialUrls =
     initialCard?.reply.status === "found"
-      ? initialCard.reply.details.printing.images[0]?.urls.display
+      ? initialCard.reply.details.printing.images[0]?.urls
       : undefined;
 
   const coverage = result?.coverage;
@@ -128,7 +128,7 @@ async function SearchResults({
   const hidden = `${leftOut} ${leftOut === 1 ? "match" : "matches"} with no matching copies reported`;
 
   const gridCards: GridCard[] | undefined = cards?.map(
-    ({ cardKey, name, printing: tilePrinting, image, thumb, shops }) => ({
+    ({ cardKey, name, printing: tilePrinting, image, thumb, displayImage, shops }) => ({
       cardKey,
       name,
       ...(tilePrinting && {
@@ -139,6 +139,7 @@ async function SearchResults({
       }),
       ...(image && { image }),
       ...(thumb && { thumb }),
+      ...(displayImage && { displayImage }),
       prices: shops.map((shop) => ({
         id: shop.slug,
         shop: shop.name,
@@ -153,7 +154,7 @@ async function SearchResults({
   );
   const pictureOrigins = [
     ...new Set(
-      [initialPicture, firstGridPicture]
+      [initialUrls?.grid, initialUrls?.display, firstGridPicture]
         .filter((href): href is string => Boolean(href))
         .map((href) => new URL(href).origin),
     ),
