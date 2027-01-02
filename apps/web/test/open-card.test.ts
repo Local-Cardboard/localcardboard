@@ -5,7 +5,7 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { createElement, useState } from "react";
 import {
-  abortIdlePrefetches,
+  cancelSpeculativeCardDetails,
   cardDetailsParamsFromHref,
   fetchCardDetails,
   peekCardDetails,
@@ -507,9 +507,9 @@ it("drops stale, mismatched, failed, or pre-return /card-details prefetches clea
   await new Promise((resolve) => setImmediate(resolve));
   prefetchCardDetails(paramsA);
   expect(fetchSpy).toHaveBeenCalledTimes(2);
-  abortIdlePrefetches();
+  cancelSpeculativeCardDetails();
 
-  // 2. Mismatched mode/card/printing does not satisfy a different request; abortIdlePrefetches cancels it.
+  // 2. Mismatched mode/card/printing does not satisfy a different request; cancelSpeculativeCardDetails cancels it.
   const slowFetch = vi.fn((_input: string, init?: { signal?: AbortSignal }) => {
     if (init?.signal) signals.push(init.signal);
     return new Promise(() => {});
@@ -517,7 +517,7 @@ it("drops stale, mismatched, failed, or pre-return /card-details prefetches clea
   vi.stubGlobal("fetch", slowFetch);
   prefetchCardDetails(cardDetailsParamsFromHref("/?q=bolt&mode=mock&card=bolt&printing=a")!);
   expect(peekCardDetails(paramsA)).toBeUndefined();
-  abortIdlePrefetches();
+  cancelSpeculativeCardDetails();
   expect(signals.at(-1)!.aborted).toBe(true);
 
   // 3. Dispatching "return" aborts an unconsumed prefetch and clears cached entries.

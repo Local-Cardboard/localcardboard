@@ -27,6 +27,8 @@ type InFlight = {
   background: boolean;
   finished: boolean;
   epoch: number;
+  expiresAt?: number;
+  expiryTimer?: ReturnType<typeof setTimeout>;
 };
 
 type CacheStore = {
@@ -37,6 +39,8 @@ type CacheStore = {
 
 const MAX_ENTRIES = 24;
 const TTL_MS = 30_000;
+/** Max lifetime of an unconsumed speculative flight before it is aborted and evicted. */
+const SPECULATIVE_FLIGHT_TTL_MS = 10_000;
 
 const stores = new WeakMap<object, CacheStore>();
 let fallbackStore: CacheStore | undefined;
@@ -45,12 +49,28 @@ function createStore(): CacheStore {
   return { entries: new Map(), inflight: new Map(), epoch: 0 };
 }
 
+function clearExpiry(flight: InFlight) {
+  if (flight.expiryTimer !== undefined) {
+    clearTimeout(flight.expiryTimer);
+    flight.expiryTimer = undefined;
+  }
+  flight.expiresAt = undefined;
+}
+
+function isFlightExpired(flight: InFlight): boolean {
+  return flight.waiters === 0 && flight.expiresAt !== undefined && Date.now() >= flight.expiresAt;
+}
+
+function abortUnclaimedFlight(store: CacheStore, key: string, flight: InFlight) {
+  if (flight.waiters !== 0 || flight.finished) return;
+  clearExpiry(flight);
+  if (store.inflight.get(key) === flight) store.inflight.delete(key);
+  flight.controller.abort();
+}
+
 function abortIdleFlights(store: CacheStore) {
   for (const [key, flight] of [...store.inflight]) {
-    if (flight.waiters === 0 && !flight.finished) {
-      store.inflight.delete(key);
-      flight.controller.abort();
-    }
+    abortUnclaimedFlight(store, key, flight);
   }
 }
 
@@ -59,7 +79,10 @@ function invalidateStore(store: CacheStore) {
   store.entries.clear();
   for (const [key, flight] of [...store.inflight]) {
     store.inflight.delete(key);
-    if (flight.waiters === 0 && !flight.finished) flight.controller.abort();
+    if (flight.waiters === 0 && !flight.finished) {
+      clearExpiry(flight);
+      flight.controller.abort();
+    }
   }
 }
 
@@ -156,9 +179,19 @@ export function evictCardDetails(params: CardDetailsParams) {
   getStore().entries.delete(cardDetailsPath(params));
 }
 
-/** Aborts any unconsumed in-flight prefetches while preserving fresh 30 s LRU cache entries. */
-export function abortIdlePrefetches() {
-  abortIdleFlights(getStore());
+/**
+ * Cancels an unclaimed speculative `/card-details` flight (or all unclaimed flights if `params` is
+ * omitted) without aborting flights already joined by a modal or discarding fresh 30 s LRU entries.
+ */
+export function cancelSpeculativeCardDetails(params?: CardDetailsParams) {
+  const store = getStore();
+  if (!params) {
+    abortIdleFlights(store);
+    return;
+  }
+  const key = cardDetailsPath(params);
+  const flight = store.inflight.get(key);
+  if (flight) abortUnclaimedFlight(store, key, flight);
 }
 
 function startFlight(
@@ -177,6 +210,13 @@ function startFlight(
     finished: false,
     epoch,
   };
+  if (background) {
+    flight.expiresAt = Date.now() + SPECULATIVE_FLIGHT_TTL_MS;
+    flight.expiryTimer = setTimeout(
+      () => abortUnclaimedFlight(store, key, flight),
+      SPECULATIVE_FLIGHT_TTL_MS,
+    );
+  }
   // Always capture the raw outcome without foreground tracking here; foreground callers attach
   // their own AbortSignal via trackForeground() so joined prefetches recover on bfcache restore
   // and closing a failed modal clears its lost-request entry cleanly.
@@ -191,6 +231,7 @@ function startFlight(
       return { ok: false, error };
     }
   })().finally(() => {
+    clearExpiry(flight);
     flight.finished = true;
     if (register && store.inflight.get(key) === flight) {
       store.inflight.delete(key);
@@ -200,13 +241,22 @@ function startFlight(
   return flight;
 }
 
-/** Starts a single-flight speculative `/card-details` fetch if not already cached or in flight. */
+/**
+ * Starts a single-flight speculative `/card-details` fetch if not already cached or in flight.
+ * Caps concurrent unclaimed speculative flights to 1 without aborting modal-joined flights.
+ */
 export function prefetchCardDetails(params: CardDetailsParams) {
   if (typeof fetch !== "function") return;
   const store = getStore();
   const key = cardDetailsPath(params);
   const existing = store.inflight.get(key);
-  if (readEntry(store, key) || (existing && !existing.controller.signal.aborted)) return;
+  if (existing && isFlightExpired(existing)) {
+    abortUnclaimedFlight(store, key, existing);
+  }
+  if (readEntry(store, key)) return;
+  const active = store.inflight.get(key);
+  if (active && !active.controller.signal.aborted) return;
+  abortIdleFlights(store);
   void startFlight(store, key, true, true);
 }
 
@@ -228,10 +278,7 @@ export async function fetchCardDetails(
   if (bypassCache) {
     store.entries.delete(key);
     const existing = store.inflight.get(key);
-    if (existing && existing.waiters === 0 && !existing.finished) {
-      existing.controller.abort();
-      store.inflight.delete(key);
-    }
+    if (existing) abortUnclaimedFlight(store, key, existing);
     // Register the retry flight when no other active waiter owns the slot.
     const canRegister = !store.inflight.has(key);
     flight = startFlight(store, key, false, canRegister);
@@ -239,10 +286,16 @@ export async function fetchCardDetails(
     const hit = readEntry(store, key);
     if (hit) return hit;
     const existing = store.inflight.get(key);
-    if (existing && !existing.controller.signal.aborted) {
-      // Once a foreground modal joins a prefetch, promote it so closing the modal cancels it.
-      existing.background = false;
-      flight = existing;
+    if (existing && isFlightExpired(existing)) {
+      abortUnclaimedFlight(store, key, existing);
+    }
+    const active = store.inflight.get(key);
+    if (active && !active.controller.signal.aborted) {
+      // Once a foreground modal joins a prefetch, clear the speculative deadline and promote it
+      // so the foreground caller's AbortSignal owns its lifecycle.
+      clearExpiry(active);
+      active.background = false;
+      flight = active;
     } else {
       flight = startFlight(store, key, false, true);
     }
@@ -256,6 +309,7 @@ export async function fetchCardDetails(
       settled = true;
       flight.waiters--;
       if (flight.waiters === 0 && !flight.background && !flight.finished) {
+        clearExpiry(flight);
         if (store.inflight.get(key) === flight) store.inflight.delete(key);
         flight.controller.abort();
       }

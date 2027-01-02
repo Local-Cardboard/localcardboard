@@ -16,7 +16,7 @@ import { heroImageSource } from "../components/ui/card-modal/hero-image";
 import { useModal } from "../components/ui/card-modal/load-content";
 import { SearchBar } from "../components/ui/search-bar";
 import {
-  abortIdlePrefetches,
+  cancelSpeculativeCardDetails,
   type CardDetailsParams,
   cardDetailsPath,
   evictCardDetails,
@@ -767,7 +767,7 @@ export function OpenCard({
   const hadCard = useRef(Boolean(card));
   useEffect(() => {
     if (!card) {
-      if (hadCard.current) abortIdlePrefetches();
+      if (hadCard.current) cancelSpeculativeCardDetails();
       if (freshInitial) setFreshInitial(false);
     }
     hadCard.current = Boolean(card);

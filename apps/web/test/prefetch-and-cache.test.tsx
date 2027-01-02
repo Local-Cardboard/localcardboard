@@ -249,6 +249,87 @@ describe("ResultsGrid hover/focus/pointerdown intent prefetching", () => {
     expect(fetches).toHaveBeenCalledTimes(2);
     expect(fetches.mock.calls[1]![0]).toBe("/card-details?card=card-1&mode=live&printing=print-1");
   });
+
+  it("aborts an unclaimed speculative flight when leaving a tile or hovering another, while keeping joined flights alive", async () => {
+    const signals: AbortSignal[] = [];
+    const fetches = vi.fn((_url: string, init?: { signal?: AbortSignal }) => {
+      if (init?.signal) signals.push(init.signal);
+      return new Promise<Response>(() => {});
+    });
+    const pushState = vi.fn();
+    const page = await draw(<ResultsGrid cards={makeCards(3)} mode="live" />, {
+      fetch: fetches,
+      history: { pushState },
+    });
+    onTestFinished(page.close);
+
+    const grid = page.page
+      .all()
+      .find((n) => n.tagName === "DIV" && n.getAttribute("data-results") !== null)!;
+    const links = page.page.all().filter((n) => n.tagName === "A");
+    const over = grid.props.onPointerOver as unknown as (e: unknown) => void;
+    const out = grid.props.onPointerOut as unknown as (e: unknown) => void;
+    const down = grid.props.onPointerDown as unknown as (e: unknown) => void;
+    const click = grid.props.onClick as unknown as (e: unknown) => void;
+
+    // 1. Hover tile 0 past 65 ms dwell, then leave without clicking -> aborts tile 0's flight.
+    over({ target: links[0], pointerType: "mouse" });
+    vi.advanceTimersByTime(70);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]!.aborted).toBe(false);
+
+    out({ target: links[0], relatedTarget: null });
+    expect(signals[0]!.aborted).toBe(true);
+
+    // 2. Hover tile 0 past 65 ms then move slowly to tile 1 past 65 ms -> tile 0 aborted, max 1 unclaimed flight.
+    over({ target: links[0], pointerType: "mouse" });
+    vi.advanceTimersByTime(70);
+    expect(signals).toHaveLength(2);
+    expect(signals[1]!.aborted).toBe(false);
+
+    over({ target: links[1], pointerType: "mouse" });
+    expect(signals[1]!.aborted).toBe(true);
+    vi.advanceTimersByTime(70);
+    expect(signals).toHaveLength(3);
+    expect(signals[2]!.aborted).toBe(false);
+
+    // Abandoned press (pointerdown -> pointerout without click) also aborts immediately.
+    out({ target: links[1], relatedTarget: null });
+    expect(signals[2]!.aborted).toBe(true);
+    down({ target: links[1], button: 0, pointerType: "mouse" });
+    expect(signals).toHaveLength(4);
+    expect(signals[3]!.aborted).toBe(false);
+    out({ target: links[1], relatedTarget: null });
+    expect(signals[3]!.aborted).toBe(true);
+
+    // 3. Click tile 0, modal joins its flight, then pointer leaves / hovers tile 2 -> tile 0's joined flight stays alive!
+    over({ target: links[0], pointerType: "mouse" });
+    vi.advanceTimersByTime(70);
+    expect(signals).toHaveLength(5);
+    const joinedSignal = signals[4]!;
+    expect(joinedSignal.aborted).toBe(false);
+
+    click({ preventDefault() {}, target: links[0], currentTarget: links[0], button: 0 });
+    // Moving pointer off tile 0 before modal even finishes joining must not cancel the clicked flight.
+    out({ target: links[0], relatedTarget: links[2] });
+    expect(joinedSignal.aborted).toBe(false);
+
+    // Modal joins flight 0; hovering tile 2 past 65 ms starts flight 2 without aborting flight 0.
+    const modalStop = new AbortController();
+    const pendingModal = fetchCardDetails(
+      { card: "card-0", mode: "live", printing: "print-0" },
+      { signal: modalStop.signal },
+    );
+    over({ target: links[2], pointerType: "mouse" });
+    vi.advanceTimersByTime(70);
+    expect(signals).toHaveLength(6);
+    expect(joinedSignal.aborted).toBe(false);
+    expect(signals[5]!.aborted).toBe(false);
+
+    // Clean up pending modal promise.
+    modalStop.abort();
+    await pendingModal;
+  });
 });
 
 describe("client /card-details LRU cache", () => {
@@ -444,6 +525,102 @@ describe("client /card-details LRU cache", () => {
     setSearch("?card=bolt&printing=a");
     await page.wait(80);
     expect(cardCalls()).toBe(2);
+  });
+
+  it("caps concurrent unclaimed speculative flights to 1 without aborting modal-joined flights", async () => {
+    setupBrowserScope();
+    const signals: AbortSignal[] = [];
+    const fetches = vi.fn((_url: string, init?: { signal?: AbortSignal }) => {
+      if (init?.signal) signals.push(init.signal);
+      return new Promise<Response>(() => {});
+    });
+    vi.stubGlobal("fetch", fetches);
+
+    const a = { card: "a", mode: "live" as const, printing: "p1" };
+    const b = { card: "b", mode: "live" as const, printing: "p2" };
+    const c = { card: "c", mode: "live" as const, printing: "p3" };
+
+    // Prefetching B aborts unclaimed speculative flight A.
+    prefetchCardDetails(a);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]!.aborted).toBe(false);
+
+    prefetchCardDetails(b);
+    expect(signals).toHaveLength(2);
+    expect(signals[0]!.aborted).toBe(true);
+    expect(signals[1]!.aborted).toBe(false);
+
+    // Once a foreground modal joins B, prefetching C does NOT abort B.
+    const modalStop = new AbortController();
+    const joined = fetchCardDetails(b, { signal: modalStop.signal });
+    prefetchCardDetails(c);
+    expect(signals).toHaveLength(3);
+    expect(signals[1]!.aborted).toBe(false);
+    expect(signals[2]!.aborted).toBe(false);
+
+    modalStop.abort();
+    await joined;
+  });
+
+  it("aborts and evicts a stalled unclaimed speculative flight after 10 s so a later open starts fresh", async () => {
+    setupBrowserScope();
+    const signals: AbortSignal[] = [];
+    let resolveSecond!: (reply: CardReply) => void;
+    const fetches = vi.fn((_url: string, init?: { signal?: AbortSignal }) => {
+      if (init?.signal) signals.push(init.signal);
+      if (signals.length === 1) return new Promise<Response>(() => {});
+      return new Promise<Response>((resolve) => {
+        resolveSecond = (reply) => resolve(Response.json(reply));
+      });
+    });
+    vi.stubGlobal("fetch", fetches);
+
+    const params = { card: "bolt", mode: "live" as const, printing: "a" };
+    prefetchCardDetails(params);
+    expect(fetches).toHaveBeenCalledTimes(1);
+    expect(signals[0]!.aborted).toBe(false);
+
+    // Still active just before the 10 s deadline.
+    vi.advanceTimersByTime(9_999);
+    expect(signals[0]!.aborted).toBe(false);
+
+    // At 10 s: stalled unclaimed speculative flight is aborted and evicted.
+    vi.advanceTimersByTime(1);
+    expect(signals[0]!.aborted).toBe(true);
+
+    // A later foreground open starts a fresh request instead of joining the stalled one.
+    const fresh = fetchCardDetails(params);
+    expect(fetches).toHaveBeenCalledTimes(2);
+    const reply = found("a", ["a"]);
+    resolveSecond(reply);
+    expect(await fresh).toEqual(reply);
+  });
+
+  it("clears the 10 s speculative deadline once a foreground modal joins the flight", async () => {
+    setupBrowserScope();
+    const signals: AbortSignal[] = [];
+    let resolveFetch!: (reply: CardReply) => void;
+    const fetches = vi.fn((_url: string, init?: { signal?: AbortSignal }) => {
+      if (init?.signal) signals.push(init.signal);
+      return new Promise<Response>((resolve) => {
+        resolveFetch = (reply) => resolve(Response.json(reply));
+      });
+    });
+    vi.stubGlobal("fetch", fetches);
+
+    const params = { card: "bolt", mode: "live" as const, printing: "a" };
+    prefetchCardDetails(params);
+    vi.advanceTimersByTime(5_000);
+    const modalStop = new AbortController();
+    const joined = fetchCardDetails(params, { signal: modalStop.signal });
+
+    // Advancing well past the original 10 s speculative deadline does not abort the joined flight.
+    vi.advanceTimersByTime(15_000);
+    expect(signals[0]!.aborted).toBe(false);
+
+    const reply = found("a", ["a"]);
+    resolveFetch(reply);
+    expect(await joined).toEqual(reply);
   });
 });
 

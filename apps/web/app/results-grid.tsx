@@ -14,7 +14,11 @@ import {
 import { loadContent } from "../components/ui/card-modal/load-content";
 import { ResultTile } from "../components/ui/result-tile";
 import type { ShopPrice } from "../components/ui/shop-prices";
-import { cardDetailsParamsFromHref, prefetchCardDetails } from "./card-details/cache";
+import {
+  cancelSpeculativeCardDetails,
+  cardDetailsParamsFromHref,
+  prefetchCardDetails,
+} from "./card-details/cache";
 
 export type GridCard = {
   cardKey: string;
@@ -72,6 +76,10 @@ export function ResultsGrid({
 }) {
   const dwellTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const dwellLink = useRef<HTMLAnchorElement | null>(null);
+  /** The tile whose unclaimed speculative prefetch is active, if any. */
+  const speculativeLink = useRef<HTMLAnchorElement | null>(null);
+  /** A tile just clicked to open a modal, protected from blur/pointerout before the modal joins. */
+  const openedLink = useRef<HTMLAnchorElement | null>(null);
 
   const cancelDwell = () => {
     if (dwellTimer.current !== undefined) {
@@ -81,10 +89,24 @@ export function ResultsGrid({
     dwellLink.current = null;
   };
 
+  const cancelUnclaimedFor = (link: HTMLAnchorElement | null) => {
+    if (!link || link === openedLink.current) return;
+    if (speculativeLink.current === link) speculativeLink.current = null;
+    const href = link.getAttribute("href");
+    if (!href) return;
+    const params = cardDetailsParamsFromHref(href, mode);
+    if (params) cancelSpeculativeCardDetails(params);
+  };
+
   useEffect(() => {
     setShownCardNames(cards);
     setShownCardImages(cards);
-    return cancelDwell;
+    return () => {
+      cancelDwell();
+      cancelUnclaimedFor(speculativeLink.current);
+      speculativeLink.current = null;
+      openedLink.current = null;
+    };
   }, [cards]);
 
   const prefetchLink = (link: HTMLAnchorElement, warmImage: boolean) => {
@@ -92,6 +114,10 @@ export function ResultsGrid({
     if (!href) return;
     const params = cardDetailsParamsFromHref(href, mode);
     if (!params) return;
+    if (speculativeLink.current && speculativeLink.current !== link) {
+      cancelUnclaimedFor(speculativeLink.current);
+    }
+    speculativeLink.current = link;
     prefetchCardDetails(params);
     if (warmImage) {
       const tile = link.closest("article")?.querySelector("img");
@@ -102,6 +128,10 @@ export function ResultsGrid({
   const scheduleDwell = (link: HTMLAnchorElement) => {
     warmModal();
     void loadContent();
+    if (openedLink.current === link) openedLink.current = null;
+    if (speculativeLink.current && speculativeLink.current !== link) {
+      cancelUnclaimedFor(speculativeLink.current);
+    }
     if (prefersReducedData()) return;
     if (dwellLink.current === link && dwellTimer.current !== undefined) return;
     cancelDwell();
@@ -113,12 +143,20 @@ export function ResultsGrid({
     }, PREFETCH_DWELL_MS);
   };
 
+  const leaveTile = (link: HTMLAnchorElement, relatedTarget: EventTarget | null) => {
+    if (cardLinkFrom(relatedTarget) === link) return;
+    if (dwellLink.current === link) cancelDwell();
+    if (speculativeLink.current === link) cancelUnclaimedFor(link);
+  };
+
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
     if (!isPlainClick(event)) return;
     const link = cardLinkFrom(event.target);
     const href = link?.getAttribute("href");
     if (!link || !href) return;
     cancelDwell();
+    openedLink.current = link;
+    if (speculativeLink.current === link) speculativeLink.current = null;
     event.preventDefault();
     const tile = link.closest("article")?.querySelector("img");
     openCardLink(href, tile);
@@ -133,9 +171,8 @@ export function ResultsGrid({
 
   const onPointerOut = (event: PointerEvent<HTMLDivElement>) => {
     const link = cardLinkFrom(event.target);
-    if (!link || link !== dwellLink.current) return;
-    if (cardLinkFrom(event.relatedTarget) === link) return;
-    cancelDwell();
+    if (!link) return;
+    leaveTile(link, event.relatedTarget);
   };
 
   const onFocus = (event: FocusEvent<HTMLDivElement>) => {
@@ -146,9 +183,8 @@ export function ResultsGrid({
 
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
     const link = cardLinkFrom(event.target);
-    if (!link || link !== dwellLink.current) return;
-    if (cardLinkFrom(event.relatedTarget) === link) return;
-    cancelDwell();
+    if (!link) return;
+    leaveTile(link, event.relatedTarget);
   };
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
@@ -167,6 +203,7 @@ export function ResultsGrid({
     const link = cardLinkFrom(event.target);
     if (!link) return;
     cancelDwell();
+    if (openedLink.current === link) openedLink.current = null;
     warmModal();
     void loadContent();
     prefetchLink(link, !prefersReducedData());
