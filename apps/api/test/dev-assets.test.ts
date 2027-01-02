@@ -1749,6 +1749,68 @@ describe("dev card asset server", () => {
     }
   });
 
+  it("does not let a post-commit revalidation join an already-dispatched pre-commit image DB read", async () => {
+    const imgBytes = webp("linearizable-visibility");
+    const handle = makeHandler(async () => webpResponse(imgBytes));
+    const url = `http://127.0.0.1:3011/images/${MECHTITAN_ID}/0/grid.webp`;
+
+    const warm = await handle(new Request(url));
+    expect(warm.status).toBe(200);
+    const etag = warm.headers.get("ETag")!;
+    expect((await handle(new Request(url, { headers: { "If-None-Match": etag } }))).status).toBe(
+      304,
+    );
+
+    const { promise: firstSnapshotRead, resolve: notifyFirstSnapshot } = deferred<void>();
+    const { promise: releaseFirst, resolve: finishFirst } = deferred<void>();
+    const realTransaction = database.db.transaction.bind(database.db);
+    let txCalls = 0;
+    const txSpy = vi.spyOn(database.db, "transaction").mockImplementation((async (
+      ...args: Parameters<Db["transaction"]>
+    ) => {
+      const callNum = ++txCalls;
+      const result = await realTransaction(...args);
+      if (callNum === 1) {
+        // First SELECT already captured its pre-commit visible snapshot; pause before delivery
+        notifyFirstSnapshot();
+        await releaseFirst;
+      }
+      return result;
+    }) as never);
+
+    try {
+      const req1 = handle(new Request(url, { headers: { "If-None-Match": etag } }));
+      await firstSnapshotRead;
+
+      // Hide the printing after req1's SELECT snapshot was taken, before req2 arrives
+      await markMissing(database, [MECHTITAN_ID]);
+
+      // req2 & req3 arrive after markMissing committed while req1 is still in flight:
+      // neither joins req1's stale snapshot, both coalesce into one fresh SELECT returning 404,
+      // and a queued waiter (req4) that aborts before dispatch immediately receives 499.
+      const c4 = new AbortController();
+      const req2 = handle(new Request(url, { headers: { "If-None-Match": etag } }));
+      const req3 = handle(new Request(url, { headers: { "If-None-Match": etag } }));
+      const req4 = handle(
+        new Request(url, { headers: { "If-None-Match": etag }, signal: c4.signal }),
+      );
+      c4.abort();
+      expect((await req4).status).toBe(499);
+      finishFirst();
+
+      const [res1, res2, res3] = await Promise.all([req1, req2, req3]);
+      expect(res1.status).toBe(304);
+      expect(res2.status).toBe(404);
+      expect(res3.status).toBe(404);
+      expect(txCalls).toBe(2);
+    } finally {
+      txSpy.mockRestore();
+      await database.rows(
+        sql`UPDATE card_printing SET missing_since = null WHERE scryfall_id = ${MECHTITAN_ID}::uuid`,
+      );
+    }
+  });
+
   it("serves RAM hits from byte-capped WebP LRU and evicts entries when the byte cap is exceeded", async () => {
     const boltBytes = webp("bolt-ram");
     const shockBytes = webp("shock-ram");
@@ -2245,11 +2307,13 @@ describe("dev card asset server", () => {
       `/images/${BOLT_LEA_ID}/0/grid.webp`,
     ];
     for (const [idx, path] of droppedPaths.entries()) {
+      const sleepersBefore = sleepers.length;
       const controller = new AbortController();
       const pending = handle(
         new Request(`http://127.0.0.1:3011${path}`, { signal: controller.signal }),
       );
       await vi.waitFor(async () => {
+        expect(sleepers.length).toBe(sleepersBefore + 1);
         expect(await readdir(paceDir)).toContain("turn-1");
       });
       controller.abort();
@@ -2265,10 +2329,11 @@ describe("dev card asset server", () => {
     }
 
     // Healthy 5th cold request arrives immediately after drop #4 and still claims turn-1 (t=1250, NOT t=6250!)
+    const sleepersBeforeHealthy = sleepers.length;
     const healthyPending = handle(
       new Request(`http://127.0.0.1:3011/images/${SHOCK_ID}/0/display.webp`),
     );
-    await vi.waitFor(() => expect(sleepers.length).toBeGreaterThanOrEqual(5));
+    await vi.waitFor(() => expect(sleepers.length).toBe(sleepersBeforeHealthy + 1));
     expect((await readdir(paceDir)).sort()).toEqual(["turn-0", "turn-1"]);
     clock = 1250;
     for (const wake of sleepers.splice(0)) wake();

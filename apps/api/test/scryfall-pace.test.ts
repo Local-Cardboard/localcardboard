@@ -262,12 +262,13 @@ describe("the machine's turns for Scryfall", () => {
 
     // 4 consecutive callers claim turn-1, wait on it, and abort before dispatch
     for (let i = 0; i < 4; i++) {
+      const sleepersBefore = wakeSleepers.length;
       const controller = new AbortController();
       const pending = pace.send(async () => {
         sent.push({ who: `aborted-${i}`, at: clock });
       }, controller.signal);
-      // Wait until turn-1 is claimed and sleeping
-      while (!(await readdir(dir)).includes("turn-1")) {
+      // Wait until turn-1 is claimed AND sleepUntil has entered sleep()
+      while (wakeSleepers.length < sleepersBefore + 1) {
         await new Promise((r) => setImmediate(r));
       }
       expect((await readdir(dir)).sort()).toEqual(["turn-0", "turn-1"]);
@@ -279,10 +280,11 @@ describe("the machine's turns for Scryfall", () => {
     }
 
     // Healthy caller claims the exact same turn-1 (not turn-5!) and dispatches at t=1250
+    const sleepersBeforeHealthy = wakeSleepers.length;
     const healthy = pace.send(async () => {
       sent.push({ who: "healthy", at: clock });
     });
-    while (!(await readdir(dir)).includes("turn-1")) {
+    while (wakeSleepers.length < sleepersBeforeHealthy + 1) {
       await new Promise((r) => setImmediate(r));
     }
     expect((await readdir(dir)).sort()).toEqual(["turn-0", "turn-1"]);

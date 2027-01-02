@@ -1082,49 +1082,136 @@ export function createDevAssetsHandler({
 
   const imageMemoryCache =
     imageMemoryCacheBytes > 0 ? createByteLru(imageMemoryCacheBytes) : undefined;
-  const pendingImageMeta = new Map<string, SharedOp<PrintingImageMap | null>>();
 
-  async function lookupPrintingImages(
+  // Strictly linearizable per-printing DB coalescer: callers never join a SELECT whose
+  // dispatch began before they arrived. Callers queued before dispatch (microtask batch
+  // or waiting behind an active query) share one fresh SELECT started after all of them arrived.
+  interface ImageMetaWaiter {
+    resolve: (value: PrintingImageMap | null) => void;
+    reject: (error: unknown) => void;
+    settled: boolean;
+    signal?: AbortSignal;
+    onAbort?: () => void;
+    batch?: ImageMetaBatch;
+  }
+
+  interface ImageMetaBatch {
+    controller: AbortController;
+    remaining: number;
+    waiters: ImageMetaWaiter[];
+  }
+
+  interface ImageMetaSlot {
+    active: ImageMetaBatch | null;
+    scheduled: boolean;
+    waiting: Set<ImageMetaWaiter>;
+  }
+
+  const pendingImageMeta = new Map<string, ImageMetaSlot>();
+
+  function settleMetaWaiter(waiter: ImageMetaWaiter, settle: () => void): void {
+    if (waiter.settled) return;
+    waiter.settled = true;
+    if (waiter.onAbort) waiter.signal?.removeEventListener("abort", waiter.onAbort);
+    settle();
+  }
+
+  function pruneMetaSlot(scryfallId: string, slot: ImageMetaSlot): void {
+    if (!slot.active && !slot.scheduled && slot.waiting.size === 0) {
+      if (pendingImageMeta.get(scryfallId) === slot) pendingImageMeta.delete(scryfallId);
+    }
+  }
+
+  function dispatchMetaSlot(scryfallId: string, slot: ImageMetaSlot): void {
+    if (slot.active || slot.waiting.size === 0) {
+      pruneMetaSlot(scryfallId, slot);
+      return;
+    }
+    const waiters = Array.from(slot.waiting);
+    slot.waiting.clear();
+    const controller = new AbortController();
+    const batch: ImageMetaBatch = {
+      controller,
+      remaining: waiters.length,
+      waiters,
+    };
+    for (const waiter of waiters) waiter.batch = batch;
+    slot.active = batch;
+
+    void readPrintingImageMap(db, scryfallId, controller.signal)
+      .then(
+        (value) => {
+          for (const waiter of batch.waiters) {
+            settleMetaWaiter(waiter, () => waiter.resolve(value));
+          }
+        },
+        (error: unknown) => {
+          for (const waiter of batch.waiters) {
+            settleMetaWaiter(waiter, () => waiter.reject(error));
+          }
+        },
+      )
+      .finally(() => {
+        if (slot.active === batch) slot.active = null;
+        if (slot.waiting.size > 0 && !slot.scheduled) {
+          slot.scheduled = true;
+          queueMicrotask(() => {
+            slot.scheduled = false;
+            dispatchMetaSlot(scryfallId, slot);
+          });
+        } else {
+          pruneMetaSlot(scryfallId, slot);
+        }
+      });
+  }
+
+  function lookupPrintingImages(
     scryfallId: string,
     signal?: AbortSignal,
   ): Promise<PrintingImageMap | null> {
-    if (signal?.aborted) throw new AbortedError();
+    if (signal?.aborted) return Promise.reject(new AbortedError());
 
-    let flight = pendingImageMeta.get(scryfallId);
-    if (!flight) {
-      const controller = new AbortController();
-      const entry: SharedOp<PrintingImageMap | null> = {
-        controller,
-        users: 0,
+    let slot = pendingImageMeta.get(scryfallId);
+    if (!slot) {
+      slot = { active: null, scheduled: false, waiting: new Set() };
+      pendingImageMeta.set(scryfallId, slot);
+    }
+    const activeSlot = slot;
+
+    return new Promise<PrintingImageMap | null>((resolve, reject) => {
+      const waiter: ImageMetaWaiter = {
+        resolve,
+        reject,
         settled: false,
-        promise: readPrintingImageMap(db, scryfallId, controller.signal).then(
-          (value) => {
-            entry.settled = true;
-            if (pendingImageMeta.get(scryfallId) === entry) pendingImageMeta.delete(scryfallId);
-            return value;
-          },
-          (error: unknown) => {
-            entry.settled = true;
-            if (pendingImageMeta.get(scryfallId) === entry) pendingImageMeta.delete(scryfallId);
-            throw error;
-          },
-        ),
+        signal,
       };
-      entry.promise.catch(() => {});
-      pendingImageMeta.set(scryfallId, entry);
-      flight = entry;
-    }
-
-    flight.users++;
-    try {
-      return await awaitWithSignal(flight.promise, signal);
-    } finally {
-      flight.users--;
-      if (flight.users === 0 && !flight.settled) {
-        if (pendingImageMeta.get(scryfallId) === flight) pendingImageMeta.delete(scryfallId);
-        flight.controller.abort();
+      if (signal) {
+        const onAbort = () => {
+          if (waiter.settled) return;
+          if (waiter.batch) {
+            waiter.batch.remaining--;
+            if (waiter.batch.remaining === 0) {
+              waiter.batch.controller.abort();
+            }
+          } else {
+            activeSlot.waiting.delete(waiter);
+            pruneMetaSlot(scryfallId, activeSlot);
+          }
+          settleMetaWaiter(waiter, () => waiter.reject(new AbortedError()));
+        };
+        waiter.onAbort = onAbort;
+        signal.addEventListener("abort", onAbort, { once: true });
       }
-    }
+
+      activeSlot.waiting.add(waiter);
+      if (!activeSlot.active && !activeSlot.scheduled) {
+        activeSlot.scheduled = true;
+        queueMicrotask(() => {
+          activeSlot.scheduled = false;
+          dispatchMetaSlot(scryfallId, activeSlot);
+        });
+      }
+    });
   }
 
   const pendingPrintings = new Map<string, ReturnType<typeof lookup>>();
