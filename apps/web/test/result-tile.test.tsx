@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { ResultsGrid } from "../app/results-grid";
@@ -99,4 +100,13 @@ it("marks background grid tiles lazy with low priority and never high priority",
   expect(html).not.toContain('loading="eager"');
   expect(html).not.toContain('fetchPriority="high"');
   expect(html.match(/fetchPriority="low"/g)).toHaveLength(3);
+});
+
+it("stacks the retry button above the full-tile card link without leaking out of the tile", () => {
+  const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  const tileRule = /\[data-results\]\s+article\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const controlRule = /\[data-tile-fallback\]\s+button\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(tileRule).toMatch(/\bisolation:\s*isolate\b/);
+  expect(controlRule).toMatch(/\bposition:\s*relative\b/);
+  expect(controlRule).toMatch(/\bz-index:\s*1\b/);
 });

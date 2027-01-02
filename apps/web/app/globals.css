@@ -50,6 +50,7 @@ summary,
 }
 [data-results] article {
   position: relative;
+  isolation: isolate;
   content-visibility: auto;
   contain-intrinsic-size: auto 425px;
 }
@@ -89,6 +90,7 @@ summary,
 article li a,
 [data-tile-fallback] button {
   position: relative;
+  z-index: 1;
 }
 
 /* Base UI manages focus, dismissal and positioning. */
