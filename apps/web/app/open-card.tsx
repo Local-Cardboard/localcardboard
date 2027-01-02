@@ -1,7 +1,15 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { shownCardName } from "../components/ui/card-modal/card-link";
 import type { CardDetails, ModalPrinting, ShopContact } from "../components/ui/card-modal/context";
 import { useModal } from "../components/ui/card-modal/load-content";
@@ -345,28 +353,91 @@ function OfflineModalFallback({
   onClose: () => void;
 }) {
   const title = name ? `${name} didn’t load` : "This card didn’t load";
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const dismissed = useRef(false);
+
+  const dismiss = () => {
+    if (dismissed.current) return;
+    dismissed.current = true;
+    onClose();
+  };
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (dialog) {
+      if (typeof dialog.showModal === "function") {
+        if (!dialog.open) dialog.showModal();
+      } else {
+        dialog.setAttribute("open", "");
+      }
+    }
+    closeRef.current?.focus();
+    return () => {
+      if (dialog && typeof dialog.close === "function" && dialog.open) dialog.close();
+      if (previous && previous.isConnected !== false) previous.focus();
+    };
+  }, []);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      dismiss();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const focusables = [closeRef.current, retryRef.current].filter(
+      (el): el is HTMLButtonElement => el !== null,
+    );
+    if (focusables.length === 0) return;
+    const first = focusables[0]!;
+    const last = focusables.at(-1)!;
+    const active = document.activeElement;
+    if (event.shiftKey) {
+      if (active === first || !focusables.includes(active as HTMLButtonElement)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !focusables.includes(active as HTMLButtonElement)) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   return (
-    <>
-      <div data-backdrop="" />
-      <div data-viewport="">
-        <div role="dialog" aria-modal="true" aria-label={title}>
-          <header>
-            <div>
-              <h2>{title}</h2>
-            </div>
-            <button type="button" onClick={onClose}>
-              Close
-            </button>
-          </header>
+    <dialog
+      ref={dialogRef}
+      data-offline-dialog=""
+      aria-labelledby={titleId}
+      onKeyDown={onKeyDown}
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) dismiss();
+      }}
+    >
+      <div>
+        <header>
           <div>
-            <p>The connection may have dropped. Your search is still here.</p>
-            <button type="button" onClick={onRetry}>
-              Try again
-            </button>
+            <h2 id={titleId}>{title}</h2>
           </div>
+          <button ref={closeRef} type="button" onClick={dismiss}>
+            Close
+          </button>
+        </header>
+        <div>
+          <p>The connection may have dropped. Your search is still here.</p>
+          <button ref={retryRef} type="button" onClick={onRetry}>
+            Try again
+          </button>
         </div>
       </div>
-    </>
+    </dialog>
   );
 }
 

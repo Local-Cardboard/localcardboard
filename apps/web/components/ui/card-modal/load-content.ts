@@ -107,20 +107,33 @@ export function useModal({
     if (Modal) return;
     let closed = false;
     const recover = async (gone: boolean) => {
+      // If the modal shell already loaded while the body chunk stalled, mount the shell so
+      // `useContent` can take over body recovery and retry instead of stranding the SSR hero.
+      if (modal) {
+        setModal(() => modal);
+        return;
+      }
       const reload = attempt > 0 || (gone && !reloaded());
       const answers = reload && (await pageAnswers());
-      if (closed || modal) return;
+      if (closed) return;
+      if (modal) {
+        setModal(() => modal);
+        return;
+      }
       if (answers) location.reload();
       else setFailed(true);
     };
     const load = async () => {
-      const [loadedModal] = await Promise.all([
-        loadModal(),
-        waitForContent ? loadContent() : Promise.resolve(),
-      ]);
+      const contentReady = waitForContent ? loadContent() : Promise.resolve();
+      const loadedModal = await loadModal();
       if (closed) return;
-      if (loadedModal) setModal(() => loadedModal);
-      else await recover(true);
+      if (!loadedModal) {
+        await recover(true);
+        return;
+      }
+      await contentReady;
+      if (closed) return;
+      setModal(() => loadedModal);
     };
     void load();
     const timer = setTimeout(() => void recover(false), PATIENCE);

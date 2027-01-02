@@ -92,3 +92,86 @@ it("shows an offline fallback instead of crashing when CardModal fails to load o
   });
   expect(reload).not.toHaveBeenCalled();
 });
+
+it("moves focus into the offline fallback dialog, traps Tab, dismisses on Escape, and restores focus", async () => {
+  modal.here = false;
+  const { OpenCard } = await import("../app/open-card");
+  const location = new URL("https://web.test/?card=bolt");
+  const back = vi.fn<() => void>();
+  let toggle!: (open: boolean) => void;
+  const { useState } = await import("react");
+  function Harness() {
+    const [open, setOpen] = useState(false);
+    toggle = setOpen;
+    return (
+      <>
+        <button type="button">Result tile</button>
+        {open && (
+          <AppRouterContext value={{ replace: vi.fn() } as never}>
+            <SearchParamsContext value={location.searchParams}>
+              <OpenCard mode="mock" />
+            </SearchParamsContext>
+          </AppRouterContext>
+        )}
+      </>
+    );
+  }
+  const drawn = await draw(<Harness />, {
+    location,
+    history: { state: { fromResults: true }, back, replaceState: vi.fn() },
+    fetch: () => Promise.reject(new Error("Offline")),
+  });
+  onTestFinished(drawn.close);
+
+  // Focus the result tile before opening the card offline, as in a keyboard/click activation.
+  const tile = drawn.page
+    .all()
+    .find((node) => node.tagName === "BUTTON" && node.textContent === "Result tile")!;
+  tile.focus();
+  expect(Object.is(document.activeElement, tile)).toBe(true);
+
+  toggle(true);
+  await vi.waitFor(async () => {
+    await drawn.wait();
+    expect(drawn.page.all().some((node) => node.tagName === "DIALOG")).toBe(true);
+  });
+
+  const dialog = drawn.page.all().find((node) => node.tagName === "DIALOG")!;
+  const closeButton = drawn.page
+    .all()
+    .find((node) => node.tagName === "BUTTON" && node.textContent === "Close")!;
+  const tryAgain = drawn.page
+    .all()
+    .find((node) => node.tagName === "BUTTON" && node.textContent === "Try again")!;
+
+  // Focus moves off the trigger into the fallback dialog.
+  expect(dialog.getAttribute("open")).toBe("");
+  expect(Object.is(document.activeElement, closeButton)).toBe(true);
+
+  // Shift+Tab from first button wraps to last button; Tab from last wraps to first.
+  const key = (k: string, shiftKey = false) => {
+    const preventDefault = vi.fn();
+    (dialog.props.onKeyDown as unknown as (e: unknown) => void)({
+      key: k,
+      shiftKey,
+      preventDefault,
+    });
+    return preventDefault;
+  };
+  expect(key("Tab", true)).toHaveBeenCalledOnce();
+  expect(Object.is(document.activeElement, tryAgain)).toBe(true);
+  expect(key("Tab", false)).toHaveBeenCalledOnce();
+  expect(Object.is(document.activeElement, closeButton)).toBe(true);
+
+  // Escape dismisses once and ignores a follow-up native cancel event.
+  expect(key("Escape")).toHaveBeenCalledOnce();
+  const cancelPrevent = vi.fn();
+  (dialog.props.onCancel as unknown as (e: unknown) => void)({ preventDefault: cancelPrevent });
+  expect(cancelPrevent).toHaveBeenCalledOnce();
+  expect(back).toHaveBeenCalledOnce();
+
+  // Unmounting restores focus to the result tile behind the dialog.
+  toggle(false);
+  await drawn.wait();
+  expect(Object.is(document.activeElement, tile)).toBe(true);
+});
