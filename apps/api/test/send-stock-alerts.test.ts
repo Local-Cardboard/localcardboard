@@ -215,6 +215,21 @@ describe("a shop's file", () => {
     ]);
   });
 
+  it("does not resend an alert when its saved receipt contains invalid UTF-8", async () => {
+    record(slug, "alert", "2026-11-01T12:01:00Z");
+    await runs(0, 0);
+    const saved = readFileSync(progress());
+    const damaged = Buffer.from(saved);
+    damaged[damaged.indexOf("id-1")] = 0xff;
+    writeFileSync(progress(), damaged);
+
+    expect(await run(60)).toBe(false);
+    expect(readFileSync(progress())).toEqual(damaged);
+    writeFileSync(progress(), saved);
+    await runs(2, 2);
+    expect(notices()).toEqual([[uid, "alerting"]]);
+  });
+
   it("repeats nothing after its last records were deleted", async () => {
     record(slug, "alert", "2026-11-01T12:01:00Z");
     record(slug, "recovery", "2026-11-01T12:06:00Z");

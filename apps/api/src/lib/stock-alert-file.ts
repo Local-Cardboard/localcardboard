@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, openSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 
@@ -76,7 +76,7 @@ const stockAlertRecord = z
 type StoredRecord = z.infer<typeof stockAlertRecord>;
 
 // <slug>.sent.json, which only the sender writes.
-export const stockAlertProgress = z.object({
+const stockAlertProgress = z.object({
   // The ID of every record the receiver accepted.
   sent: z.array(z.string()).optional(),
   // The checkedAt of the last one. An older version kept only this, and still reads it if the
@@ -87,6 +87,13 @@ export const stockAlertProgress = z.object({
   legacyBasis: legacyBasis.refine(({ opening }) => opening === undefined).optional(),
 });
 export type StockAlertProgress = z.infer<typeof stockAlertProgress>;
+
+// Replacing invalid bytes can silently change an ID in either the history or a receipt.
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+export function readStockAlertProgress(path: string): StockAlertProgress {
+  return stockAlertProgress.parse(JSON.parse(utf8.decode(readFileSync(path))));
+}
 
 export interface StockAlert extends StoredRecord {
   id: string;
@@ -184,12 +191,19 @@ interface Line {
   trouble?: Trouble;
 }
 
-function readLines(history: string) {
+function readLines(history: Buffer) {
+  // Decode one line at a time so a bad record doesn't hide the ones after it.
   const lines: Line[] = [];
-  for (const [n, text] of history.split("\n").entries()) {
-    if (!text.trim()) continue;
-    const line: Line = { number: n + 1 };
+  let start = 0;
+  for (let number = 1; start < history.length; number++) {
+    const newline = history.indexOf("\n", start);
+    const end = newline < 0 ? history.length : newline;
+    const bytes = history.subarray(start, end);
+    start = end + 1;
+    const line: Line = { number };
     try {
+      const text = utf8.decode(bytes);
+      if (!text.trim()) continue;
       line.stored = stockAlertRecord.parse(JSON.parse(text));
     } catch {
       line.trouble = "invalid";
@@ -409,7 +423,7 @@ export interface StockHistory {
 // - The check goes on with every other record and then fails, unless a good record followed a line
 //   that is only damaged. The sender stops at the line. Nothing is repaired or made up.
 export function resolveStockHistory(
-  history: string,
+  history: Buffer,
   readProgress: () => StockAlertProgress | "unreadable" | undefined,
 ): StockHistory {
   const lines = readLines(history);
@@ -530,8 +544,8 @@ export function resolveStockHistory(
 }
 
 // Survives a power cut: the old file or the new one, and never the old one again once this returns.
-export function replaceFile(path: string, text: string) {
-  writeFileSync(path + ".next", text, { mode: 0o600, flush: true });
+export function replaceFile(path: string, contents: string | Buffer) {
+  writeFileSync(path + ".next", contents, { mode: 0o600, flush: true });
   renameSync(path + ".next", path);
   const directory = openSync(dirname(path), "r");
   try {

@@ -9,10 +9,10 @@ import { rows, type Db } from "@/db/query";
 import { errorMessage } from "@/lib/error-message";
 import { shopSlug } from "@/lib/shop-file";
 import {
+  readStockAlertProgress,
   replaceFile,
   resolveStockHistory,
   STOCK_ALERT_DIRECTORY,
-  stockAlertProgress,
 } from "@/lib/stock-alert-file";
 import { STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 
@@ -126,7 +126,7 @@ async function readDeliveryWithService(db: Db, source: string, window: StockChec
 function readProgress(path: string) {
   if (!existsSync(path)) return undefined;
   try {
-    return stockAlertProgress.parse(JSON.parse(readFileSync(path, "utf8")));
+    return readStockAlertProgress(path);
   } catch {
     return "unreadable";
   }
@@ -148,7 +148,7 @@ export async function checkStock(db: Db, window: StockCheck) {
     const issue = rejected ? "failed-save" : missed ? "missed" : unconfirmed ? unpublished : null;
     const status = { source, checkedAt: now, ...times, issue };
 
-    const history = existsSync(file) ? readFileSync(file, "utf8") : "";
+    const history = existsSync(file) ? readFileSync(file) : Buffer.alloc(0);
     const { closesNext, strays, lastCheckedAt, failure, basisFor, ...recorded } =
       resolveStockHistory(history, () =>
         readProgress(join(window.directory, window.slug + ".sent.json")),
@@ -193,7 +193,8 @@ export async function checkStock(db: Db, window: StockCheck) {
       }
     if (added.length > 0) {
       const lines = added.map((record) => JSON.stringify(record) + "\n").join("");
-      replaceFile(file, (/[^\n]$/.test(history) ? history + "\n" : history) + lines);
+      const separator = history.length && history.at(-1) !== 0x0a ? "\n" : "";
+      replaceFile(file, Buffer.concat([history, Buffer.from(separator + lines)]));
     }
     // Someone has to look at the file, though this check's own record is safe in it by now.
     if (failure) throw failure;
