@@ -209,11 +209,12 @@ details[open] + [data-stock-note] {
   white-space: pre-line;
 }
 
-/* Stack the thumbnail and the full image while the latter loads. */
+/* Stack the thumbnail and the full image while the latter loads.
+ * 15.25rem (244px) = 488 / 2 so grid.webp is exact native 2x Retina with 0% upscaling. */
 [data-picture] {
   display: grid;
   isolation: isolate;
-  max-width: 16rem;
+  max-width: 15.25rem;
 }
 [data-picture] > * {
   grid-area: 1 / 1;

@@ -12,14 +12,19 @@ import {
 } from "react";
 import { shownCardName } from "../components/ui/card-modal/card-link";
 import type { CardDetails, ModalPrinting, ShopContact } from "../components/ui/card-modal/context";
+import { heroImageSource } from "../components/ui/card-modal/hero-image";
 import { useModal } from "../components/ui/card-modal/load-content";
 import { SearchBar } from "../components/ui/search-bar";
-import type { CardReply } from "./card-details/load";
 import {
-  askCardDetails,
-  clearPrefetchedCardDetails,
-  takePrefetchedCardDetails,
-} from "./card-details/prefetch";
+  abortIdlePrefetches,
+  type CardDetailsParams,
+  cardDetailsPath,
+  evictCardDetails,
+  fetchCardDetails,
+  peekCardDetails,
+  storeCardDetails,
+} from "./card-details/cache";
+import type { CardReply } from "./card-details/load";
 import { request, requestAgain, useReturns } from "./request";
 
 type Mode = "live" | "mock";
@@ -101,7 +106,7 @@ function initialPrintings(initial: InitialCard | undefined, first: string | unde
 /** Maximum number of printing details kept cached while one card modal is open. */
 const MAX_FOUND = 32;
 
-/** Loads one card and whichever printing the player is on. Keeps replies only while it's open. */
+/** Loads one card and whichever printing the player is on. */
 function useCardDetails(
   card: string,
   first: string | undefined,
@@ -135,17 +140,18 @@ function useCardDetails(
   const paging = useRef(false);
   const moreStop = useRef<AbortController>(undefined);
   const asking = useRef<AbortController>(undefined);
+  const bypassCacheRef = useRef(false);
   const stepCooldown = useRef<ReturnType<typeof setTimeout>>(undefined);
   const stepDelay = useRef(0);
   /** Printings that loaded since the player last came back to the page. */
   const fresh = useRef(new Set<string>(initialDetails ? [initialDetails.printing.scryfallId] : []));
 
   const current = printing ? found.get(printing) : undefined;
-  const params = { card, mode, ...(printing && { printing }) };
+  const params: CardDetailsParams = { card, mode, ...(printing && { printing }) };
 
   /** Asks for one printing's own details, without the list. */
-  const askOne = (id: string, signal: AbortSignal) =>
-    askCardDetails({ card, mode, printing: id, size: "1" }, signal);
+  const askOne = (id: string, signal: AbortSignal, bypassCache: boolean) =>
+    fetchCardDetails({ card, mode, printing: id, size: "1" }, { signal, bypassCache });
   const keep = (details: CardDetails) => {
     const id = details.printing.scryfallId;
     setFound((old) => {
@@ -171,13 +177,13 @@ function useCardDetails(
   };
 
   const load = useEffectEvent(async (signal: AbortSignal) => {
+    const bypassCache = bypassCacheRef.current;
+    bypassCacheRef.current = false;
     // Once the list is here, another printing needs only its own details.
     const listed = printings.length > 0;
-    const prefetched =
-      !listed && attempt === 0 ? takePrefetchedCardDetails(params, signal) : undefined;
     const reply = await (listed && printing
-      ? askOne(printing, signal)
-      : (prefetched ?? askCardDetails(params, signal)));
+      ? askOne(printing, signal, bypassCache)
+      : fetchCardDetails(params, { signal, bypassCache }));
     if (signal.aborted) return;
     if (reply.status !== "found") {
       if (reply.status === "gone") {
@@ -223,11 +229,12 @@ function useCardDetails(
 
   /** Swaps in what changed while the player was away. If that can't load, the card stays as it is. */
   const refresh = useEffectEvent(async (id: string, signal: AbortSignal) => {
-    const wanted = new URLSearchParams({ card, mode, printing: id });
-    const reply = await requestAgain<CardReply>(`/card-details?${wanted}`, signal);
+    const refreshParams: CardDetailsParams = { card, mode, printing: id };
+    const reply = await requestAgain<CardReply>(cardDetailsPath(refreshParams), signal);
     if (signal.aborted || !reply || reply.status === "failed") return;
     fresh.current.add(id);
     if (reply.status === "found") {
+      storeCardDetails(refreshParams, reply);
       const { details } = reply;
       const byId = new Map(details.printings.map((p) => [p.scryfallId, p]));
       setPrintings((old) => {
@@ -242,6 +249,7 @@ function useCardDetails(
       });
       keep(details);
     } else {
+      evictCardDetails(refreshParams);
       // It's gone. Loading it again says so, and offers another.
       setLatest(undefined);
       setFound((old) => new Map([...old].filter(([one]) => one !== id)));
@@ -269,6 +277,7 @@ function useCardDetails(
   );
 
   const choose = (id: string | undefined, immediate = false) => {
+    bypassCacheRef.current = false;
     // The last request's reply could still arrive before React draws this choice, and undo it.
     asking.current?.abort();
     // Ask immediately on the first click or "Try again"; debounce only rapid consecutive steps.
@@ -296,7 +305,7 @@ function useCardDetails(
     const stop = new AbortController();
     moreStop.current = stop;
     // Leaves out the chosen printing: if an import removed it, the API would refuse the page.
-    const reply = await askCardDetails({ card, mode, cursor }, stop.signal);
+    const reply = await fetchCardDetails({ card, mode, cursor }, { signal: stop.signal });
     paging.current = false;
     if (stop.signal.aborted) {
       if (moreStop.current === stop) moreStop.current = undefined;
@@ -323,7 +332,10 @@ function useCardDetails(
     message: problem?.status === "failed" ? problem.message : undefined,
     name: problem?.status === "gone" ? problem.name : undefined,
     choose: (id: string) => choose(id),
-    retry: () => choose(printing, true),
+    retry: () => {
+      choose(printing, true);
+      bypassCacheRef.current = true;
+    },
   };
 }
 
@@ -368,7 +380,8 @@ function InitialCardHero({ details, onClose }: { details: CardDetails; onClose?:
   }, [hasClose]);
 
   const front = details.printing.images[0];
-  if (!front) return null;
+  const frontHero = front ? heroImageSource(front.urls) : undefined;
+  if (!front || !frontHero?.src) return null;
 
   const [frontFace] = details.faces;
   const cost =
@@ -436,7 +449,8 @@ function InitialCardHero({ details, onClose }: { details: CardDetails; onClose?:
             )}
             <span data-picture="">
               <img
-                src={front.urls.display}
+                src={frontHero.src}
+                srcSet={frontHero.srcSet}
                 fetchPriority="high"
                 alt={front.name}
                 draggable={false}
@@ -593,9 +607,18 @@ function Opened({
     (initialCard.printing === first || (initialSelected !== undefined && first === initialSelected))
       ? initialCard
       : undefined;
+  // Read the short-lived client cache synchronously so settled hovers and re-opens paint at once.
+  const [cachedInitial] = useState<InitialCard | undefined>(() => {
+    if (matchingInitial) return undefined;
+    const hit = peekCardDetails({ card, mode, printing: first });
+    return hit ? { card, printing: first, mode, reply: hit } : undefined;
+  });
   const initialDetails =
     matchingInitial?.reply.status === "found" ? matchingInitial.reply.details : undefined;
-  const hasSsrHero = Boolean(initialDetails?.printing.images[0]?.urls.display);
+  const initialHero = initialDetails?.printing.images[0]
+    ? heroImageSource(initialDetails.printing.images[0].urls)
+    : undefined;
+  const hasSsrHero = Boolean(initialHero?.src);
   const {
     Modal,
     failed: modalFailed,
@@ -603,7 +626,13 @@ function Opened({
     retry: retryModal,
   } = useModal({ hydrated, waitForContent: hasSsrHero });
   const returns = useReturns();
-  const { choose, retry, ...shown } = useCardDetails(card, first, mode, returns, matchingInitial);
+  const { choose, retry, ...shown } = useCardDetails(
+    card,
+    first,
+    mode,
+    returns,
+    matchingInitial ?? cachedInitial,
+  );
   /** The result tile that opened this card, if one did. */
   const [tile] = useState<{ printing?: string; picture?: string }>(() => ({
     printing: first,
@@ -686,9 +715,16 @@ function Opened({
     if (hasSsrHero && initialDetails) {
       return <InitialCardHero details={initialDetails} onClose={close} />;
     }
-    const preloadPicture = shown.details?.printing.images[0]?.urls.display;
-    return preloadPicture ? (
-      <link rel="preload" as="image" href={preloadPicture} fetchPriority="high" />
+    const preloadUrls = shown.details?.printing.images[0]?.urls;
+    const preloadHero = preloadUrls ? heroImageSource(preloadUrls) : undefined;
+    return preloadHero?.src ? (
+      <link
+        rel="preload"
+        as="image"
+        href={preloadHero.srcSet ? undefined : preloadHero.src}
+        imageSrcSet={preloadHero.srcSet}
+        fetchPriority="high"
+      />
     ) : null;
   }
 
@@ -728,11 +764,13 @@ export function OpenCard({
   }, []);
   // Once the initial card closes, never reuse its SSR snapshot if the player opens it again later.
   const [freshInitial, setFreshInitial] = useState(true);
+  const hadCard = useRef(Boolean(card));
   useEffect(() => {
     if (!card) {
-      clearPrefetchedCardDetails();
+      if (hadCard.current) abortIdlePrefetches();
       if (freshInitial) setFreshInitial(false);
     }
+    hadCard.current = Boolean(card);
   }, [card, freshInitial]);
   if (!searchParams) {
     return initialCard?.reply.status === "found" ? (

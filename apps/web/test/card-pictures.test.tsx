@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
@@ -35,6 +36,7 @@ const pictures = (page: Page) =>
       ({ props }) =>
         props as unknown as {
           src: string;
+          srcSet?: string;
           hidden?: boolean;
           "data-fallback"?: boolean;
           fetchPriority?: string;
@@ -42,16 +44,17 @@ const pictures = (page: Page) =>
     )
     .map((props) => ({ ...props, name: props.src.replace("https://img.test/", "") }));
 const names = (page: Page) => pictures(page).map(({ name }) => name);
-const large = (page: Page) => pictures(page).find(({ name }) => name.startsWith("display/"))!;
+/** The main front-face hero image (distinguished from tile/thumb fallbacks by fetchPriority). */
+const hero = (page: Page) => pictures(page).find(({ fetchPriority }) => fetchPriority === "high")!;
 /** Presses the button that shows the card's other side. */
 const turn = async (page: Page) => {
   const button = page.page.all().find(({ textContent }) => textContent === "Turn over")!;
   button.props.onClick!();
   await page.wait();
 };
-/** The large picture arrives and is ready to draw. */
+/** The hero picture arrives and is ready to draw. */
 const arrive = async (page: Page) => {
-  large(page).onLoad({ currentTarget: { decode: () => Promise.resolve() } });
+  hero(page).onLoad({ currentTarget: { decode: () => Promise.resolve() } });
   await page.wait();
 };
 
@@ -148,7 +151,7 @@ it("prefers the tile's chosen currentSrc over its fallback src when opening the 
 
 it("omits picture for an incomplete responsive tile before currentSrc resolves, but keeps src for a plain tile", async () => {
   const tapWithState = async (
-    card: { image: string; thumb?: string },
+    cardProp: { image: string; thumb?: string },
     imgProps: {
       complete: boolean;
       naturalWidth: number;
@@ -165,7 +168,7 @@ it("omits picture for an incomplete responsive tile before currentSrc resolves, 
             cardKey: "bolt",
             name: "Bolt",
             printing: { id: "a", label: "SET #1" },
-            ...card,
+            ...cardProp,
             prices: [],
           },
         ],
@@ -241,6 +244,48 @@ it("shows that image while the card loads", async () => {
   expect(loading()).toContain('role="status">Loading card…');
 });
 
+it("sizes [data-picture] to exact 2x Retina for 488px grid images and emits 2x/3x srcSet on front and back", async () => {
+  const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  const match = /\[data-picture\]\s*\{[^}]*max-width:\s*([\d.]+)rem/.exec(css);
+  expect(match).not.toBeNull();
+  const cssPx = Number(match![1]) * 16;
+  // Exact 2.00x Retina native resolution with 0% upscaling for 488x680 grid.webp.
+  expect(cssPx).toBe(244);
+  expect(cssPx * 2).toBe(488);
+
+  const images = ["front", "back"].map((id, face) => ({ face, name: id, urls: urls(id) }));
+  const page = await opened(null);
+  page.asked[0]!.answer(found("a", ["a"], { images }));
+  await page.wait();
+
+  const front = hero(page);
+  expect(front.src).toBe(urls("front").grid);
+  expect(front.srcSet).toBe(`${urls("front").grid} 2x, ${urls("front").display} 3x`);
+
+  await arrive(page);
+  const back = pictures(page).find(({ name }) => name === "grid/back")!;
+  expect(back.src).toBe(urls("back").grid);
+  expect(back.srcSet).toBe(`${urls("back").grid} 2x, ${urls("back").display} 3x`);
+});
+
+it("falls back cleanly to display without srcSet when urls.grid is absent", async () => {
+  const missingGrid = {
+    thumb: "https://img.test/thumb/a",
+    grid: "",
+    display: "https://img.test/display/a",
+  };
+  const page = await opened({ fromResults: true, picture: "https://img.test/tile/a" });
+  page.asked[0]!.answer(
+    found("a", ["a"], { images: [{ face: 0, name: "Bolt", urls: missingGrid }] }),
+  );
+  await page.wait();
+  expect(names(page)).toEqual(["tile/a", "display/a"]);
+  expect(hero(page).src).toBe("https://img.test/display/a");
+  expect(hero(page).srcSet).toBeUndefined();
+  await arrive(page);
+  expect(names(page)).toEqual(["display/a"]);
+});
+
 it.each([true, false])(
   "keeps the next printing visible after turning over (thumbnail: %s)",
   async (hasThumb) => {
@@ -282,26 +327,90 @@ it.each([true, false])(
   },
 );
 
-it("keeps that image under the large one until that can be drawn, for its own printing only", async () => {
+it("avoids stacking duplicate grid images on 2x, keeps distinct 1x tile picture until drawn, and drops it on printing change", async () => {
+  // On 2x DPR, tile passed grid/a which equals hero grid/a -> no duplicate grid <img>.
   const page = await opened({ fromResults: true, picture: urls("a").grid });
   expect(page.shown().picture).toBe(urls("a").grid);
   page.asked[0]!.answer(card("a", ["a", "b"]));
   await page.wait();
-  expect(names(page)).toEqual(["grid/a", "display/a"]);
-  await arrive(page);
-  expect(names(page)).toEqual(["display/a"]);
+  expect(names(page)).toEqual(["grid/a"]);
+  expect(hero(page).srcSet).toBe(`${urls("a").grid} 2x, ${urls("a").display} 3x`);
 
   page.shown().onPrintingChange("b");
   await page.wait(80);
   expect(page.shown().picture).toBeUndefined();
   page.asked[1]!.answer(card("b", ["b"]));
   await page.wait(200);
-  expect(names(page)).toEqual(["display/b"]);
+  expect(names(page)).toEqual(["grid/b"]);
   // Going back and forward opens b from this entry.
   expect(page.history.state).toEqual({ fromResults: true });
 });
 
-it("keeps a printing-picker thumbnail under the large image until it decodes, then removes it", async () => {
+it("keeps a distinct 1x tile thumbnail under the 2x grid hero until drawn", async () => {
+  // On 1x DPR, ResultTile passed thumb/a (distinct from hero grid/a) -> stays under hero until drawn.
+  const oneX = await opened({ fromResults: true, picture: urls("a").thumb });
+  oneX.asked[0]!.answer(card("a", ["a"]));
+  await oneX.wait();
+  expect(names(oneX)).toEqual(["thumb/a", "grid/a"]);
+  await arrive(oneX);
+  expect(names(oneX)).toEqual(["grid/a"]);
+});
+
+it("keeps the tile grid image under the 3x display hero until drawn, and covers a broken hero", async () => {
+  const page = await opened({ fromResults: true, picture: urls("a").grid });
+  vi.stubGlobal("devicePixelRatio", 3);
+  const images = ["a", "back"].map((id, face) => ({ face, name: "Bolt", urls: urls(id) }));
+  page.asked[0]!.answer(found("a", ["a"], { images }));
+  await page.wait();
+  // On 3x DPR, tile grid/a sits beneath the hero until display/a draws (without fetching thumb/a).
+  expect(names(page)).toEqual(["grid/a", "grid/a"]);
+
+  const raised = () =>
+    pictures(page)
+      .filter((picture) => picture["data-fallback"])
+      .map(({ name }) => name);
+  expect(raised()).toEqual([]);
+  hero(page).onError();
+  await page.wait();
+  expect(raised()).toEqual(["grid/a"]);
+  // A failed front and its fallback pictures must all disappear on the back.
+  await turn(page);
+  expect(
+    pictures(page)
+      .filter((p) => !p.hidden)
+      .map((p) => p.name),
+  ).toEqual(["grid/back"]);
+  expect(raised()).toEqual([]);
+  await turn(page);
+  expect(raised()).toEqual(["grid/a"]);
+  await arrive(page);
+  expect(raised()).toEqual([]);
+  expect(names(page)).toEqual(["grid/a", "grid/back"]);
+});
+
+it("marks an already-complete cached hero drawn immediately in useLayoutEffect", async () => {
+  const page = await opened({ fromResults: true, picture: urls("front").grid });
+  const createEl = document.createElement.bind(document);
+  // Simulate browser cache hit: newly created hero <img> is already complete with naturalWidth 488.
+  vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+    const el = createEl(tag);
+    if (tag.toLowerCase() === "img") {
+      Object.assign(el, { complete: true, naturalWidth: 488 });
+    }
+    return el;
+  });
+  const images = ["front", "back"].map((id, face) => ({ face, name: id, urls: urls(id) }));
+  page.asked[0]!.answer(found("a", ["a"], { images }));
+  await page.wait();
+  // Because front was immediately marked drawn in useLayoutEffect, back mounts at low priority
+  // without waiting for onLoad.
+  expect(pictures(page).map(({ name, fetchPriority }) => [name, fetchPriority])).toEqual([
+    ["grid/front", "high"],
+    ["grid/back", "low"],
+  ]);
+});
+
+it("keeps a printing-picker thumbnail under the hero image until it decodes, then removes it", async () => {
   const page = await opened(null);
   const first = card("a", ["a", "b"]);
   first.details.printings[1]!.thumbnail = urls("b").thumb;
@@ -314,19 +423,19 @@ it("keeps a printing-picker thumbnail under the large image until it decodes, th
   expect(names(page)).toEqual(["thumb/b"]);
   page.asked[1]!.answer(card("b", ["b"]));
   await page.wait();
-  expect(names(page)).toEqual(["thumb/b", "display/b"]);
+  expect(names(page)).toEqual(["thumb/b", "grid/b"]);
   await arrive(page);
-  expect(names(page)).toEqual(["display/b"]);
+  expect(names(page)).toEqual(["grid/b"]);
 });
 
 it("shows no other image for a card opened from a link", async () => {
   const page = await opened(null);
   page.asked[0]!.answer(card("a", ["a"]));
   await page.wait();
-  expect(names(page)).toEqual(["display/a"]);
+  expect(names(page)).toEqual(["grid/a"]);
 });
 
-it("covers a broken large picture with the good ones, until it loads after all", async () => {
+it("covers a broken hero with the thumbnail on 2x, until it loads after all", async () => {
   const page = await opened({ fromResults: true, picture: urls("a").grid });
   const images = ["a", "back"].map((id, face) => ({ face, name: "Bolt", urls: urls(id) }));
   page.asked[0]!.answer(found("a", ["a"], { images }));
@@ -336,40 +445,39 @@ it("covers a broken large picture with the good ones, until it loads after all",
       .filter((picture) => picture["data-fallback"])
       .map(({ name }) => name);
   expect(raised()).toEqual([]);
-  large(page).onError();
+  hero(page).onError();
   await page.wait();
-  expect(raised()).toEqual(["grid/a"]);
-  // A failed front and its fallback pictures must all disappear on the back.
+  expect(raised()).toEqual(["thumb/a"]);
   await turn(page);
   expect(
     pictures(page)
       .filter((p) => !p.hidden)
       .map((p) => p.name),
-  ).toEqual(["display/back"]);
+  ).toEqual(["grid/back"]);
   expect(raised()).toEqual([]);
   await turn(page);
-  expect(raised()).toEqual(["grid/a"]);
+  expect(raised()).toEqual(["thumb/a"]);
   await arrive(page);
   expect(raised()).toEqual([]);
 });
 
-it("unmounts a broken thumbnail fallback so it never covers the display image's alt text", async () => {
+it("unmounts a broken thumbnail fallback so it never covers the hero image's alt text", async () => {
   const page = await opened(null);
   page.asked[0]!.answer(card("a", ["a"]));
   await page.wait();
-  expect(names(page)).toEqual(["display/a"]);
+  expect(names(page)).toEqual(["grid/a"]);
 
-  // Display fails -> tries thumbnail fallback.
-  large(page).onError();
+  // Hero fails -> tries thumbnail fallback.
+  hero(page).onError();
   await page.wait();
-  expect(names(page)).toEqual(["thumb/a", "display/a"]);
+  expect(names(page)).toEqual(["thumb/a", "grid/a"]);
   const thumb = pictures(page).find(({ name }) => name === "thumb/a")!;
   expect(thumb["data-fallback"]).toBe(true);
 
   // Thumbnail also fails (e.g. dropped connection / 503) -> removes broken overlay.
   thumb.onError();
   await page.wait();
-  expect(names(page)).toEqual(["display/a"]);
+  expect(names(page)).toEqual(["grid/a"]);
 });
 
 it("ignores a stale decode completion after switching to another printing", async () => {
@@ -380,7 +488,7 @@ it("ignores a stale decode completion after switching to another printing", asyn
   await page.wait();
 
   let resolveStaleDecode!: () => void;
-  large(page).onLoad({
+  hero(page).onLoad({
     currentTarget: {
       decode: () =>
         new Promise<void>((resolve) => {
@@ -394,22 +502,22 @@ it("ignores a stale decode completion after switching to another printing", asyn
   await page.wait();
   page.asked[1]!.answer(card("b", ["b"]));
   await page.wait();
-  expect(names(page)).toEqual(["thumb/b", "display/b"]);
+  expect(names(page)).toEqual(["thumb/b", "grid/b"]);
 
   // Stale decode for a resolves now: b's preview thumbnail must stay until b itself decodes.
   resolveStaleDecode();
   await page.wait();
-  expect(names(page)).toEqual(["thumb/b", "display/b"]);
+  expect(names(page)).toEqual(["thumb/b", "grid/b"]);
 });
 
 it("ignores a stale decode from an earlier visit after rapid A -> B -> A switching", async () => {
-  const page = await opened({ fromResults: true, picture: urls("a").grid });
+  const page = await opened({ fromResults: true, picture: urls("a").thumb });
   page.asked[0]!.answer(card("a", ["a", "b"]));
   await page.wait();
-  expect(names(page)).toEqual(["grid/a", "display/a"]);
+  expect(names(page)).toEqual(["thumb/a", "grid/a"]);
 
   let resolveVisit1!: () => void;
-  large(page).onLoad({
+  hero(page).onLoad({
     currentTarget: {
       decode: () =>
         new Promise<void>((resolve) => {
@@ -426,16 +534,16 @@ it("ignores a stale decode from an earlier visit after rapid A -> B -> A switchi
 
   page.shown().onPrintingChange("a");
   await page.wait();
-  expect(names(page)).toEqual(["grid/a", "display/a"]);
+  expect(names(page)).toEqual(["thumb/a", "grid/a"]);
 
   // Resolving visit #1's stale decode must not prematurely mark visit #2 drawn.
   resolveVisit1();
   await page.wait();
-  expect(names(page)).toEqual(["grid/a", "display/a"]);
+  expect(names(page)).toEqual(["thumb/a", "grid/a"]);
 
-  // Visit #2's own decode marks it drawn and removes the grid image cleanly.
+  // Visit #2's own decode marks it drawn and removes the tile image cleanly.
   await arrive(page);
-  expect(names(page)).toEqual(["display/a"]);
+  expect(names(page)).toEqual(["grid/a"]);
 });
 
 it("handles failed front + failed thumb + DFC flip cleanly without retrying the broken thumb", async () => {
@@ -444,15 +552,15 @@ it("handles failed front + failed thumb + DFC flip cleanly without retrying the 
   page.asked[0]!.answer(found("a", ["a"], { images }));
   await page.wait();
 
-  large(page).onError();
+  hero(page).onError();
   await page.wait();
-  expect(names(page)).toEqual(["thumb/front", "display/front"]);
+  expect(names(page)).toEqual(["thumb/front", "grid/front"]);
 
   pictures(page)
     .find(({ name }) => name === "thumb/front")!
     .onError();
   await page.wait();
-  expect(names(page)).toEqual(["display/front"]);
+  expect(names(page)).toEqual(["grid/front"]);
 
   // Flip to back face and back to front: back renders cleanly and broken thumb stays unmounted.
   await turn(page);
@@ -460,10 +568,10 @@ it("handles failed front + failed thumb + DFC flip cleanly without retrying the 
     pictures(page)
       .filter((p) => !p.hidden)
       .map((p) => p.name),
-  ).toEqual(["display/back"]);
+  ).toEqual(["grid/back"]);
 
   await turn(page);
-  expect(names(page)).toEqual(["display/front"]);
+  expect(names(page)).toEqual(["grid/front"]);
 });
 
 it("does not retry a printing-picker thumbnail that already failed before details arrived", async () => {
@@ -487,7 +595,7 @@ it("does not retry a printing-picker thumbnail that already failed before detail
   // When printing b's details arrive with the exact same thumb URL, do not remount it.
   page.asked[1]!.answer(card("b", ["b"]));
   await page.wait();
-  expect(names(page)).toEqual(["display/b"]);
+  expect(names(page)).toEqual(["grid/b"]);
 });
 
 it("prioritizes the front card image and holds off on the back face until it draws or turns over", async () => {
@@ -499,21 +607,21 @@ it("prioritizes the front card image and holds off on the back face until it dra
   const priorities = () => pictures(page).map(({ name, fetchPriority }) => [name, fetchPriority]);
 
   // Front loads with high priority; back does not compete before front draws or the player turns it.
-  expect(priorities()).toEqual([["display/front", "high"]]);
+  expect(priorities()).toEqual([["grid/front", "high"]]);
 
   // Turning over before front finishes mounts the back immediately with high priority.
   await turn(page);
   expect(priorities()).toEqual([
-    ["display/front", "high"],
-    ["display/back", "high"],
+    ["grid/front", "high"],
+    ["grid/back", "high"],
   ]);
 
   // Turning back before front draws hides the back again; once front draws, back loads at low priority.
   await turn(page);
-  expect(names(page)).toEqual(["display/front"]);
+  expect(names(page)).toEqual(["grid/front"]);
   await arrive(page);
   expect(priorities()).toEqual([
-    ["display/front", "high"],
-    ["display/back", "low"],
+    ["grid/front", "high"],
+    ["grid/back", "low"],
   ]);
 });
