@@ -101,7 +101,9 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
             rows(blocker, sql`SELECT 1 WHERE pg_backend_pid() = ANY(pg_blocking_pids(${pid}))`),
           )
           .toHaveLength(1);
-        const pending = Promise.allSettled([running, rows(db, sql`SELECT 1`)]);
+        // Queue the next read here, not inside pg. Try it even if the lock request fails.
+        const read = () => rows(db, sql`SELECT 1`);
+        const pending = Promise.allSettled([running, running.then(read, read)]);
         await stopBackend(blocker, pid);
         expect((await pending).map((query) => query.status)).toEqual(["rejected", "rejected"]);
       });

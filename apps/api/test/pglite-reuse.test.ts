@@ -1,6 +1,4 @@
 import { existsSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
-import os from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +17,6 @@ import { temporaryFolder } from "./temporary-folder";
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  syncBuiltinESMExports();
 });
 
 const GIB = 1024 ** 3;
@@ -32,9 +29,11 @@ describe("PGlite worker budget", () => {
       [4, 4],
       [8, 4],
     ] as const) {
-      vi.spyOn(os, "availableParallelism").mockReturnValue(cpus);
-      syncBuiltinESMExports();
-      const { limit } = await workerBudgetFor({ kind: "pglite" }, { VITEST: "true" });
+      const { limit } = await workerBudgetFor(
+        { kind: "pglite" },
+        { VITEST: "true" },
+        { cpus, memoryBytes: 16 * GIB },
+      );
       expect(limit, `${cpus} CPUs`).toBe(expected);
     }
   });
@@ -66,13 +65,16 @@ describe("PGlite worker budget", () => {
     expect(cgroupMemoryLimitBytes(() => "0::/\n")).toBeUndefined();
 
     // LCB_PGLITE_WORKERS overrides the memory heuristic within CPU and MAX_WORKERS bounds.
-    vi.spyOn(os, "availableParallelism").mockReturnValue(8);
-    vi.spyOn(os, "totalmem").mockReturnValue(5 * GIB);
-    syncBuiltinESMExports();
-    expect((await workerBudgetFor({ kind: "pglite" }, { VITEST: "true" })).limit).toBe(2);
+    const machine = { cpus: 8, memoryBytes: 5 * GIB };
+    expect((await workerBudgetFor({ kind: "pglite" }, { VITEST: "true" }, machine)).limit).toBe(2);
     expect(
-      (await workerBudgetFor({ kind: "pglite" }, { VITEST: "true", LCB_PGLITE_WORKERS: "3" }))
-        .limit,
+      (
+        await workerBudgetFor(
+          { kind: "pglite" },
+          { VITEST: "true", LCB_PGLITE_WORKERS: "3" },
+          machine,
+        )
+      ).limit,
     ).toBe(3);
   });
 });

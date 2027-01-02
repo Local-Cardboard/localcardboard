@@ -151,7 +151,7 @@ describe.runIf(hasRealPostgres)("an import whose connection dies", () => {
       saves: fc.integer({ min: 1, max: 3 }),
       // Where it dies: at one of the points before, between and after its statements.
       dies: fc.nat(40),
-      // What was sent when it dies: a statement still running, others waiting behind it.
+      // A running statement (or COPY) and writes waiting for their turn on that session.
       running: fc.boolean(),
       waiting: fc.nat(3),
       newerFirst: fc.boolean(),
@@ -172,21 +172,35 @@ describe.runIf(hasRealPostgres)("an import whose connection dies", () => {
         const statement = (db: Db, step: string) =>
           db.execute(sql`INSERT INTO properties_statement VALUES (${step}, pg_backend_pid())`);
 
-        const reach = async (db: Db, phase: string) => {
-          if (point++ !== plan.dies % points) return;
-          phases.add(phase);
-          const sent = Promise.allSettled([
-            ...(running ? [db.execute(sql`SELECT pg_sleep(20)`)] : []),
-            ...Array.from({ length: waiting }, () => statement(db, "waiting")),
-          ]);
+        // Queue writes outside pg. Even after a failure, try every remaining write
+        // on the original handle so a reconnect that replays them is still observable.
+        const send = async (db: Db, sleep: boolean) => {
+          if (sleep) await Promise.allSettled([db.execute(sql`SELECT pg_sleep(20)`)]);
+          for (let i = 0; i < waiting; i++) {
+            await Promise.allSettled([statement(db, "waiting")]);
+          }
+        };
+        const finish = async (db: Db) => {
+          const [late] = await Promise.allSettled([statement(db, "late")]);
+          lateStatement = late.status;
+          if (plan.newerFirst) await runImport(database.db, newer);
+        };
+        const disconnect = async () => {
           await database.rows(sql`SELECT pg_terminate_backend(${pid})`);
           // Given a time to wait, Postgres would look only every 100 ms.
           const alive = sql`SELECT FROM pg_stat_activity WHERE pid = ${pid}`;
           while ((await database.rows(alive)).length > 0);
-          await sent;
-          const [late] = await Promise.allSettled([statement(db, "late")]);
-          lateStatement = late!.status;
-          if (plan.newerFirst) await runImport(database.db, newer);
+        };
+        let cutCopy: Promise<void> | undefined;
+        const reach = async (db: Db, phase: string) => {
+          if (point++ !== plan.dies % points) return;
+          phases.add(phase);
+          if (phase === "copy") {
+            cutCopy = disconnect();
+            return cutCopy;
+          }
+          await Promise.all([send(db, running), disconnect()]);
+          await finish(db);
         };
         async function* staged() {
           for (let i = 0; i < lines; i++) {
@@ -216,7 +230,16 @@ describe.runIf(hasRealPostgres)("an import whose connection dies", () => {
               await statement(session, "read");
             }
             await reach(session, "read");
-            await stage(staging.lines, staged());
+            try {
+              await stage(staging.lines, staged());
+            } finally {
+              // The generator cannot wait for the COPY that consumes it.
+              if (cutCopy) {
+                await cutCopy;
+                await send(session, false);
+                await finish(session);
+              }
+            }
             await reach(session, "read");
           },
           save: async (tx) => {

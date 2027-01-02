@@ -80,6 +80,9 @@ function brokenLaws(play: Posts, over: boolean, { together, single }: Kinds): st
     const stopped = reply?.refusal === "aborted" || reply?.refusal === "left";
     if (stopped && !post.left && !post.cutOff)
       broken.push("a connected player was told the check stopped");
+    // The line can answer busy before reading the body. A stopped upload means the player left.
+    if (post.cutOff && reply?.refusal === "aborted")
+      broken.push("a cut-off upload was reported as aborted instead of left");
     if (together && reply?.refusal === "already-submitted" && !startedOrClosed(play, post))
       broken.push("an ID was refused though nothing started under it");
     if (reply?.repeat && post.id !== undefined && !play.recorded.has(post.id))
