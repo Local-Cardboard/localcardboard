@@ -9,13 +9,28 @@ import { draw } from "./tiny-browser";
 // Base UI's own popover needs a real page. This one only shows its content while it's open.
 vi.mock("@base-ui/react/popover", async () => {
   const { createContext, createElement, use } = await import("react");
-  const Open = createContext(false);
-  type Props = { children: ReactNode };
-  const Root = ({ open, children }: Props & { open: boolean }) => (
-    <Open value={open}>{children}</Open>
+  const PopoverState = createContext<{ open: boolean; onOpenChange?: (next: boolean) => void }>({
+    open: false,
+  });
+  type Props = { children: ReactNode; onClick?: () => void };
+  const Root = ({
+    open,
+    onOpenChange,
+    children,
+  }: Props & { open: boolean; onOpenChange?: (next: boolean) => void }) => (
+    <PopoverState value={{ open, onOpenChange }}>{children}</PopoverState>
   );
-  const Trigger = (props: Props) => createElement("button", props);
-  const Portal = ({ children }: Props) => use(Open) && children;
+  const Trigger = (props: Props) => {
+    const { open, onOpenChange } = use(PopoverState);
+    return createElement("button", {
+      ...props,
+      onClick: () => {
+        props.onClick?.();
+        onOpenChange?.(!open);
+      },
+    });
+  };
+  const Portal = ({ children }: Props) => use(PopoverState).open && children;
   const Plain = ({ children }: Props) => children;
   return { Popover: { Root, Trigger, Portal, Positioner: Plain, Popup: Plain } };
 });
@@ -77,6 +92,10 @@ async function mount(
       control()!.props.onPointerEnter!();
       await drawn.wait();
     },
+    open: async () => {
+      control()!.props.onClick!();
+      await drawn.wait();
+    },
   };
 }
 
@@ -135,17 +154,18 @@ it("finds a printing by any mix of its set, code, number, year and language", ()
 });
 
 it("moves by picture and by row, across short rows and sections", () => {
-  // Five in the first section, over a second one that starts lower: 0 1 2 / 3 4 / 5 6 7.
-  const spots = [0, 1, 2, 3, 4, 5, 6, 7].map((at) => {
-    const [row, column] = at < 5 ? [Math.floor(at / 3), at % 3] : [2.4, at - 5];
-    return { top: row * 100 + (column % 2) * 0.4, left: column * 70 };
-  });
-  const from = (at: number, key: string) => stepTo(spots, at, `Arrow${key}`);
+  // Five in the first section, over a second one of three: 0 1 2 / 3 4 / 5 6 7.
+  const from = (at: number, key: string) => stepTo([5, 3], 3, at, `Arrow${key}`);
   expect([from(0, "Right"), from(2, "Right"), from(3, "Left")]).toEqual([1, 3, 2]);
   expect([from(1, "Down"), from(2, "Down"), from(4, "Down")]).toEqual([4, 4, 6]);
   expect([from(7, "Up"), from(5, "Up"), from(4, "Up")]).toEqual([4, 3, 1]);
   expect([from(0, "Up"), from(0, "Left"), from(7, "Down"), from(7, "Right")]).toEqual([0, 0, 7, 7]);
-  expect(stepTo([], 0, "ArrowDown")).toBe(0);
+  expect(stepTo([], 3, 0, "ArrowDown")).toBe(0);
+  // Single-column narrow screens step linearly on Up/Down across section boundaries too.
+  expect([stepTo([2, 2], 1, 1, "ArrowDown"), stepTo([2, 2], 1, 2, "ArrowUp")]).toEqual([2, 1]);
+  // Stepping down from a wide row into a narrower next section clamps to the last item in that row.
+  expect(stepTo([5, 2], 5, 4, "ArrowDown")).toBe(6);
+  expect(stepTo([5, 2], 5, 6, "ArrowUp")).toBe(1);
 });
 
 type Mounted = Awaited<ReturnType<typeof mount>>;
@@ -207,4 +227,146 @@ it("shows a card's only printing without a control", async () => {
   const view = await mount([printing("a", { shopCount: 1 })]);
   expect(view.control()).toBeUndefined();
   expect(view.page.textContent).toBe("Alpha LEA a");
+});
+
+it("gives set symbols explicit width and height to prevent layout shift", async () => {
+  const view = await mount([
+    printing("a", { setSymbol: "/api/set-symbols/lea.svg", shopCount: 1 }),
+  ]);
+  const symbol = view.page.all().find(({ tagName }) => tagName === "IMG");
+  expect(symbol?.getAttribute("width")).toBe("16");
+  expect(symbol?.getAttribute("height")).toBe("16");
+});
+
+it("caches pre-folded search keys across keystrokes without re-normalizing every printing", () => {
+  const list = [
+    printing("1", { setName: "Pokémon Drop", setCode: "sld" }),
+    printing("2", { setName: "Foundations", setCode: "fdn" }),
+  ];
+  const normalize = vi.spyOn(String.prototype, "normalize");
+  onTestFinished(() => normalize.mockRestore());
+
+  expect(search(list, "pokemon").map((p) => p.scryfallId)).toEqual(["1"]);
+  const firstCalls = normalize.mock.calls.length;
+  // Pure ASCII printings skip normalize("NFD") altogether; non-ASCII normalizes once and caches.
+  expect(firstCalls).toBe(1);
+
+  expect(search(list, "poke").map((p) => p.scryfallId)).toEqual(["1"]);
+  expect(search(list, "fdn").map((p) => p.scryfallId)).toEqual(["2"]);
+  // Subsequent ASCII queries hit the WeakMap cache without any extra normalize() calls.
+  expect(normalize.mock.calls.length).toBe(firstCalls);
+});
+
+it("virtualizes an 881-printing grid and supports scroll, arrow keys, filtering, and clear", async () => {
+  const list = Array.from({ length: 881 }, (_, at) =>
+    printing(`p-${at + 1}`, {
+      shopCount: at < 509 ? 1 : 0,
+      setName: at === 799 ? "Beta Special" : "Alpha",
+      thumbnail: `https://img.test/thumb/p-${at + 1}.webp`,
+    }),
+  );
+  const view = await mount(list);
+  await view.open();
+
+  const listbox = () => view.page.all().find((one) => one.getAttribute("role") === "listbox")!;
+  const input = () => view.page.all().find(({ tagName }) => tagName === "INPUT")!;
+  const options = () => view.page.all().filter((one) => one.getAttribute("role") === "option");
+  const thumbImgs = () =>
+    listbox()
+      .all()
+      .filter(({ tagName }) => tagName === "IMG");
+
+  // Only the visible window + overscan mounts, far below 881.
+  expect(options().length).toBeGreaterThan(0);
+  expect(options().length).toBeLessThan(60);
+  expect(thumbImgs().length).toBe(options().length);
+  expect(options()[0]!.getAttribute("aria-setsize")).toBe("881");
+  expect(options()[0]!.getAttribute("aria-posinset")).toBe("1");
+
+  // Arrow keys step cleanly without measuring DOM rects and keep aria-activedescendant mounted.
+  const firstActive = input().getAttribute("aria-activedescendant");
+  const key = async (name: string) => {
+    const event = {
+      key: name,
+      nativeEvent: { isComposing: false },
+      target: input(),
+      currentTarget: input(),
+      preventDefault: vi.fn(),
+    };
+    (input().props.onKeyDown as unknown as (e: typeof event) => void)(event);
+    await view.wait();
+    return event.preventDefault.mock.calls.length > 0;
+  };
+  expect(await key("ArrowDown")).toBe(true);
+  const afterDown = input().getAttribute("aria-activedescendant");
+  expect(afterDown).toBeTruthy();
+  expect(afterDown).not.toBe(firstActive);
+  expect(options().some((one) => one.getAttribute("id") === afterDown)).toBe(true);
+
+  expect(await key("ArrowRight")).toBe(true);
+  const afterRight = input().getAttribute("aria-activedescendant");
+  expect(afterRight).not.toBe(afterDown);
+  expect(options().some((one) => one.getAttribute("id") === afterRight)).toBe(true);
+
+  // Scrolling deep into "None reported" shifts the virtual window while keeping DOM bounded.
+  listbox().scrollTop = 600 * 152;
+  listbox().props.onScroll!();
+  await view.wait();
+  expect(options().length).toBeGreaterThan(0);
+  expect(options().length).toBeLessThan(60);
+  expect(Number(options()[0]!.getAttribute("aria-posinset"))).toBeGreaterThan(500);
+
+  // Filtering finds the distant item and resets scroll; clearing stays bounded instead of mounting 881.
+  const setSearch = async (value: string) => {
+    (input().props.onChange as unknown as (e: { target: { value: string } }) => void)({
+      target: { value },
+    });
+    await view.wait();
+  };
+  await setSearch("beta special");
+  expect(options().map((one) => one.getAttribute("aria-label"))).toEqual([
+    "Beta Special, number p-800, 1993 · None reported",
+  ]);
+  expect(listbox().scrollTop).toBe(0);
+
+  await setSearch("");
+  expect(options().length).toBeGreaterThan(0);
+  expect(options().length).toBeLessThan(60);
+});
+
+it("preserves scroll position in None reported when late-arriving in-stock printings push it down", async () => {
+  const inStock = (n: number, start = 1) =>
+    Array.from({ length: n }, (_, i) => printing(`s-${start + i}`, { shopCount: 2 }));
+  const unstocked = (n: number) =>
+    Array.from({ length: n }, (_, i) => printing(`u-${i + 1}`, { shopCount: 0 }));
+
+  const firstPage = [...inStock(20, 1), ...unstocked(40)];
+  const view = await mount(firstPage, { more: true });
+  await view.open();
+
+  const listbox = () => view.page.all().find((one) => one.getAttribute("role") === "listbox")!;
+  // While more pages are still loading, aria-setsize reports -1 (unknown total) per WAI-ARIA.
+  const firstOption = view.page.all().find((one) => one.getAttribute("role") === "option")!;
+  expect(firstOption.getAttribute("aria-setsize")).toBe("-1");
+  // In tiny-browser, clientWidth=100 -> 1 column, headingHeight=40, rowHeight=152.
+  // "None reported" starts at 40 + 20 * 152 = 3080. Scroll into it at 3200.
+  listbox().scrollTop = 3200;
+  listbox().props.onScroll!();
+  await view.wait();
+  const beforeTop = listbox().scrollTop;
+  expect(beforeTop).toBe(3200);
+
+  // Page 2 brings 10 more in-stock printings -> adds 10 * 152 = 1520px above "None reported".
+  await view.update({
+    printings: [...firstPage, ...inStock(10, 21)],
+    more: false,
+    moreFailed: false,
+  });
+  expect(listbox().scrollTop).toBe(beforeTop + 10 * 152);
+  // The mounted window shifts along with scrollTop so "None reported" options remain mounted.
+  const labels = view.page
+    .all()
+    .filter((one) => one.getAttribute("role") === "option")
+    .map((one) => one.getAttribute("aria-label") ?? "");
+  expect(labels.some((text) => text.includes("None reported"))).toBe(true);
 });

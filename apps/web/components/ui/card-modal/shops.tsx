@@ -15,7 +15,7 @@ import {
 } from "react";
 import { NoPrice } from "../shop-prices";
 import { Fold, MarketPrices } from "./card-info";
-import { useCardContacts, useCardSelection, useCardShops } from "./context";
+import { useCardContacts, useCardPrintings, useCardSelection, useCardShops } from "./context";
 import {
   age,
   type FilterName,
@@ -418,7 +418,8 @@ function coverageNote({ status, countedShops, shopsWithArrivals }: StockCoverage
 
 /** Nothing to list. Says why, and offers the quickest way on. */
 function Nobody() {
-  const { current, printings, printing, onPrintingChange } = useCardSelection();
+  const { current, printing, onPrintingChange } = useCardSelection();
+  const { printings } = useCardPrintings();
   const { clear } = useCardShops();
   if (current && current.shops.length > 0) {
     return (

@@ -98,6 +98,9 @@ function initialPrintings(initial: InitialCard | undefined, first: string | unde
   return [];
 }
 
+/** Maximum number of printing details kept cached while one card modal is open. */
+const MAX_FOUND = 32;
+
 /** Loads one card and whichever printing the player is on. Keeps replies only while it's open. */
 function useCardDetails(
   card: string,
@@ -145,7 +148,16 @@ function useCardDetails(
     askCardDetails({ card, mode, printing: id, size: "1" }, signal);
   const keep = (details: CardDetails) => {
     const id = details.printing.scryfallId;
-    setFound((old) => new Map(old).set(id, details));
+    setFound((old) => {
+      const next = new Map(old);
+      next.delete(id);
+      next.set(id, details);
+      if (next.size > MAX_FOUND) {
+        const oldest = next.keys().next().value;
+        if (oldest !== undefined) next.delete(oldest);
+      }
+      return next;
+    });
     setLatest(details);
     const own = summarize(details);
     setPrintings((old) => {
@@ -279,17 +291,23 @@ function useCardDetails(
     if (!cursor || paging.current) return;
     paging.current = true;
     setMoreFailed(false);
+    // Abort any prior failed pagination controller so request.ts clears its tracked failure.
+    moreStop.current?.abort();
     const stop = new AbortController();
     moreStop.current = stop;
     // Leaves out the chosen printing: if an import removed it, the API would refuse the page.
     const reply = await askCardDetails({ card, mode, cursor }, stop.signal);
     paging.current = false;
-    if (moreStop.current === stop) moreStop.current = undefined;
-    if (stop.signal.aborted) return;
+    if (stop.signal.aborted) {
+      if (moreStop.current === stop) moreStop.current = undefined;
+      return;
+    }
     if (reply.status !== "found") {
+      // Keep stop until a retry or modal unmount aborts it and clears lostByPath in request.ts.
       setMoreFailed(true);
       return;
     }
+    if (moreStop.current === stop) moreStop.current = undefined;
     setPrintings((old) => merge(old, reply.details.printings));
     setCursor(reply.details.nextCursor);
   };

@@ -2,6 +2,7 @@
 
 import { Popover } from "@base-ui/react/popover";
 import {
+  type CSSProperties,
   type KeyboardEvent,
   memo,
   type PointerEvent,
@@ -13,7 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { type ModalPrinting, useCardSelection } from "./context";
+import { type ModalPrinting, useCardPrintings, useCardSelection } from "./context";
 import { label } from "./listings";
 import {
   arrange,
@@ -28,15 +29,28 @@ import {
 
 /** A list this short needs no search. */
 const SHORT = 8;
+/** Virtualize once the filtered list exceeds this many printings. */
+const WINDOW_MIN = 24;
+/** Extra rows rendered above and below the viewport to prevent blank gaps while scrolling. */
+const OVERSCAN_ROWS = 2;
+/** Minimum column width in rem, matching `[data-options]` CSS grid. */
+const MIN_COLUMN_REM = 6;
+/** Fallback geometry before layout measurement (and in non-layout test environments). */
+const DEFAULT_COLUMNS = 5;
+const DEFAULT_ROW_HEIGHT = 152;
+const DEFAULT_HEADING_HEIGHT = 40;
+const DEFAULT_VIEWPORT_HEIGHT = 480;
 
 const SetSymbol = ({ of }: { of: ModalPrinting }) =>
-  of.setSymbol && <img src={of.setSymbol} alt="" height={16} />;
+  of.setSymbol && <img src={of.setSymbol} alt="" width={16} height={16} data-set-symbol="" />;
 
 type TileProps = {
   printing: ModalPrinting;
   id: string;
   highlighted: boolean;
   selected: boolean;
+  posInSet?: number;
+  setSize?: number;
   onHighlight: (printing: string) => void;
   onPress: (printing: string) => void;
   onReach: (event: PointerEvent) => void;
@@ -44,13 +58,16 @@ type TileProps = {
 
 /** Memoized, so moving the highlight redraws two tiles and not hundreds. */
 const Tile = memo(function Tile(props: TileProps) {
-  const { printing, id, highlighted, selected, onHighlight, onPress, onReach } = props;
+  const { printing, id, highlighted, selected, posInSet, setSize, onHighlight, onPress, onReach } =
+    props;
   return (
     <div
       id={id}
       role="option"
       data-highlighted={highlighted || undefined}
       aria-selected={selected}
+      aria-posinset={posInSet}
+      aria-setsize={setSize}
       aria-label={spoken(printing)}
       tabIndex={-1}
       // The search keeps the focus, so the player can go on typing.
@@ -68,7 +85,15 @@ const Tile = memo(function Tile(props: TileProps) {
       </div>
       <span data-printing-image="">
         {printing.thumbnail && (
-          <img src={printing.thumbnail} alt="" draggable={false} loading="lazy" />
+          <img
+            src={printing.thumbnail}
+            alt=""
+            width={72}
+            height={101}
+            decoding="async"
+            draggable={false}
+            loading="lazy"
+          />
         )}
       </span>
     </div>
@@ -90,7 +115,7 @@ const Caption = ({ of, onChoose }: { of: ModalPrinting; onChoose: () => void }) 
 
 /** Says why the list is empty, or that some of it is missing. */
 function Notes({ empty }: { empty: boolean }) {
-  const { more, moreFailed, onMore } = useCardSelection();
+  const { more, moreFailed, onMore } = useCardPrintings();
   return (
     <div role="status">
       {empty && !moreFailed && (
@@ -110,22 +135,49 @@ function Notes({ empty }: { empty: boolean }) {
   );
 }
 
-// Keep the artwork visible unless the tile is taller than the available space.
-function reveal(
-  list: HTMLElement | null,
-  option: Element | null | undefined,
-  block: "center" | "nearest",
-) {
-  if (!list || !option) return;
-  const height = Math.min(
-    list.clientHeight,
-    list.closest("[data-printings]")?.clientHeight ?? Infinity,
-  );
-  const target =
-    option.getBoundingClientRect().height <= height
-      ? option
-      : option.querySelector("[data-printing-label]");
-  target?.scrollIntoView({ block });
+type Metrics = {
+  columns: number;
+  rowHeight: number;
+  headingHeight: number;
+  viewportHeight: number;
+  measured: boolean;
+};
+
+type SectionLayout = {
+  title: string;
+  items: ModalPrinting[];
+  isRest: boolean;
+  startIndex: number;
+  rows: number;
+  top: number;
+  gridTop: number;
+  gridHeight: number;
+};
+
+function measureHeight(element: HTMLElement | null | undefined) {
+  if (!element) return 0;
+  const rect =
+    typeof element.getBoundingClientRect === "function"
+      ? element.getBoundingClientRect().height
+      : 0;
+  return rect > 0 ? rect : element.offsetHeight;
+}
+
+function itemBounds(
+  sections: SectionLayout[],
+  index: number,
+  columns: number,
+  rowHeight: number,
+): { top: number; bottom: number } | undefined {
+  for (const section of sections) {
+    const offset = index - section.startIndex;
+    if (offset >= 0 && offset < section.items.length) {
+      const row = Math.floor(offset / columns);
+      const top = section.gridTop + row * rowHeight;
+      return { top, bottom: top + rowHeight };
+    }
+  }
+  return undefined;
 }
 
 /** Every printing's picture, those in shops first. */
@@ -142,65 +194,275 @@ function Choices({
   count: string;
   onChoose: (printing: string) => void;
 }) {
-  const { printings, printing } = useCardSelection();
+  const { printing } = useCardSelection();
+  const { printings, more } = useCardPrintings();
   const [marked, setMarked] = useState<string>();
   // Left and right belong to the search text until up or down moves into the pictures.
   const [stepped, setStepped] = useState(false);
+  const [windowScrollTop, setWindowScrollTop] = useState(0);
+  const [metrics, setMetrics] = useState<Metrics>({
+    columns: DEFAULT_COLUMNS,
+    rowHeight: DEFAULT_ROW_HEIGHT,
+    headingHeight: DEFAULT_HEADING_HEIGHT,
+    viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
+    measured: false,
+  });
+
   const list = useRef<HTMLDivElement>(null);
   const finger = useRef(false);
+  const scrollTopRef = useRef(0);
+  const windowScrollTopRef = useRef(0);
   const listId = useId();
-  const [order, setOrder] = useState(() => ({ of: printings, items: arrange([], printings) }));
-  if (order.of !== printings) {
-    setOrder({ of: printings, items: arrange(order.items, printings) });
-  }
-  const sections = useMemo(() => byStock(search(order.items, query)), [order, query]);
-  const shown = useMemo(() => sections.flatMap(({ items }) => items), [sections]);
 
-  const find = (id: string | undefined) => shown.findIndex(({ scryfallId }) => scryfallId === id);
+  // Keep already-listed printings in place as pages arrive, without a render-phase setState loop.
+  const orderedRef = useRef<ModalPrinting[]>([]);
+  const ordered = useMemo(() => arrange(orderedRef.current, printings), [printings]);
+  useLayoutEffect(() => {
+    orderedRef.current = ordered;
+  }, [ordered]);
+
+  const sections = useMemo(() => byStock(search(ordered, query)), [ordered, query]);
+  const shown = useMemo(() => sections.flatMap(({ items }) => items), [sections]);
+  const indexById = useMemo(
+    () => new Map(shown.map(({ scryfallId }, index) => [scryfallId, index])),
+    [shown],
+  );
+  const sectionLengths = useMemo(() => sections.map(({ items }) => items.length), [sections]);
+  const windowed = shown.length > WINDOW_MIN;
+
+  const layout = useMemo(() => {
+    const { columns, rowHeight, headingHeight } = metrics;
+    let y = 0;
+    let startIndex = 0;
+    const entries: SectionLayout[] = [];
+    for (const { title, items } of sections) {
+      const rows = Math.ceil(items.length / columns);
+      const gridTop = y + headingHeight;
+      const gridHeight = rows * rowHeight;
+      entries.push({
+        title,
+        items,
+        isRest: items[0]?.shopCount === 0,
+        startIndex,
+        rows,
+        top: y,
+        gridTop,
+        gridHeight,
+      });
+      y = gridTop + gridHeight;
+      startIndex += items.length;
+    }
+    return { sections: entries, totalHeight: y };
+  }, [sections, metrics]);
+
+  const find = (id: string | undefined) => (id === undefined ? -1 : (indexById.get(id) ?? -1));
   const at = [find(marked), query.trim() ? -1 : find(printing), 0].find((one) => one >= 0)!;
   const highlighted = shown[at];
   const highlightedId = highlighted?.scryfallId;
   const optionId = (id: string) => `${listId}-${id}`;
-  // A ref, so moving the highlight doesn't give every tile a new handler.
+
+  // Refs for stable callbacks and layout effects without triggering extra renders.
   const latest = useRef(highlightedId);
+  const highlightedShopCount = useRef(highlighted?.shopCount);
   useLayoutEffect(() => {
     latest.current = highlightedId;
-  }, [highlightedId]);
+    highlightedShopCount.current = highlighted?.shopCount;
+  }, [highlightedId, highlighted?.shopCount]);
 
-  useEffect(() => {
-    reveal(list.current, list.current?.querySelector('[aria-selected="true"]'), "center");
-  }, []);
-
-  // Printings in shops that load late push the rest down. Scroll by as much if the player is there.
-  const rest = useRef({ query, top: 0 });
-  const restTop = () => list.current?.querySelector<HTMLElement>("[data-rest]")?.offsetTop ?? 0;
-  useEffect(() => {
-    // The list opens before it has its width, and turning a phone changes it too.
-    const resized = new ResizeObserver(() => {
-      rest.current.top = restTop();
-    });
-    resized.observe(list.current!);
-    return () => resized.disconnect();
-  }, []);
-  useLayoutEffect(() => {
+  const measure = useCallback(() => {
     const box = list.current;
     if (!box) return;
-    const last = rest.current;
-    const top = restTop();
-    rest.current = { query, top };
-    if (last.query !== query || last.top === 0 || top <= last.top) return;
-    const seen = last.top < box.scrollTop + box.clientHeight;
-    const there = box.scrollTop >= last.top || highlighted?.shopCount === 0;
-    if (seen && there) box.scrollTop += top - last.top;
-    // Only a new list moves it, not the highlight.
-  }, [sections, query]);
+    const width = box.clientWidth;
+    const height = box.clientHeight;
+    let columns = DEFAULT_COLUMNS;
+    if (width > 0) {
+      const rootFont =
+        typeof getComputedStyle === "function"
+          ? Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+          : 16;
+      columns = Math.max(1, Math.floor(width / (MIN_COLUMN_REM * rootFont)));
+    }
+    const viewportHeight = height > 0 ? height : DEFAULT_VIEWPORT_HEIGHT;
+    const tileHeight = measureHeight(box.querySelector<HTMLElement>('[role="option"]'));
+    const headingHeight = measureHeight(box.querySelector<HTMLElement>('[role="group"] > p'));
+    setMetrics((old) => {
+      const nextRow = tileHeight > 0 ? tileHeight : old.rowHeight;
+      const nextHeading = headingHeight > 0 ? headingHeight : old.headingHeight;
+      const nextMeasured = old.measured || width > 0 || height > 0 || tileHeight > 0;
+      if (
+        old.columns === columns &&
+        old.viewportHeight === viewportHeight &&
+        Math.abs(old.rowHeight - nextRow) <= 0.5 &&
+        Math.abs(old.headingHeight - nextHeading) <= 0.5 &&
+        old.measured === nextMeasured
+      ) {
+        return old;
+      }
+      return {
+        columns,
+        rowHeight: nextRow,
+        headingHeight: nextHeading,
+        viewportHeight,
+        measured: nextMeasured,
+      };
+    });
+  }, []);
+
+  // Measure on mount, when columns change, and whenever the listbox resizes.
+  const hasSections = sections.length > 0;
+  useLayoutEffect(() => {
+    measure();
+  }, [measure, metrics.columns, hasSections]);
+
+  useEffect(() => {
+    const box = list.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const resized = new ResizeObserver(() => measure());
+    resized.observe(box);
+    return () => resized.disconnect();
+  }, [measure]);
+
+  const scrollToIndex = useCallback(
+    (index: number, block: "center" | "nearest") => {
+      const box = list.current;
+      if (!box) return;
+      const bounds = itemBounds(layout.sections, index, metrics.columns, metrics.rowHeight);
+      if (!bounds) return;
+      const viewHeight = metrics.measured
+        ? metrics.viewportHeight
+        : box.clientHeight || metrics.viewportHeight;
+      const currentTop = box.scrollTop;
+      let nextTop = currentTop;
+      if (block === "center") {
+        nextTop =
+          metrics.rowHeight <= viewHeight
+            ? bounds.top - (viewHeight - metrics.rowHeight) / 2
+            : bounds.top;
+      } else if (metrics.rowHeight > viewHeight) {
+        nextTop = bounds.top;
+      } else if (bounds.top < currentTop) {
+        nextTop = bounds.top;
+      } else if (bounds.bottom > currentTop + viewHeight) {
+        nextTop = bounds.bottom - viewHeight;
+      }
+      const maxTop = Math.max(0, layout.totalHeight - viewHeight);
+      nextTop = Math.max(0, Math.min(maxTop, Math.round(nextTop)));
+      if (nextTop !== currentTop) {
+        box.scrollTop = nextTop;
+      }
+      scrollTopRef.current = nextTop;
+      if (windowed) {
+        // Only shift the virtual window if the target approaches the edge of the mounted overscan
+        // buffer, avoiding DOM churn on single-row ArrowDown/ArrowUp steps.
+        const curBandTop = windowScrollTopRef.current - OVERSCAN_ROWS * metrics.rowHeight;
+        const curBandBottom =
+          windowScrollTopRef.current + viewHeight + OVERSCAN_ROWS * metrics.rowHeight;
+        const outOfSafeBand =
+          bounds.top < curBandTop + metrics.rowHeight * 0.5 ||
+          bounds.bottom > curBandBottom - metrics.rowHeight * 0.5;
+        if (outOfSafeBand && nextTop !== windowScrollTopRef.current) {
+          windowScrollTopRef.current = nextTop;
+          setWindowScrollTop(nextTop);
+        }
+      }
+    },
+    [
+      layout,
+      metrics.columns,
+      metrics.measured,
+      metrics.rowHeight,
+      metrics.viewportHeight,
+      windowed,
+    ],
+  );
+
+  // Center the selected printing once when the list opens (and refine once layout is measured).
+  const centeredAt = useRef<"none" | "fallback" | "measured">("none");
+  useLayoutEffect(() => {
+    const phase = metrics.measured ? "measured" : "fallback";
+    if (centeredAt.current === "measured" || centeredAt.current === phase) return;
+    const selectedIndex = printing === undefined ? -1 : (indexById.get(printing) ?? -1);
+    if (selectedIndex < 0) return;
+    centeredAt.current = phase;
+    if (phase === "measured" && scrollTopRef.current > 0 && selectedIndex === 0) return;
+    scrollToIndex(selectedIndex, "center");
+  }, [metrics.measured, indexById, printing, scrollToIndex]);
+
+  // Printings in shops that load late push the rest down. Scroll by as much using pure layout
+  // math (no offsetTop forced reflow) if the player is looking at "None reported".
+  const restTop = layout.sections.find((section) => section.isRest)?.top ?? 0;
+  const prevRest = useRef({
+    query,
+    top: restTop,
+    columns: metrics.columns,
+    rowHeight: metrics.rowHeight,
+    headingHeight: metrics.headingHeight,
+  });
+  useLayoutEffect(() => {
+    const box = list.current;
+    const last = prevRest.current;
+    prevRest.current = {
+      query,
+      top: restTop,
+      columns: metrics.columns,
+      rowHeight: metrics.rowHeight,
+      headingHeight: metrics.headingHeight,
+    };
+    if (!box) return;
+    const sameGeometry =
+      last.columns === metrics.columns &&
+      last.rowHeight === metrics.rowHeight &&
+      last.headingHeight === metrics.headingHeight;
+    if (!sameGeometry || last.query !== query || last.top === 0 || restTop <= last.top) return;
+    const curScroll = box.scrollTop;
+    const viewHeight = box.clientHeight || metrics.viewportHeight;
+    const seen = last.top < curScroll + viewHeight;
+    const there = curScroll >= last.top || highlightedShopCount.current === 0;
+    if (seen && there) {
+      const nextScroll = curScroll + (restTop - last.top);
+      box.scrollTop = nextScroll;
+      scrollTopRef.current = nextScroll;
+      windowScrollTopRef.current = nextScroll;
+      setWindowScrollTop(nextScroll);
+    }
+  }, [
+    restTop,
+    query,
+    metrics.columns,
+    metrics.rowHeight,
+    metrics.headingHeight,
+    metrics.viewportHeight,
+  ]);
+
+  const onScroll = () => {
+    const box = list.current;
+    if (!box) return;
+    const nextTop = box.scrollTop;
+    scrollTopRef.current = nextTop;
+    if (!windowed) return;
+    const viewHeight = box.clientHeight || metrics.viewportHeight;
+    const atEdge = nextTop === 0 || nextTop + viewHeight >= layout.totalHeight - 1;
+    // Wait until scrolled past 1.25 rows before shifting the window so OVERSCAN_ROWS (2 rows)
+    // absorbs single-row steps without re-mounting tiles while still keeping >= 0.75 row buffer.
+    if (
+      (atEdge && nextTop !== windowScrollTopRef.current) ||
+      Math.abs(nextTop - windowScrollTopRef.current) >= metrics.rowHeight * 1.25
+    ) {
+      windowScrollTopRef.current = nextTop;
+      setWindowScrollTop(nextTop);
+    }
+  };
 
   const type = (next: string) => {
     onQuery(next);
     setMarked(undefined);
     setStepped(false);
-    list.current?.scrollTo({ top: 0 });
+    if (list.current) list.current.scrollTop = 0;
+    scrollTopRef.current = 0;
+    windowScrollTopRef.current = 0;
+    setWindowScrollTop(0);
   };
+
   // Safari's click doesn't say what made it, so remember the press before it.
   const reach = useCallback((event: PointerEvent) => {
     finger.current = event.pointerType === "touch";
@@ -215,6 +477,7 @@ function Choices({
     },
     [onChoose],
   );
+
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const { key, nativeEvent, target } = event;
     if (!highlighted || nativeEvent.isComposing || target !== event.currentTarget) return;
@@ -229,15 +492,60 @@ function Choices({
     if (sideways && query && !stepped) return;
     event.preventDefault();
     setStepped(true);
-    const options = [...(list.current?.querySelectorAll('[role="option"]') ?? [])];
-    const next = stepTo(
-      options.map((one) => one.getBoundingClientRect()),
-      at,
-      key,
-    );
+    const next = stepTo(sectionLengths, metrics.columns, at, key);
     setMarked(shown[next]?.scryfallId);
-    reveal(list.current, options[next], "nearest");
+    scrollToIndex(next, "nearest");
   };
+
+  // Compute the visible slice per section when virtualized.
+  const effectiveScrollTop = Math.min(
+    windowScrollTop,
+    Math.max(0, layout.totalHeight - metrics.viewportHeight),
+  );
+  const bandTop = effectiveScrollTop - OVERSCAN_ROWS * metrics.rowHeight;
+  const bandBottom =
+    effectiveScrollTop + metrics.viewportHeight + OVERSCAN_ROWS * metrics.rowHeight;
+  let highlightedMounted = false;
+  const renderedSections = layout.sections.map((section) => {
+    let startRow = 0;
+    let endRow = section.rows;
+    if (windowed) {
+      const gridBottom = section.gridTop + section.gridHeight;
+      if (gridBottom <= bandTop || section.gridTop >= bandBottom) {
+        startRow = 0;
+        endRow = 0;
+      } else {
+        startRow = Math.max(0, Math.floor((bandTop - section.gridTop) / metrics.rowHeight));
+        endRow = Math.min(
+          section.rows,
+          Math.ceil((bandBottom - section.gridTop) / metrics.rowHeight),
+        );
+      }
+    }
+    const sliceStart = startRow * metrics.columns;
+    const sliceEnd = Math.min(section.items.length, endRow * metrics.columns);
+    const visibleItems = windowed ? section.items.slice(sliceStart, sliceEnd) : section.items;
+    if (
+      highlighted &&
+      at >= section.startIndex + sliceStart &&
+      at < section.startIndex + sliceEnd
+    ) {
+      highlightedMounted = true;
+    }
+    const gridStyle: CSSProperties = {
+      ...(metrics.measured && {
+        gridTemplateColumns: `repeat(${metrics.columns}, minmax(0, 1fr))`,
+      }),
+      ...(windowed && {
+        paddingTop: startRow * metrics.rowHeight,
+        paddingBottom: (section.rows - endRow) * metrics.rowHeight,
+      }),
+    };
+    return { section, sliceStart, visibleItems, gridStyle };
+  });
+
+  const activeDescendant =
+    highlighted && highlightedMounted ? optionId(highlighted.scryfallId) : undefined;
 
   return (
     <div data-choices="">
@@ -250,7 +558,7 @@ function Choices({
             aria-expanded="true"
             aria-controls={listId}
             aria-autocomplete="list"
-            aria-activedescendant={highlighted && optionId(highlighted.scryfallId)}
+            aria-activedescendant={activeDescendant}
             value={query}
             onChange={(event) => type(event.target.value)}
             placeholder={`Search ${count} printings`}
@@ -263,38 +571,42 @@ function Choices({
         ref={list}
         id={listId}
         role="listbox"
+        onScroll={onScroll}
         onKeyDown={onKeyDown}
         hidden={!highlighted}
         aria-label="Printings"
         // Without a search, the list takes the focus and the arrow keys.
         tabIndex={searchable ? -1 : 0}
-        aria-activedescendant={
-          searchable || !highlighted ? undefined : optionId(highlighted.scryfallId)
-        }
+        aria-activedescendant={searchable ? undefined : activeDescendant}
       >
-        {sections.map(({ title, items }) => (
+        {renderedSections.map(({ section, sliceStart, visibleItems, gridStyle }) => (
           <div
-            key={title}
+            key={section.title}
             role="group"
-            aria-label={title}
-            data-rest={items[0]?.shopCount === 0 || undefined}
+            aria-label={section.title}
+            data-rest={section.isRest || undefined}
           >
             <p>
-              {title} ({items.length})
+              {section.title} ({section.items.length})
             </p>
-            <div data-options="">
-              {items.map((one) => (
-                <Tile
-                  key={one.scryfallId}
-                  printing={one}
-                  id={optionId(one.scryfallId)}
-                  highlighted={one === highlighted}
-                  selected={one.scryfallId === printing}
-                  onHighlight={setMarked}
-                  onPress={press}
-                  onReach={reach}
-                />
-              ))}
+            <div data-options="" style={gridStyle}>
+              {visibleItems.map((one, offset) => {
+                const index = section.startIndex + sliceStart + offset;
+                return (
+                  <Tile
+                    key={one.scryfallId}
+                    printing={one}
+                    id={optionId(one.scryfallId)}
+                    highlighted={one === highlighted}
+                    selected={one.scryfallId === printing}
+                    posInSet={windowed ? index + 1 : undefined}
+                    setSize={windowed ? (more ? -1 : shown.length) : undefined}
+                    onHighlight={setMarked}
+                    onPress={press}
+                    onReach={reach}
+                  />
+                );
+              })}
             </div>
           </div>
         ))}
@@ -323,7 +635,8 @@ const Selected = ({ of }: { of: ModalPrinting }) => (
 
 /** The selected printing, and the list of every other one. */
 function Switcher({ selected }: { selected: ModalPrinting }) {
-  const { printings, more, moreFailed, onMore, onPrintingChange } = useCardSelection();
+  const { printings, more, moreFailed, onMore } = useCardPrintings();
+  const { onPrintingChange } = useCardSelection();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   // Set once the player reaches for the control, and then the rest of a long list loads.
@@ -394,7 +707,8 @@ function Switcher({ selected }: { selected: ModalPrinting }) {
 
 /** Under the card's name. A card with one printing shows it without a list. */
 export const Printings = memo(function Printings() {
-  const { printings, selected, more, current, status } = useCardSelection();
+  const { selected, current, status } = useCardSelection();
+  const { printings, more } = useCardPrintings();
   if (!selected) return null;
   return (
     <>

@@ -16,18 +16,40 @@ export const facts = (one: ModalPrinting) => `${when(one)} · ${shopCount(one.sh
 export const spoken = (one: ModalPrinting) =>
   `${setName(one)}, number ${one.collectorNumber}, ${facts(one)}`;
 
+const NON_ASCII = /[^\x00-\x7f]/;
+
 /** Lowercase and without accents, so “pokémon” and “Pokemon” match. */
-const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const plain = (text: string) =>
+  NON_ASCII.test(text)
+    ? text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+    : text.toLowerCase();
+
+const foldedKeys = new WeakMap<ModalPrinting, string>();
+
+/** Pre-folded search text for one printing, cached per printing object. */
+function searchKey(one: ModalPrinting) {
+  let key = foldedKeys.get(one);
+  if (key === undefined) {
+    key = plain(
+      [
+        setName(one),
+        one.setCode,
+        one.collectorNumber,
+        year(one),
+        label("language", one.language),
+      ].join(" "),
+    );
+    foldedKeys.set(one, key);
+  }
+  return key;
+}
 
 /** The printings with every typed word in their set, code, number, year or language. */
 export function search(printings: ModalPrinting[], query: string) {
   const words = plain(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return printings;
   return printings.filter((one) => {
-    const { setCode, collectorNumber, language } = one;
-    const text = plain(
-      [setName(one), setCode, collectorNumber, year(one), label("language", language)].join(" "),
-    );
+    const text = searchKey(one);
     return words.every((word) => text.includes(word));
   });
 }
@@ -69,26 +91,59 @@ export const byStock = (printings: ModalPrinting[]) =>
     { title: "None reported", items: printings.filter((one) => !inShops(one)) },
   ].filter(({ items }) => items.length > 0);
 
-type Corner = { top: number; left: number };
+/**
+ * O(1) arrow-key navigation across a multi-section grid without measuring DOM rects.
+ * Left and right step linearly across sections; up and down keep the column across short rows
+ * and section boundaries.
+ */
+export function stepTo(sectionLengths: number[], columns: number, from: number, key: string) {
+  const total = sectionLengths.reduce((sum, len) => sum + len, 0);
+  if (total === 0 || from < 0 || from >= total) return from;
+  if (key === "ArrowLeft") return Math.max(0, from - 1);
+  if (key === "ArrowRight") return Math.min(total - 1, from + 1);
+  if (key !== "ArrowUp" && key !== "ArrowDown") return from;
 
-/** The picture an arrow key leads to, from where the pictures are. Up and down keep the column. */
-export function stepTo(pictures: Corner[], from: number, key: string) {
-  const step = key === "ArrowRight" || key === "ArrowDown" ? 1 : -1;
-  const here = pictures[from];
-  const beside = from + step;
-  if (!here || !pictures[beside]) return from;
-  if (key === "ArrowLeft" || key === "ArrowRight") return beside;
-  let best = from;
-  let row: number | undefined;
-  for (let at = beside; pictures[at]; at += step) {
-    const { top, left } = pictures[at]!;
-    // Browsers can place one row's pictures a fraction of a pixel apart.
-    if (Math.abs(top - here.top) < 2) continue;
-    row ??= top;
-    if (Math.abs(top - row) >= 2) break;
-    if (best === from || Math.abs(left - here.left) < Math.abs(pictures[best]!.left - here.left)) {
-      best = at;
-    }
+  const cols = Math.max(1, columns);
+  let sectionIndex = 0;
+  let sectionStart = 0;
+  while (sectionIndex < sectionLengths.length) {
+    const len = sectionLengths[sectionIndex]!;
+    if (from < sectionStart + len) break;
+    sectionStart += len;
+    sectionIndex++;
   }
-  return best;
+  const len = sectionLengths[sectionIndex] ?? 0;
+  if (len === 0) return from;
+
+  const offset = from - sectionStart;
+  const row = Math.floor(offset / cols);
+  const col = offset % cols;
+
+  if (key === "ArrowDown") {
+    const rowsInSection = Math.ceil(len / cols);
+    if (row + 1 < rowsInSection) {
+      return sectionStart + Math.min(len - 1, (row + 1) * cols + col);
+    }
+    let nextStart = sectionStart + len;
+    for (let s = sectionIndex + 1; s < sectionLengths.length; s++) {
+      const nextLen = sectionLengths[s]!;
+      if (nextLen > 0) return nextStart + Math.min(col, nextLen - 1);
+      nextStart += nextLen;
+    }
+    return from;
+  }
+
+  // ArrowUp
+  if (row > 0) return from - cols;
+  let prevEnd = sectionStart;
+  for (let s = sectionIndex - 1; s >= 0; s--) {
+    const prevLen = sectionLengths[s]!;
+    const prevStart = prevEnd - prevLen;
+    if (prevLen > 0) {
+      const lastRowStart = Math.floor((prevLen - 1) / cols) * cols;
+      return prevStart + Math.min(prevLen - 1, lastRowStart + col);
+    }
+    prevEnd = prevStart;
+  }
+  return from;
 }

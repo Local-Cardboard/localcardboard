@@ -242,11 +242,31 @@ details[open] + [data-stock-note] {
   position: relative;
   overflow-y: auto;
   overflow-anchor: none;
+  contain: layout style;
+}
+[role="listbox"] [role="group"] > p {
+  margin: 0;
+  padding: 0.75rem 0 0.5rem;
 }
 [data-options] {
   display: grid;
   touch-action: manipulation;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 6rem), 1fr));
+}
+[data-options] [role="option"] {
+  box-sizing: border-box;
+  contain: layout style;
+}
+[data-printing-label] {
+  line-height: 1.25;
+  height: 2.5em;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+[data-set-symbol] {
+  object-fit: contain;
 }
 /* Changing the highlight must not resize the list under the pointer. */
 [data-caption] {
@@ -263,6 +283,7 @@ details[open] + [data-stock-note] {
 [data-printing-image] {
   display: block;
   width: min(100%, 72px);
+  contain: layout style;
 }
 [data-printing-image] img {
   width: 100%;
