@@ -27,7 +27,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { nameAsMatched, phraseCaseFolded } from "@/db/fold";
 import { marketPrice, printingMarketPrice } from "@/db/prices";
-import { cardPrinting, exactNamesOf, flavorNameOf } from "@/db/schema";
+import { cardPrinting, cardPrintingImage, exactNamesOf, flavorNameOf } from "@/db/schema";
 import { snapshotPlan } from "@/db/search/closed-sql";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { DaemonConnection, type Reply } from "@/db/search/daemon-connection";
@@ -415,7 +415,8 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
         ${phraseCaseFolded(sql`${cardPrinting.name}`)} AS name_phrase,
         ${phraseCaseFolded(flavor.front)} AS flavor_front_phrase,
         ${cardPrinting.foldedName} AS folded_name
-      FROM ${cardPrinting}`);
+      FROM ${cardPrinting}
+      LEFT JOIN ${cardPrintingImage} ON ${cardPrintingImage.scryfallId} = ${cardPrinting.scryfallId}`);
       expect(stored.length).toBe(sids.length);
       const artKeys = new Map<number, unknown>();
       let alsoTypes = 0;

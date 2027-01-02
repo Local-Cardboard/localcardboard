@@ -3,6 +3,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import {
   cardKeyword,
   cardPrinting,
+  cardPrintingImage,
   cardSet,
   cardType,
   cardNameIndex,
@@ -14,6 +15,7 @@ import {
   tag,
   tagging,
 } from "@/db/schema";
+import { snapshotImageColumnsSql } from "@/db/image-spec";
 import { snapshotCardPricesQuery } from "@/db/prices";
 import { cardKey, cardKeyOf, isShown } from "@/db/shown-printings";
 import { snapshotShopsQuery, snapshotStockLinesQuery } from "@/db/stock";
@@ -241,21 +243,45 @@ const faceFieldArray = (field: string) => {
   });
   return sql`ARRAY[${sql.join(items, sql`, `)}]`;
 };
+const needsSameFaceIllus = sql`cardinality(${cardPrinting.illustrationIds}) = 1 AND ${cardPrinting.name} LIKE '% // %'`;
+const needsMultiFaceFlavor = sql`cardinality(${cardPrinting.faceFlavorText}) > 0
+  AND (cardinality(${cardPrinting.faceFullOracleText}) <> 1 OR ${cardPrinting.name} LIKE '% // %')`;
+const needsFaceNames = sql`${cardPrinting.name} LIKE '% // % // %'`;
+// Detoast `data` at most once and ONLY for the ~2.2% of printings whose images, flavour
+// names, multi-face flavour text, multi-separator face names, or shared face illustration ID
+// cannot be derived from in-row columns and card_printing_image alone.
+const needsPrintingData = sql`${cardPrintingImage.imageSpec} IS NULL
+  OR ${flavorPresent}
+  OR (${needsSameFaceIllus})
+  OR (${needsFaceNames})
+  OR (${needsMultiFaceFlavor})`;
 const sameFaceIllus = sql`CASE
-  WHEN cardinality(${cardPrinting.illustrationIds}) = 1 AND ${cardPrinting.name} LIKE '% // %'
+  WHEN ${needsSameFaceIllus}
   THEN COALESCE(d.card_faces->0->>'illustration_id' = d.card_faces->1->>'illustration_id', false)
   ELSE false END`;
+const frontFlavor = sql`CASE
+  WHEN cardinality(${cardPrinting.faceFlavorText}) = 0 THEN NULL
+  WHEN cardinality(${cardPrinting.faceFullOracleText}) = 1 AND ${cardPrinting.name} NOT LIKE '% // %'
+    THEN (${cardPrinting.faceFlavorText})[1]
+  ELSE coalesce(d.card_faces->0->>'flavor_text', d.flavor_text)
+END`;
+const { imgIsCard, imgOrFaces } = snapshotImageColumnsSql({
+  scryfallId: cardPrinting.scryfallId,
+  name: cardPrinting.name,
+  imageSpec: cardPrintingImage.imageSpec,
+  imageUris: sql`d.image_uris`,
+  cardFaces: sql`d.card_faces`,
+});
 
-// Unordered single-detoast scan over card_printing. `lcb-search build` splits large tables
-// across workers by appending a `ctid` heap-page range filter (`WHERE "card_printing"."ctid" ...`)
-// and computes market prices, printing images JSON, JSONB array extraction, and name/flavor
-// folding in Rust.
+// Unordered conditional single-detoast scan over card_printing (~98% zero-TOAST).
+// `lcb-search build` splits large tables across workers by appending a `ctid` heap-page
+// range filter (`WHERE "card_printing"."ctid" ...`) and computes market prices, printing
+// images JSON, JSONB array extraction, and name/flavor folding in Rust.
 const printings = sql`SELECT ${cardPrinting.scryfallId} AS sid,
   ${cardPrinting.oracleId} IS NULL AS oracle_null, ${cardKey} AS card, (${isShown}) IS TRUE AS shown,
   ${cardPrinting.name} AS name,
-  (d.image_uris->>'grid' IS NOT NULL) AS img_is_card,
-  CASE WHEN d.image_uris->>'grid' IS NOT NULL THEN d.image_uris
-    ELSE NULLIF(d.card_faces, 'null'::jsonb) END::text AS img_or_faces,
+  ${imgIsCard} AS img_is_card,
+  ${imgOrFaces} AS img_or_faces,
   ${cardPrinting.setCode} AS set_code, ${cardPrinting.setId} AS set_id,
   ${cardPrinting.collectorNumber} AS collector_number,
   ${day(sql`${cardPrinting.releasedAt}`)} AS released_day,
@@ -274,7 +300,7 @@ const printings = sql`SELECT ${cardPrinting.scryfallId} AS sid,
   ${cardPrinting.faceOracleText} AS f_oracle, ${cardPrinting.faceFullOracleText} AS f_full,
   ${cardPrinting.faceTildeOracleText} AS f_tilde, ${cardPrinting.faceTildeFullOracleText} AS f_tilde_full,
   ${cardPrinting.faceFlavorText} AS f_flavor,
-  coalesce(d.card_faces->0->>'flavor_text', d.flavor_text) AS front_flavor,
+  ${frontFlavor} AS front_flavor,
   ${cardPrinting.layout} AS layout, ${cardPrinting.foldedKeywords} AS folded_keywords,
   ${cardPrinting.foldedArtist} AS folded_artist, ${cardPrinting.artistCount}::int AS artist_count,
   ${cardPrinting.watermarks} AS watermarks, ${cardPrinting.borderColor} AS border,
@@ -287,11 +313,10 @@ const printings = sql`SELECT ${cardPrinting.scryfallId} AS sid,
   ${cardPrinting.games}::text AS games_json,
   ${cardPrinting.illustrationIds} AS illus,
   (${flavorPresent}) AS flavor_present,
-  d.flavor_name AS own_flavor_name,
-  CASE WHEN jsonb_typeof(d.card_faces) = 'array'
-    AND (${flavorPresent} OR d.card_faces->0 ? 'flavor_name')
+  CASE WHEN ${flavorPresent} THEN d.flavor_name END AS own_flavor_name,
+  CASE WHEN ${flavorPresent} AND jsonb_typeof(d.card_faces) = 'array'
     THEN ${faceFieldArray("flavor_name")} END AS face_flavor_names,
-  CASE WHEN ${cardPrinting.name} LIKE '% // % // %' AND jsonb_typeof(d.card_faces) = 'array'
+  CASE WHEN ${needsFaceNames} AND jsonb_typeof(d.card_faces) = 'array'
     THEN ${faceFieldArray("name")} END AS face_names,
   ${cardPrinting.foldedName} AS folded_name,
   ${cardPrinting.frame} AS frame,
@@ -325,7 +350,10 @@ const printings = sql`SELECT ${cardPrinting.scryfallId} AS sid,
         ELSE ${cardPrinting.faceFlavorText}[1] IS NOT NULL END)::int << 15)
   ) AS flags
 FROM ${cardPrinting}
-CROSS JOIN LATERAL jsonb_to_record(${cardPrinting.data}) AS d(
+LEFT JOIN ${cardPrintingImage} ON ${cardPrintingImage.scryfallId} = ${cardPrinting.scryfallId}
+CROSS JOIN LATERAL jsonb_to_record(
+  CASE WHEN ${needsPrintingData} THEN ${cardPrinting.data} END
+) AS d(
   image_uris jsonb,
   card_faces jsonb,
   flavor_text text,

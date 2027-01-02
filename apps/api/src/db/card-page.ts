@@ -12,9 +12,10 @@ import { cardDetails, pricedPrintingJson, type PricedPrinting } from "./card-det
 import { offerMatches, readOffer, type MatchRow, type OfferSelection } from "./card-offer";
 import type { Area } from "./geography";
 import { goPath } from "./go-endpoint";
+import { printingThumbnailSql } from "./image-spec";
 import type { OfferPlans } from "./offer-plans";
 import type { Db } from "./query";
-import { cardPrinting, cardRulings, cardSet, shop } from "./schema";
+import { cardPrinting, cardPrintingImage, cardRulings, cardSet, shop } from "./schema";
 import { defaultPickColumns, defaultPickOrderAt } from "./search/representative";
 import { setSymbolPathForUri } from "./set-symbols";
 import { countedShops, readFoundShop } from "./shops";
@@ -220,10 +221,14 @@ export async function readCardPage(
     ? sql`,
       page_listings AS MATERIALIZED (${printingListingsByPrinting(sql`SELECT scryfall_id FROM page_rows`, listed)})`
     : sql``;
-  const joinListings = withListings ? sql`LEFT JOIN page_listings pl USING (scryfall_id)` : sql``;
+  const joinListings = withListings
+    ? sql`LEFT JOIN page_listings pl ON pl.scryfall_id = p.scryfall_id`
+    : sql``;
   // Resolve set_symbol once per distinct set_id on the page (plus the chosen printing),
-  // avoiding 48+ correlated regex subqueries. setName still comes from p.data->>'set_name'
-  // (via jsonb_to_record) so printings[] stays consistent with selected if card_set is renamed.
+  // avoiding 48+ correlated probes. Printings read image_spec and set_name from
+  // card_printing_image (zero-TOAST once backfilled) and fall back to a single
+  // jsonb_to_record(p.data) pass only when unbackfilled or NULL, keeping setName
+  // consistent with selected even when card_set is renamed independently.
   const pageSetsCte = sql`page_sets AS MATERIALIZED (
         SELECT cs.scryfall_id AS set_id,
           ${setSymbolPathForUri(sql`cs.icon_svg_uri`)} AS set_symbol
@@ -258,15 +263,22 @@ export async function readCardPage(
         (SELECT COALESCE(json_agg(json_build_object(
           ${printingStock},
           'scryfallId', p.scryfall_id, 'setCode', p.set_code,
-          'setName', d.set_name,
+          'setName', CASE WHEN pi.scryfall_id IS NOT NULL THEN pi.set_name ELSE d.set_name END,
           'setSymbol', ps.set_symbol,
           'collectorNumber', p.collector_number,
           'releasedAt', p.released_at, 'language', p.lang,
-          'thumbnail', COALESCE(d.image_uris->>'thumb', d.card_faces->0->'image_uris'->>'thumb')
+          'thumbnail', ${printingThumbnailSql({
+            scryfallId: sql`p.scryfall_id`,
+            imageSpec: sql`pi.image_spec`,
+            fallback: sql`COALESCE(d.image_uris->>'thumb', d.card_faces->0->'image_uris'->>'thumb')`,
+          })}
         ) ORDER BY p.grp, p.ord), '[]'::json)
         FROM page_rows p
+        LEFT JOIN ${cardPrintingImage} pi ON pi.scryfall_id = p.scryfall_id
         LEFT JOIN page_sets ps ON ps.set_id = p.set_id
-        CROSS JOIN LATERAL jsonb_to_record(p.data) AS d(set_name text, image_uris jsonb, card_faces jsonb)
+        LEFT JOIN LATERAL jsonb_to_record(
+          CASE WHEN pi.scryfall_id IS NULL OR pi.image_spec IS NULL THEN p.data END
+        ) AS d(set_name text, image_uris jsonb, card_faces jsonb) ON true
         ${joinListings}) AS printings
       FROM first
     `;

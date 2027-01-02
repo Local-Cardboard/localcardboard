@@ -63,7 +63,8 @@ function* multisets<T>(of: readonly T[], most: number, from = 0): Generator<T[]>
 const forgetLastSave = (tx: Db) => tx.execute(sql`DISCARD TEMP`);
 
 const SEARCH_TABLES = [
-  ...["card_printing", "card_set", "card_type", "card_keyword", "digital_printing"],
+  ...["card_printing", "card_printing_image", "card_set", "card_type", "card_keyword"],
+  ...["digital_printing"],
   ...["card_name_index", "card_name_vocab", "card_name_vkey", "card_name_mwkey"],
   ...["card_search_facts", "printing_search_facts", "search_facts_state"],
   ...["card_price", "tag", "tagging"],
