@@ -297,3 +297,71 @@ it("restarts slim printings without a cursor on invalid-cursor, and reports 503 
     status: "printings",
   });
 });
+
+it("falls back to /api/cards/{cardKey} on a route-level 404 during rollout or rollback, without falling back on API not-found", async () => {
+  const page1 = found();
+  const page2 = { ...found(), nextCursor: null };
+  const html404 = () =>
+    new Response("<!DOCTYPE html><html><body>404 Not Found</body></html>", {
+      status: 404,
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    });
+  const text404 = () =>
+    new Response("Not Found", {
+      status: 404,
+      headers: { "Content-Type": "text/plain" },
+    });
+  const nonApiJson404 = () => Response.json({ error: "Not Found" }, { status: 404 });
+
+  // Multi-page fallback across cursors uses loadCard's normal pageSize (48, not 1000).
+  const multiReq = stubApi(
+    html404(),
+    Response.json({ ...page1, nextCursor: "page2" }),
+    text404(),
+    Response.json(page2),
+  );
+  expect(await (await ask("card=bolt&cursor=first&printingsOnly=1&mode=live")).json()).toEqual({
+    status: "printings",
+    printings: [
+      expect.objectContaining({ setSymbol: SYMBOL, thumbnail: `${API}/i/t.webp?v=2` }),
+      expect.objectContaining({ setSymbol: null, thumbnail: null }),
+    ],
+    nextCursor: "page2",
+  });
+  expect(
+    await (await ask("card=bolt&cursor=page2&printingsOnly=1&mode=live")).json(),
+  ).toMatchObject({ status: "printings", nextCursor: null });
+  expect(multiReq.mock.calls.map(([url]) => url.href)).toEqual([
+    `${API}/api/cards/bolt/printings?pageSize=1000&printingListings=none&cursor=first`,
+    `${API}/api/cards/bolt?pageSize=48&printingListings=none&cursor=first`,
+    `${API}/api/cards/bolt/printings?pageSize=1000&printingListings=none&cursor=page2`,
+    `${API}/api/cards/bolt?pageSize=48&printingListings=none&cursor=page2`,
+  ]);
+
+  // Preserves wanted.size when within loadCard's 1..48 limit, and clamps/omits >48 back to 48.
+  const sizedReq = stubApi(nonApiJson404(), Response.json(page2), html404(), Response.json(page2));
+  expect(
+    await (await ask("card=bolt&cursor=first&size=24&printingsOnly=1&mode=live")).json(),
+  ).toMatchObject({ status: "printings", nextCursor: null });
+  expect(
+    await (await ask("card=bolt&cursor=first&size=500&printingsOnly=1&mode=live")).json(),
+  ).toMatchObject({ status: "printings", nextCursor: null });
+  expect(sizedReq.mock.calls.map(([url]) => url.href)).toEqual([
+    `${API}/api/cards/bolt/printings?pageSize=24&printingListings=none&cursor=first`,
+    `${API}/api/cards/bolt?pageSize=24&printingListings=none&cursor=first`,
+    `${API}/api/cards/bolt/printings?pageSize=500&printingListings=none&cursor=first`,
+    `${API}/api/cards/bolt?pageSize=48&printingListings=none&cursor=first`,
+  ]);
+
+  // API JSON 404 (not-found) returns missing directly without falling back to /api/cards/{cardKey}.
+  const apiNotFound = stubApi(
+    Response.json(
+      { ok: false, refusal: "not-found", message: "No shown card or printing has this ID." },
+      { status: 404 },
+    ),
+  );
+  expect(await (await ask("card=bolt&cursor=first&printingsOnly=1&mode=live")).json()).toEqual({
+    status: "missing",
+  });
+  expect(apiNotFound).toHaveBeenCalledTimes(1);
+});

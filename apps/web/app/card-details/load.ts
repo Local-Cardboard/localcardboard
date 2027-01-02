@@ -32,6 +32,70 @@ type Wanted = {
 
 type PrintingsWanted = Pick<Wanted, "card" | "cursor" | "size">;
 
+const NORMAL_CARD_PAGE_SIZE = 48;
+
+function isApiRefusal(value: unknown): value is { ok: false; refusal: string; message?: string } {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "ok" in value &&
+    value.ok === false &&
+    "refusal" in value &&
+    typeof value.refusal === "string"
+  );
+}
+
+async function readJsonIfPresent(response: Response): Promise<unknown> {
+  const contentType = response.headers.get("content-type") ?? "";
+  if (contentType && !/\bjson\b/i.test(contentType)) {
+    await response.body?.cancel().catch(() => {});
+    return null;
+  }
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+function fallbackCardSize(size?: string): string | undefined {
+  if (!size || !/^[1-9]\d?$/.test(size)) return undefined;
+  return Number(size) <= NORMAL_CARD_PAGE_SIZE ? size : undefined;
+}
+
+async function fallbackToCard(
+  wanted: PrintingsWanted,
+  origin: string,
+  signal?: AbortSignal,
+): Promise<PrintingsReply> {
+  const size = fallbackCardSize(wanted.size);
+  const fallback = await loadCard(
+    { card: wanted.card, cursor: wanted.cursor, ...(size && { size }) },
+    origin,
+    signal,
+  );
+  switch (fallback.status) {
+    case "found":
+      return {
+        status: "printings",
+        printings: fallback.details.printings,
+        nextCursor: fallback.details.nextCursor,
+      };
+    case "gone":
+      return {
+        status: "printings",
+        printings: fallback.printings,
+        nextCursor: fallback.nextCursor,
+      };
+    case "missing":
+      return { status: "missing" };
+    case "failed":
+      return fallback.message
+        ? { status: "failed", message: fallback.message }
+        : { status: "failed" };
+  }
+}
+
 function fetchApi(url: URL, origin: string, signal?: AbortSignal) {
   const timeout = AbortSignal.timeout(8000);
   return fetch(url, {
@@ -215,7 +279,15 @@ export async function loadCardPrintings(
     url.searchParams.set("printingListings", "none");
     if (wanted.cursor) url.searchParams.set("cursor", wanted.cursor);
     const response = await fetchApi(url, origin, signal);
-    const reply: Reply<"GET /api/cards/{cardKey}/printings"> = await response.json();
+    let reply: Reply<"GET /api/cards/{cardKey}/printings">;
+    if (response.status === 404) {
+      const parsed = await readJsonIfPresent(response);
+      // An older API release without /printings returns a framework 404 instead of an API refusal.
+      if (!isApiRefusal(parsed)) return await fallbackToCard(wanted, origin, signal);
+      reply = parsed as Reply<"GET /api/cards/{cardKey}/printings">;
+    } else {
+      reply = await response.json();
+    }
     const base = response.url || url;
 
     if (reply.ok === true && response.ok) {
