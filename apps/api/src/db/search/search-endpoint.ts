@@ -1,6 +1,6 @@
-import { longSearchDb, publicationDb } from "@/db/client";
+import { longSearchDb } from "@/db/client";
 import { goPath } from "@/db/go-endpoint";
-import { canReadAgain, DeadlineExceeded, isAborted, isTimedOut, type Db } from "@/db/query";
+import { canReadAgain, DeadlineExceeded, isAborted, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
 import {
   cachedJsonAnswer,
@@ -16,13 +16,13 @@ import { busyAnswer, clientLeft, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { areaError, readUrlArea } from "@/lib/search-area";
 import { visitorFrom } from "@/lib/visitor";
-import { publishedGeneration } from "./daemon-client";
 import { within } from "./daemon-connection";
 import { isLongSearch } from "./daemon-search";
 import {
   lastPage,
   searchWithTimeLimit,
   TIME_LIMIT_MS,
+  type DaemonSearchHooks,
   type SearchRequest,
   type SearchResult,
 } from "./engine";
@@ -138,9 +138,14 @@ function found(result: Extract<SearchResult, { ok: true }>): SearchResponse {
   return { ...result, cards, lastPage: lastPage(result) };
 }
 
+type CachedOutcome = { readonly kind: "cached"; readonly bytes: Uint8Array<ArrayBuffer> };
+
 type LookUpOutcome =
-  | { readonly kind: "cached"; readonly bytes: Uint8Array<ArrayBuffer> }
+  | CachedOutcome
   | { readonly kind: "result"; readonly result: SearchResult | "full" | "busy" };
+
+const isCachedOutcome = (value: SearchResult | "full" | CachedOutcome): value is CachedOutcome =>
+  typeof value === "object" && "kind" in value;
 
 export async function answerSearch(
   db: Db,
@@ -233,7 +238,7 @@ async function lookUp(
   checkCallers();
   let nextRead = parsed;
   let daemonMeta: DaemonSearchMeta | undefined;
-  const read = (ms: number, captureMeta = false) => {
+  const read = (ms: number, daemonHooks?: DaemonSearchHooks<CachedOutcome>) => {
     const pass = nextRead;
     nextRead = undefined;
     return searchWithTimeLimit(
@@ -250,51 +255,39 @@ async function lookUp(
       },
       groupCancel.signal,
       pass,
-      captureMeta
-        ? (meta) => {
-            daemonMeta = meta;
-          }
-        : undefined,
+      daemonHooks,
     );
   };
   try {
     const daemon = getSearchDaemon();
     const cache =
       cacheable && daemon && slots.postgres === 0 ? daemonSearchCacheFor(cacheDb) : undefined;
-    let requestKey: string | undefined;
-    if (cache && daemon) {
-      const areaKey = asked.area
-        ? `${asked.area.place.lat},${asked.area.place.lng},${asked.area.miles}`
-        : "";
-      requestKey = `${daemon.socket}\0${daemon.standby ?? ""}\0${asked.page ?? 1}\0${asked.pageSize ?? MOST_CARDS_A_PAGE}\0${areaKey}\0${asked.text}`;
-      // Only check Postgres publication freshness before read() when this request already has
-      // a cached candidate, so cold misses execute read() synchronously with zero extra RTT.
-      if (cache.has(requestKey)) {
-        let generation: string | undefined;
-        try {
-          generation = await publishedGeneration(
-            publicationDb(cacheDb),
-            deadline,
-            false,
-            groupCancel.signal,
-          );
-        } catch (error) {
-          if (isAborted(error)) return { kind: "result", result: "busy" };
-          if (isTimedOut(error)) return { kind: "result", result: timedOut([]) };
-          // Fall through to read() so Postgres-unavailable errors keep daemon-mode
-          // wrapping, logging and fallback semantics unchanged.
-        }
-        if (generation !== undefined && slots.postgres === 0) {
-          const hit = cache.lookup(generation, requestKey);
-          if (hit !== undefined) {
-            if (groupCancel.signal.aborted) return { kind: "result", result: "busy" };
-            if (performance.now() >= deadline) return { kind: "result", result: timedOut([]) };
-            return { kind: "cached", bytes: hit };
+    const requestKey =
+      cache && daemon
+        ? `${daemon.socket}\0${daemon.standby ?? ""}\0${asked.page ?? 1}\0${asked.pageSize ?? MOST_CARDS_A_PAGE}\0${
+            asked.area ? `${asked.area.place.lat},${asked.area.place.lng},${asked.area.miles}` : ""
+          }\0${asked.text}`
+        : undefined;
+    const result = await read(
+      deadline - performance.now(),
+      cache && requestKey !== undefined
+        ? {
+            onGeneration: (generation) => {
+              if (slots.postgres !== 0) return undefined;
+              const bytes = cache.lookup(generation, requestKey);
+              return bytes ? { kind: "cached", bytes } : undefined;
+            },
+            onCacheMeta: (meta) => {
+              daemonMeta = meta;
+            },
           }
-        }
-      }
+        : undefined,
+    );
+    if (isCachedOutcome(result)) {
+      if (groupCancel.signal.aborted) return { kind: "result", result: "busy" };
+      if (performance.now() >= deadline) return { kind: "result", result: timedOut([]) };
+      return result;
     }
-    const result = await read(deadline - performance.now(), cache !== undefined);
     // Only persist daemon-backed results, and never cache an empty result without didYouMean
     // (whose correction lookup may have timed out and returned dym: null).
     if (
@@ -319,7 +312,8 @@ async function lookUp(
     const remaining = retryBy - performance.now();
     if (remaining <= 0) throw error;
     try {
-      return { kind: "result", result: await read(remaining) };
+      const retried = await read(remaining);
+      return isCachedOutcome(retried) ? retried : { kind: "result", result: retried };
     } catch (retryError) {
       if (isAborted(retryError)) return { kind: "result", result: "busy" };
       throw retryError;

@@ -105,13 +105,14 @@ type Page = Required<Pick<SearchRequest, "text" | "page" | "pageSize">> & {
   onCacheMeta?: (meta: DaemonSearchMeta) => void;
 };
 
-export async function searchWithDaemon(
+export async function searchWithDaemon<Hit extends object = never>(
   db: Db,
   request: Page,
   hiddenTags: readonly string[],
   deadline: number,
   signal?: AbortSignal,
-): Promise<SearchResult | undefined> {
+  onGeneration?: (generation: string) => Hit | undefined,
+): Promise<SearchResult | Hit | undefined> {
   try {
     return await throughDaemon(
       db,
@@ -125,6 +126,7 @@ export async function searchWithDaemon(
         ),
       undefined,
       signal,
+      onGeneration,
     );
   } catch (error) {
     if (!isTimedOut(error)) throw error;

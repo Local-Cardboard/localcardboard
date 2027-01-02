@@ -119,15 +119,20 @@ export function search(db: Db, request: SearchRequest): Promise<SearchResult> {
   return searchWithTimeLimit(db, request, TIME_LIMIT_MS);
 }
 
-export async function searchWithTimeLimit<Refused = never>(
+export interface DaemonSearchHooks<Hit extends object = never> {
+  onGeneration?: (generation: string) => Hit | undefined;
+  onCacheMeta?: (meta: DaemonSearchMeta) => void;
+}
+
+export async function searchWithTimeLimit<Refused = never, Hit extends object = never>(
   db: Db,
   request: SearchRequest,
   timeLimitMs: number,
   beforePostgres?: () => Refused | undefined,
   signal?: AbortSignal,
   parsed?: ReadText,
-  onDaemonMeta?: (meta: DaemonSearchMeta) => void,
-): Promise<SearchResult | Refused> {
+  daemonHooks?: DaemonSearchHooks<Hit>,
+): Promise<SearchResult | Refused | Hit> {
   if (signal?.aborted) throw new AbortedError();
   const deadline = performance.now() + timeLimitMs;
   const read = readsBefore(db, deadline, undefined, signal);
@@ -144,9 +149,16 @@ export async function searchWithTimeLimit<Refused = never>(
     pageSize,
     includeUnstocked,
     read: parsed,
-    onCacheMeta: onDaemonMeta,
+    onCacheMeta: daemonHooks?.onCacheMeta,
   };
-  const fromDaemon = await searchWithDaemon(db, asked, context.hiddenTags, deadline, signal);
+  const fromDaemon = await searchWithDaemon(
+    db,
+    asked,
+    context.hiddenTags,
+    deadline,
+    signal,
+    daemonHooks?.onGeneration,
+  );
   if (fromDaemon) return fromDaemon;
 
   const refused = beforePostgres?.();

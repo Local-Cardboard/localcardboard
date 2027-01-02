@@ -458,7 +458,7 @@ export function daemonWarningDue(): boolean {
   return true;
 }
 
-export async function throughDaemon<T extends object>(
+export async function throughDaemon<T extends object, Hit extends object = never>(
   db: Db,
   deadline: number,
   ask: (
@@ -469,7 +469,8 @@ export async function throughDaemon<T extends object>(
   ) => Promise<T>,
   pairedBudgetMs?: number,
   signal?: AbortSignal,
-): Promise<T | undefined> {
+  onGeneration?: (generation: string) => Hit | undefined,
+): Promise<T | Hit | undefined> {
   if (signal?.aborted) throw new AbortedError();
   const settings = getSearchDaemon();
   if (!settings || is(db, PgAsyncTransaction)) return undefined;
@@ -490,6 +491,11 @@ export async function throughDaemon<T extends object>(
     }
     const attempt = (reader: SearchDaemon) =>
       ask(reader, settings.fallback === "postgres", generation, until);
+    const cached = onGeneration?.(generation);
+    if (cached !== undefined) {
+      if (performance.now() >= deadline) throw new DeadlineExceeded();
+      return cached;
+    }
     const primary = daemonAt(settings.socket);
     const read =
       settings.fallback === "off"

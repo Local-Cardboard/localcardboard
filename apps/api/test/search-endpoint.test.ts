@@ -878,7 +878,6 @@ describe("daemon search response caching inside lookUp", () => {
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
     vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
     vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
-    vi.spyOn(daemonClient, "publishedGeneration").mockResolvedValue(gen1);
   });
 
   afterEach(() => {
@@ -889,16 +888,18 @@ describe("daemon search response caching inside lookUp", () => {
   });
 
   it("batches queued identical searches into one shared lookUp and serves subsequent hits from cache", async () => {
-    let calls = 0;
+    let daemonCalls = 0;
     vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(
-      async (_db, { text }, _ms, _admit, _sig, _parsed, onDaemonMeta) => {
+      async (_db, { text }, _ms, _admit, _sig, _parsed, daemonHooks) => {
         if (text.startsWith("active-")) {
           await delay(200);
           return foundOne;
         }
-        calls++;
+        const hit = daemonHooks?.onGeneration?.(gen1);
+        if (hit !== undefined) return hit;
+        daemonCalls++;
         await delay(50);
-        onDaemonMeta?.({
+        daemonHooks?.onCacheMeta?.({
           generation: gen1,
           today,
           timeZone: "UTC",
@@ -915,14 +916,14 @@ describe("daemon search response caching inside lookUp", () => {
     const first = get({ q: "batched-bolt" }, database.db);
     const second = get({ q: "batched-bolt" }, database.db);
     await vi.advanceTimersByTimeAsync(500);
-    expect(calls).toBe(1);
+    expect(daemonCalls).toBe(1);
     expect((await first).body).toMatchObject({ ok: true, total: 9 });
     expect((await second).body).toMatchObject({ ok: true, total: 9 });
     expect((await Promise.all(active)).every((r) => r.status === 200)).toBe(true);
 
-    // Next request hits the populated cache with 0 additional engine calls.
+    // Next request hits the populated cache via onGeneration with 0 additional daemon calls.
     const warm = await get({ q: "batched-bolt" }, database.db);
-    expect(calls).toBe(1);
+    expect(daemonCalls).toBe(1);
     expect(warm.body).toMatchObject({ ok: true, total: 9 });
   });
 
@@ -946,33 +947,34 @@ describe("daemon search response caching inside lookUp", () => {
   it("prevents a late older-generation lookup from overwriting a newer cached generation", async () => {
     const gen2 = "cd".repeat(32);
     let currentGen = gen1;
-    vi.spyOn(daemonClient, "publishedGeneration").mockImplementation(async () => currentGen);
 
     let releaseFirst!: () => void;
-    let calls = 0;
+    let daemonCalls = 0;
     vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(
-      async (_db, _req, _ms, _admit, _sig, _parsed, onDaemonMeta) => {
-        const call = ++calls;
+      async (_db, _req, _ms, _admit, _sig, _parsed, daemonHooks) => {
+        const hit = daemonHooks?.onGeneration?.(currentGen);
+        if (hit !== undefined) return hit;
+        const call = ++daemonCalls;
         if (call === 1) {
           await new Promise<void>((resolve) => {
             releaseFirst = resolve;
           });
-          onDaemonMeta?.({ generation: gen1, today, timeZone: "UTC" });
+          daemonHooks?.onCacheMeta?.({ generation: gen1, today, timeZone: "UTC" });
           return { ...foundOne, total: 11 };
         }
-        onDaemonMeta?.({ generation: gen2, today, timeZone: "UTC" });
+        daemonHooks?.onCacheMeta?.({ generation: gen2, today, timeZone: "UTC" });
         return { ...foundOne, total: 22 };
       },
     );
 
     const first = get({ q: "stale-write-target" }, database.db);
     await vi.advanceTimersByTimeAsync(10);
-    expect(calls).toBe(1);
+    expect(daemonCalls).toBe(1);
 
     // Generation 2 publishes and finishes before the in-flight generation 1 lookup completes.
     currentGen = gen2;
     const second = await get({ q: "stale-write-target" }, database.db);
-    expect(calls).toBe(2);
+    expect(daemonCalls).toBe(2);
     expect(second.body).toMatchObject({ ok: true, total: 22 });
 
     // Completing the older generation 1 lookup must not overwrite or evict generation 2's entry.
@@ -980,7 +982,7 @@ describe("daemon search response caching inside lookUp", () => {
     expect((await first).body).toMatchObject({ ok: true, total: 11 });
 
     const third = await get({ q: "stale-write-target" }, database.db);
-    expect(calls).toBe(2);
+    expect(daemonCalls).toBe(2);
     expect(third.body).toMatchObject({ ok: true, total: 22 });
   });
 
@@ -1036,5 +1038,24 @@ describe("daemon search response caching inside lookUp", () => {
     const answer = await pending;
     expect(answer.response.status).toBe(503);
     expect(await answer.response.json()).toMatchObject({ ok: false, refusal: "unavailable" });
+  });
+
+  it("releases its slot cleanly if getSearchDaemon throws InvalidSetting", async () => {
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "bogus");
+    await expect(answerSearch(database.db, searchRequest({ q: "bad-setting" }))).rejects.toThrow(
+      "LCB_SEARCH_FALLBACK",
+    );
+
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "");
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async () => {
+      await delay(10);
+      return foundOne;
+    });
+    const burst = Promise.all(
+      Array.from({ length: 24 }, (_, i) => get({ q: `after-invalid-${i}` }, database.db)),
+    );
+    await vi.advanceTimersByTimeAsync(50);
+    expect((await burst).every((r) => r.status === 200)).toBe(true);
   });
 });

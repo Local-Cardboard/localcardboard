@@ -571,7 +571,6 @@ export class ResponseCache {
 }
 
 interface SearchCacheEntry extends DaemonSearchMeta {
-  readonly requestKey: string;
   readonly bytes: Uint8Array<ArrayBuffer>;
 }
 
@@ -599,7 +598,6 @@ export class DaemonSearchCache {
   private readonly maxEntries: number;
   private readonly maxBytes: number;
   private readonly entries = new Map<string, SearchCacheEntry>();
-  private readonly requestCounts = new Map<string, number>();
   private totalBytes = 0;
 
   constructor({ maxEntries, maxBytes }: CacheLimits) {
@@ -615,22 +613,14 @@ export class DaemonSearchCache {
     return this.totalBytes;
   }
 
-  has(requestKey: string): boolean {
-    return this.requestCounts.has(requestKey);
-  }
-
   clear(): void {
     this.entries.clear();
-    this.requestCounts.clear();
     this.totalBytes = 0;
   }
 
   private removeEntry(compositeKey: string, entry: SearchCacheEntry): void {
     this.entries.delete(compositeKey);
     this.totalBytes -= entry.bytes.byteLength;
-    const count = (this.requestCounts.get(entry.requestKey) ?? 1) - 1;
-    if (count <= 0) this.requestCounts.delete(entry.requestKey);
-    else this.requestCounts.set(entry.requestKey, count);
   }
 
   lookup(
@@ -665,8 +655,7 @@ export class DaemonSearchCache {
       if (!oldest) break;
       this.removeEntry(oldest[0], oldest[1]);
     }
-    this.entries.set(compositeKey, { ...meta, requestKey, bytes });
-    this.requestCounts.set(requestKey, (this.requestCounts.get(requestKey) ?? 0) + 1);
+    this.entries.set(compositeKey, { ...meta, bytes });
     this.totalBytes += bytes.byteLength;
   }
 }

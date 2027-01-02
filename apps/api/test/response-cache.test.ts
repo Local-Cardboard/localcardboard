@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordSearchChange } from "@/db/import-run";
+import * as queryModule from "@/db/query";
 import { AbortedError, DeadlineExceeded } from "@/db/query";
 import {
   DaemonSearchCache,
@@ -20,6 +21,7 @@ import { inContract } from "./contract-check";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import { testShop } from "./fixtures";
 import { fixtureSetList, syntheticId, syntheticPrinting } from "./scryfall-fixtures";
+import { TABLES, withSilentDaemon } from "./search-daemon-fixture";
 import { loadPrintings, loadSets, loadStock, testShops } from "./search-fixtures";
 
 const GENERATION = "ab".repeat(32);
@@ -375,7 +377,7 @@ describe("ResponseCache LRU, byte cap, epochs and abort-safe singleflight", () =
     // Crossing midnight in America/Chicago (2026-11-05 00:00 CST = 2026-11-05 06:00 UTC) expires!
     const afterMidnight = new Date("2026-11-05T06:00:00Z");
     expect(cache.lookup(meta1.generation, "k1", afterMidnight)).toBeUndefined();
-    expect(cache.has("k1")).toBe(false);
+    expect(cache.size).toBe(1);
 
     // Storing generation 2 never matches generation 1 lookups, and a late generation 1 write
     // never overwrites or evicts generation 2's entry.
@@ -475,140 +477,241 @@ describe("revision-keyed endpoint response caching", () => {
 
   it("caches daemon-backed /api/search and invalidates immediately on pending or published revision changes", async () => {
     await publishRevision(database, 1);
-    const baseline = await searchEngine.search(database.db, { text: "Lightning Bolt" });
-    if (!baseline.ok) throw new Error(baseline.refusal);
 
-    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
-    let currentPrice = "2.00";
     let currentGen = GENERATION;
-    const today = dayOfIso(new Date().toISOString().slice(0, 10));
-    const daemonResult = (): searchEngine.SearchResult => ({
-      ...baseline,
-      cards: baseline.cards.map((card) => ({
-        ...card,
-        shops: card.shops.map((shop) =>
-          shop.slug === TIMED_SHOP.slug ? { ...shop, lowestShopPrice: currentPrice } : shop,
-        ),
-      })),
-    });
-    const searchSpy = vi
-      .spyOn(searchEngine, "searchWithTimeLimit")
-      .mockImplementation(async (_db, _req, _ms, _admit, _sig, _parsed, onDaemonMeta) => {
-        onDaemonMeta?.({
-          generation: currentGen,
-          today,
-          timeZone: "UTC",
-        });
-        return daemonResult();
-      });
-
+    let currentTotal = 10;
     const searchReq = () => new Request("http://127.0.0.1/api/search?q=Lightning+Bolt");
-    const s1 = await answerSearch(database.db, searchReq());
-    expect(s1.response.headers.get("Cache-Control")).toBe("no-store");
-    expect(searchSpy).toHaveBeenCalledTimes(1);
 
-    // Warm hit serves cached bytes without invoking searchWithTimeLimit again.
-    const s2 = await answerSearch(database.db, searchReq());
-    expect(searchSpy).toHaveBeenCalledTimes(1);
-    expect(await s2.response.json()).toEqual(await s1.response.json());
+    await withSilentDaemon(
+      () => ({ generation: currentGen, meta: { ...TABLES, generation: currentGen } }),
+      async (received) => {
+        const daemonSearches = () => received.filter((op) => op === "search").length;
 
-    // Pending unpublished change (revision > published_revision) bypasses the cache immediately.
-    currentPrice = "8.88";
-    await database.db.transaction((tx) => recordSearchChange(tx, "stock"));
-    const sPending = await answerSearch(database.db, searchReq());
-    expect(searchSpy).toHaveBeenCalledTimes(2);
-    const pendingBody = inContract(
-      "GET /api/search",
-      200,
-      (await sPending.response.json()) as SearchResponse,
+        const s1 = await answerSearch(database.db, searchReq());
+        expect(s1.response.headers.get("Cache-Control")).toBe("no-store");
+        expect(daemonSearches()).toBe(1);
+        const body1 = inContract(
+          "GET /api/search",
+          200,
+          (await s1.response.json()) as SearchResponse,
+        );
+        expect(body1).toMatchObject({ ok: true, total: 10 });
+
+        // Warm hit serves cached bytes without sending another search op to the daemon.
+        const s2 = await answerSearch(database.db, searchReq());
+        expect(daemonSearches()).toBe(1);
+        expect(await s2.response.json()).toEqual(body1);
+
+        // Pending unpublished change (revision > published_revision) falls back to live Postgres
+        // immediately instead of serving cached generation 1 bytes.
+        await database.rows(
+          sql`UPDATE stock_line SET shop_price = 8.88 WHERE scryfall_id = ${PRINTING_1}::uuid
+            AND shop_id = (SELECT id FROM shop WHERE slug = ${TIMED_SHOP.slug})`,
+        );
+        await database.db.transaction((tx) => recordSearchChange(tx, "stock"));
+        const sPending = await answerSearch(database.db, searchReq());
+        expect(daemonSearches()).toBe(1);
+        const pendingBody = inContract(
+          "GET /api/search",
+          200,
+          (await sPending.response.json()) as SearchResponse,
+        );
+        if (!pendingBody.ok) throw new Error(pendingBody.refusal);
+        expect(
+          pendingBody.cards[0]?.shops.find((s) => s.slug === TIMED_SHOP.slug)?.lowestShopPrice,
+        ).toBe("8.88");
+
+        // Once revision 2 is published, cache misses generation 1, queries generation 2 once,
+        // and serves subsequent generation 2 hits from cache with zero daemon calls.
+        currentGen = "cd".repeat(32);
+        currentTotal = 20;
+        await publishRevision(database, 2, currentGen);
+        const s3 = await answerSearch(database.db, searchReq());
+        const s4 = await answerSearch(database.db, searchReq());
+        expect(daemonSearches()).toBe(2);
+        const body3 = inContract(
+          "GET /api/search",
+          200,
+          (await s3.response.json()) as SearchResponse,
+        );
+        expect(body3).toMatchObject({ ok: true, total: 20 });
+        expect(await s4.response.json()).toEqual(body3);
+      },
+      {
+        search: () => ({ areaShops: [], rows: [], images: [], total: currentTotal, leftOut: 0 }),
+      },
     );
-    if (!pendingBody.ok) throw new Error(pendingBody.refusal);
-    expect(
-      pendingBody.cards[0]?.shops.find((s) => s.slug === TIMED_SHOP.slug)?.lowestShopPrice,
-    ).toBe("8.88");
+  });
 
-    // Once revision 2 is published, cache repopulates cleanly at revision 2.
-    currentPrice = "9.99";
-    currentGen = "cd".repeat(32);
-    await publishRevision(database, 2, currentGen);
-    const s3 = await answerSearch(database.db, searchReq());
-    const s4 = await answerSearch(database.db, searchReq());
-    expect(searchSpy).toHaveBeenCalledTimes(3);
-    const body3 = inContract("GET /api/search", 200, (await s3.response.json()) as SearchResponse);
-    if (!body3.ok) throw new Error(body3.refusal);
-    expect(body3.cards[0]?.shops.find((s) => s.slug === TIMED_SHOP.slug)?.lowestShopPrice).toBe(
-      "9.99",
+  it("reuses the verified generation on a stale-generation cache miss with a single publication read", async () => {
+    await publishRevision(database, 1);
+
+    let currentGen = GENERATION;
+    let currentTotal = 11;
+    let publicationReads = 0;
+    let publicationDelayMs = 0;
+    let holdActive: Promise<void> | undefined;
+
+    const realReadsBefore = queryModule.readsBefore;
+    vi.spyOn(queryModule, "readsBefore").mockImplementation((db, deadline, ...rest) => {
+      const realRead = realReadsBefore(db, deadline, ...rest);
+      return async (fn, options) => {
+        publicationReads++;
+        if (publicationDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, publicationDelayMs));
+        }
+        return realRead(fn, options);
+      };
+    });
+
+    let postReleaseSearches = 0;
+    const metaReply = () => ({
+      generation: currentGen,
+      meta: { ...TABLES, generation: currentGen },
+    });
+    const searchReply = async () => {
+      if (holdActive) {
+        await holdActive;
+      } else if (publicationDelayMs > 0) {
+        postReleaseSearches++;
+      }
+      return { areaShops: [], rows: [], images: [], total: currentTotal, leftOut: 0 };
+    };
+
+    await withSilentDaemon(
+      metaReply,
+      async (standbyReceived) => {
+        const standbySocket = process.env.LCB_SEARCH_SOCKET!;
+        await withSilentDaemon(
+          metaReply,
+          async (primaryReceived) => {
+            vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standbySocket);
+            const primarySearches = () => primaryReceived.filter((op) => op === "search").length;
+            const totalDaemonSearches = () =>
+              primarySearches() + standbyReceived.filter((op) => op === "search").length;
+            const ask = (q: string, limitMs = 5_000) =>
+              answerSearch(
+                database.db,
+                new Request(`http://127.0.0.1/api/search?q=${encodeURIComponent(q)}`),
+                limitMs,
+              );
+
+            // 1. Warm the cache for "Lightning Bolt" under generation 1.
+            const first = await ask("Lightning Bolt");
+            expect(await first.response.json()).toMatchObject({ ok: true, total: 11 });
+            expect(publicationReads).toBe(1);
+            expect(totalDaemonSearches()).toBe(1);
+
+            // 2. Warm hit reads publication once and skips the daemon completely.
+            const warm = await ask("Lightning Bolt");
+            expect(await warm.response.json()).toMatchObject({ ok: true, total: 11 });
+            expect(publicationReads).toBe(2);
+            expect(totalDaemonSearches()).toBe(1);
+
+            // 3. Advance publication + daemon to generation 2 while the cache still holds
+            // generation 1. Fill all 24 daemon slots briefly so the incoming request queues in
+            // waitForSearch, then gets admitted with a tight remaining budget where 1 slow
+            // publication read + healthy daemon succeeds while a duplicate publication read
+            // would time out as too-slow.
+            currentGen = "cd".repeat(32);
+            currentTotal = 22;
+            await publishRevision(database, 2, currentGen);
+
+            let releaseActive!: () => void;
+            holdActive = new Promise<void>((resolve) => {
+              releaseActive = resolve;
+            });
+            const blockers = Array.from({ length: 24 }, (_, i) => ask(`blocker-${i}`));
+            // Wait until all 24 blockers have read publication and reached the primary daemon.
+            while (primarySearches() < 25) {
+              await new Promise((resolve) => setTimeout(resolve, 5));
+            }
+
+            const readsBeforeQueued = publicationReads;
+            publicationDelayMs = 250;
+            const queued = ask("Lightning Bolt", 600);
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            holdActive = undefined;
+            releaseActive();
+
+            const [staleMiss, blockerAnswers] = await Promise.all([queued, Promise.all(blockers)]);
+            expect(blockerAnswers.every((a) => a.response.status === 200)).toBe(true);
+            expect(staleMiss.response.status).toBe(200);
+            expect(await staleMiss.response.json()).toMatchObject({ ok: true, total: 22 });
+            // Exactly ONE publication read for the queued G1 -> G2 stale cache miss (not two!).
+            expect(publicationReads - readsBeforeQueued).toBe(1);
+            expect(postReleaseSearches).toBe(1);
+
+            // 4. Subsequent hit under generation 2 serves from cache with 0 daemon calls.
+            publicationDelayMs = 0;
+            const searchesAfterStale = totalDaemonSearches();
+            const warmG2 = await ask("Lightning Bolt");
+            expect(await warmG2.response.json()).toMatchObject({ ok: true, total: 22 });
+            expect(totalDaemonSearches()).toBe(searchesAfterStale);
+          },
+          { search: searchReply },
+        );
+      },
+      { search: searchReply },
     );
-    expect(await s4.response.json()).toEqual(body3);
   });
 
   it("never caches empty search results without didYouMean (timed-out correction lookups)", async () => {
     await publishRevision(database, 1);
-    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
 
     let calls = 0;
-    const today = dayOfIso(new Date().toISOString().slice(0, 10));
-    const emptyBase = {
-      ok: true as const,
-      cards: [],
-      coverage: { status: "all-reported" as const, countedShops: 1, shopsWithArrivals: 1 },
-      total: 0,
-      leftOut: 0,
-      page: 1,
-      pageSize: 175,
-      warnings: [],
-    };
-    const searchSpy = vi
-      .spyOn(searchEngine, "searchWithTimeLimit")
-      .mockImplementation(async (_db, _req, _ms, _admit, _sig, _parsed, onDaemonMeta) => {
-        calls++;
-        onDaemonMeta?.({
-          generation: GENERATION,
-          today,
-          timeZone: "UTC",
-        });
-        if (calls === 1) {
-          // Simulates timed-out correction lookup returning empty page without didYouMean.
-          return emptyBase;
-        }
-        return {
-          ...emptyBase,
-          didYouMean: {
-            name: "Lightning Bolt",
-            search: '"Lightning Bolt"',
-          },
-        };
-      });
-
     const req = () => new Request("http://127.0.0.1/api/search?q=Lightnig+Bolt");
-    const first = inContract(
-      "GET /api/search",
-      200,
-      (await (await answerSearch(database.db, req())).response.json()) as SearchResponse,
-    );
-    if (!first.ok) throw new Error(first.refusal);
-    expect(first.didYouMean).toBeUndefined();
-    expect(daemonSearchCacheFor(database.db).size).toBe(0);
 
-    // Second request recomputes and caches once didYouMean succeeds.
-    const second = inContract(
-      "GET /api/search",
-      200,
-      (await (await answerSearch(database.db, req())).response.json()) as SearchResponse,
-    );
-    if (!second.ok) throw new Error(second.refusal);
-    expect(second.didYouMean?.name).toBe("Lightning Bolt");
-    expect(searchSpy).toHaveBeenCalledTimes(2);
-    expect(daemonSearchCacheFor(database.db).size).toBe(1);
+    await withSilentDaemon(
+      { generation: GENERATION, meta: { ...TABLES, generation: GENERATION } },
+      async (received) => {
+        const daemonSearches = () => received.filter((op) => op === "search").length;
 
-    const third = inContract(
-      "GET /api/search",
-      200,
-      (await (await answerSearch(database.db, req())).response.json()) as SearchResponse,
+        const first = inContract(
+          "GET /api/search",
+          200,
+          (await (await answerSearch(database.db, req())).response.json()) as SearchResponse,
+        );
+        if (!first.ok) throw new Error(first.refusal);
+        expect(first.didYouMean).toBeUndefined();
+        expect(daemonSearchCacheFor(database.db).size).toBe(0);
+        expect(daemonSearches()).toBe(1);
+
+        // Second request recomputes and caches once didYouMean succeeds.
+        const second = inContract(
+          "GET /api/search",
+          200,
+          (await (await answerSearch(database.db, req())).response.json()) as SearchResponse,
+        );
+        if (!second.ok) throw new Error(second.refusal);
+        expect(second.didYouMean?.name).toBe("Lightning Bolt");
+        expect(daemonSearches()).toBe(2);
+        expect(daemonSearchCacheFor(database.db).size).toBe(1);
+
+        // Third request hits the cache with 0 additional daemon searches.
+        const third = inContract(
+          "GET /api/search",
+          200,
+          (await (await answerSearch(database.db, req())).response.json()) as SearchResponse,
+        );
+        if (!third.ok) throw new Error(third.refusal);
+        expect(third.didYouMean?.name).toBe("Lightning Bolt");
+        expect(daemonSearches()).toBe(2);
+      },
+      {
+        search: () => {
+          calls++;
+          return {
+            areaShops: [],
+            rows: [],
+            images: [],
+            total: 0,
+            leftOut: 0,
+            dym: calls === 1 ? null : ["Lightning Bolt"],
+          };
+        },
+      },
     );
-    if (!third.ok) throw new Error(third.refusal);
-    expect(third.didYouMean?.name).toBe("Lightning Bolt");
-    expect(searchSpy).toHaveBeenCalledTimes(2);
   });
 
   it("caches /api/shops and invalidates immediately on direct shop, schedule, arrival and revision edits", async () => {
@@ -691,48 +794,48 @@ describe("revision-keyed endpoint response caching", () => {
     expect(shClosed.shops.find((s) => s.slug === TIMED_SHOP.slug)?.openNow).toBe("closed");
   });
 
-  it("serves 50 concurrent warm daemon search requests with 0 engine calls and coalesces 50 concurrent cold shops requests", async () => {
+  it("serves 50 concurrent warm daemon search requests with 0 daemon calls and coalesces 50 concurrent cold shops requests", async () => {
     await publishRevision(database, 1);
-    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
-    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
-    const today = dayOfIso(new Date().toISOString().slice(0, 10));
 
-    const searchSpy = vi
-      .spyOn(searchEngine, "searchWithTimeLimit")
-      .mockImplementation(async (_db, _req, _ms, _admit, _sig, _parsed, onDaemonMeta) => {
-        await new Promise((r) => setTimeout(r, 10));
-        onDaemonMeta?.({
-          generation: GENERATION,
-          today,
-          timeZone: "UTC",
-        });
-        return {
-          ok: true,
-          cards: [],
-          coverage: { status: "all-reported", countedShops: 1, shopsWithArrivals: 1 },
-          total: 1,
-          leftOut: 0,
-          page: 1,
-          pageSize: 175,
-          warnings: [],
-        };
-      });
+    const metaReply = { generation: GENERATION, meta: { ...TABLES, generation: GENERATION } };
+    const searchReply = { areaShops: [], rows: [], images: [], total: 1, leftOut: 0 };
 
-    // Warm the daemon search cache with one request, then fire a 50-way concurrent burst.
-    const warm = await answerSearch(
-      database.db,
-      new Request("http://127.0.0.1/api/search?q=Lightning+Bolt"),
+    await withSilentDaemon(
+      metaReply,
+      async (standbyReceived) => {
+        const standbySocket = process.env.LCB_SEARCH_SOCKET!;
+        await withSilentDaemon(
+          metaReply,
+          async (primaryReceived) => {
+            vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standbySocket);
+            const totalDaemonSearches = () =>
+              primaryReceived.filter((op) => op === "search").length +
+              standbyReceived.filter((op) => op === "search").length;
+
+            // Warm the daemon search cache with one request, then fire a 50-way concurrent burst.
+            const warm = await answerSearch(
+              database.db,
+              new Request("http://127.0.0.1/api/search?q=Lightning+Bolt"),
+            );
+            expect(warm.response.status).toBe(200);
+            expect(totalDaemonSearches()).toBe(1);
+
+            const searchAnswers = await Promise.all(
+              Array.from({ length: 50 }, () =>
+                answerSearch(
+                  database.db,
+                  new Request("http://127.0.0.1/api/search?q=Lightning+Bolt"),
+                ),
+              ),
+            );
+            expect(totalDaemonSearches()).toBe(1);
+            expect(searchAnswers.map((a) => a.response.status)).toEqual(Array(50).fill(200));
+          },
+          { search: searchReply },
+        );
+      },
+      { search: searchReply },
     );
-    expect(warm.response.status).toBe(200);
-    expect(searchSpy).toHaveBeenCalledTimes(1);
-
-    const searchAnswers = await Promise.all(
-      Array.from({ length: 50 }, () =>
-        answerSearch(database.db, new Request("http://127.0.0.1/api/search?q=Lightning+Bolt")),
-      ),
-    );
-    expect(searchSpy).toHaveBeenCalledTimes(1);
-    expect(searchAnswers.map((a) => a.response.status)).toEqual(Array(50).fill(200));
 
     // 50 concurrent cold /api/shops requests coalesce via singleflight into 1 DB query.
     const moment = new Date("2026-11-04T14:00:00Z");
